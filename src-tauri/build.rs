@@ -102,6 +102,8 @@ fn main() {
             "program_exists",
             "watch_repository",
             "open_terminal",
+            "conflict_agent_plan",
+            "launch_conflict_agent",
             "open_agent_desktop",
             "clipboard_text",
             "pick_directory",

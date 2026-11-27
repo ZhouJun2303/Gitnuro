@@ -1915,9 +1915,9 @@ async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, foun
 }
 
 #[tauri::command]
-async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>) -> Result<(), String> {
+async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, prompt: Option<String>) -> Result<(), String> {
     if let Some(cli) = cli {
-        return tauri::async_runtime::spawn_blocking(move || tools::open_terminal_cli(&cli, &repo_from(path)?))
+        return tauri::async_runtime::spawn_blocking(move || tools::open_terminal_cli(&cli, &repo_from(path)?, prompt.as_deref()))
             .await.map_err(|error| error.to_string())?;
     }
     let repo = repo_from(path)?;
@@ -1942,6 +1942,36 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>) ->
     }
     command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+async fn conflict_agent_plan(path: Option<String>, locale: Option<String>) -> Result<awegit_git::ConflictAgentPlan, String> {
+    let read = move || {
+        let repo = repo_from(path)?;
+        let locale = locale.unwrap_or_default();
+        awegit_git::conflict_agent_plan(&repo, &locale).map_err(|error| error.to_string())
+    };
+    // The lab guard is thread-local. Running the read here keeps the path check on the lab thread.
+    if lab::lab_guarded() {
+        return read();
+    }
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn launch_conflict_agent(
+    path: Option<String>,
+    prompt: String,
+    kind: String,
+    cli: Option<tools::TerminalCli>,
+    app: Option<tools::AgentDesktop>,
+    found: Option<String>,
+) -> Result<tools::ConflictAgentOpened, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tools::launch_conflict_agent(&repo_from(path)?, &prompt, &kind, cli.as_ref(), app.as_ref(), found.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn split_command_args(text: &str) -> Vec<String> {
@@ -3399,6 +3429,8 @@ pub fn run() {
             program_exists,
             watch_repository,
             open_terminal,
+            conflict_agent_plan,
+            launch_conflict_agent,
             open_agent_desktop,
             clipboard_text,
             pick_directory,

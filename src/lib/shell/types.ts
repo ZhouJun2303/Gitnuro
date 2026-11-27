@@ -34,9 +34,11 @@ export type Dialog =
     | "worktree"
     | "output"
     | "mergeConflict"
+    | "conflictAgent"
     | "workspace"
     | "reword"
     | "merge"
+    | "aiMerge"
     | "repo"
     | "continue"
     | "gitignore"
@@ -58,6 +60,22 @@ export type Dialog =
     | "editorImport"
     | "update"
     | null;
+
+export type AiMergeKind = "branch" | "remote" | "worktree";
+
+export type AiMergeState = {
+  source: string;
+  target: string;
+  kind: AiMergeKind;
+  worktreePath: string;
+  directory: string;
+  checkedOut: boolean;
+  remoteSource: boolean;
+  prompt: string;
+  promptTouched: boolean;
+  agentKind: "" | "desktop" | "cli";
+  agentId: string;
+};
 
 export type RemoteRefspecs = { fetch: string[]; push: string[] };
 export type PushRefsKind = "branches" | "tags";

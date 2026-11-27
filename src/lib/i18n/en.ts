@@ -446,6 +446,8 @@ export const en: Messages = {
     taskBlocked: "Dependency incomplete",
     unstagePending: "Unstaging…",
     pickedCount: "{count} selected",
+    conflictAgent: "AI resolve",
+    conflictAgentTip: "Ask a detected terminal CLI or agent desktop to edit and stage the conflicted files. It will not commit, push, or abort.",
     mergeRoute: "Merge",
     stageConflictBinary: "This binary conflict cannot be staged by double-click. Use a merge tool.",
     stashAndRetry: "Stash and retry",
@@ -498,6 +500,15 @@ export const en: Messages = {
   menu: {
     checkout: "Checkout",
     merge: "Merge…",
+    aiMerge: "AI merge…",
+    mergeIntoBranch: "Merge into '{branch}'…",
+    rebaseCurrentOn: "Rebase '{current}' on '{branch}'…",
+    rebaseInteractiveOn: "Interactively rebase '{current}' on '{branch}'…",
+    pullIntoBranch: "Pull into '{branch}'…",
+    pushTo: "Push to '{remote}'…",
+    checkoutWorktree: "Checkout as worktree…",
+    tracking: "Tracking",
+    unsetUpstream: "Unset upstream",
     rebaseOnto: "Rebase onto this",
     rename: "Rename…",
     delete: "Delete…",
@@ -748,6 +759,47 @@ export const en: Messages = {
     mergeFileCount: "{count} files",
     mergeFastForwardNote: "A fast-forward does not create a merge commit. Choose no fast-forward to record this message.",
     mergeAutostash: "Local changes are stashed first.",
+    aiMergeTitle: "AI merge",
+    aiMergeFrom: "From",
+    aiMergeTo: "Into",
+    aiMergePrompt: "Prompt",
+    aiMergeRegenerate: "Regenerate prompt",
+    aiMergeLaunch: "Launch",
+    aiMergeAgents: "Agent desktops",
+    aiMergeClis: "Terminal CLIs",
+    aiMergeNone: "Nothing detected yet",
+    aiMergeNoneHint: "Detect an agent desktop or a terminal CLI in Preferences → Integration first.",
+    aiMergeCliNote: "A terminal opens and this CLI receives the prompt below.",
+    aiMergeDesktopNote: "The desktop app opens on the working directory. The prompt is copied to the clipboard; paste it into the chat.",
+    aiMergeDirectory: "Working directory: {path}",
+    aiMergeSameBranch: "The source and target branches are the same.",
+    aiMergeInProgress: "A merge or rebase is already in progress. The agent must stop and report that instead of starting another operation.",
+    aiMergeDirty: "The target directory has uncommitted changes. The prompt tells the agent to stash and not discard them.",
+    aiMergeTargetLocal: "The target must be a local branch.",
+    aiMergeSituationWorktree: "Source worktree: {path}. Merge committed history only. Do not take uncommitted edits from that worktree and do not delete it.",
+    aiMergeSituationCheckedOut: "The target branch is already checked out in the working directory. Merge there.",
+    aiMergeSituationCheckout: "The target branch is not checked out in any worktree. Check the worktree is clean, check out the target, then merge.",
+    aiMergeRemoteSource: "The source is a remote-tracking branch. Merge that ref. Do not create a local branch just to merge.",
+    aiMergePromptBody: `Merge {source} into {target}.
+Working directory: {directory}
+{situation}
+{remoteNote}
+Do the merge in that working directory. Follow these rules:
+- Stop if a merge, rebase, cherry-pick, or revert is already in progress. Report that and do not start another operation.
+- Do not run git reset --hard. Do not push. Do not force. Do not discard uncommitted work. Stash only to make room for the merge, and restore that stash afterwards.
+- If the target is checked out in another worktree, work there. Do not check the target out over that worktree.
+- git merge {source}. Fast-forward when possible.
+- Content conflicts: read base, ours, and theirs. Keep both intents. Do not silently drop either side.
+- Whitespace-only changes: follow the surrounding style.
+- Modify/delete: keep the file when the edit still applies. Otherwise accept the deletion and say so.
+- Add/add: combine both additions.
+- Rename conflicts: follow the rename and replay the other side. Do not leave duplicate copies.
+- Directory/file: do not delete a directory that still has unique work.
+- Binary or generated files: do not invent bytes. Regenerate lockfiles. Stop and report any other binary.
+- Submodules: do not recurse. Update the gitlink only when both sides' commits exist. Otherwise stop.
+- Uncertain conflicts: leave the conflict markers and explain.
+- After resolving, git add the paths and finish the merge commit with exactly one subject line: chore: Merge {source} into {target}
+- The final git status must show no unmerged paths. Do not push.`,
     fastForward: "Fast-forward",
     noFastForward: "No fast-forward",
     squash: "Squash",
@@ -1231,6 +1283,38 @@ export const en: Messages = {
     mergeConflictBodyFlow: "Automatic merge failed. Resolve the conflicts, then choose {action}.",
     restoreConflictTitle: "Local changes conflict with the result",
     restoreConflictBody: "The operation finished, but your earlier uncommitted changes conflict with the result. Resolve the conflicts, then commit; the changes stay in the stash until you drop it.",
+    conflictAgentTitle: "Resolve conflicts with AI",
+    conflictAgentBody: "The selected agent will edit and stage these conflicted files. It will not commit, push, or abort.",
+    conflictAgentAgents: "Agent",
+    conflictAgentNone: "No terminal CLI or agent desktop was detected. Detect them in Preferences, then try again.",
+    conflictAgentTasks: "Conflicted files",
+    conflictAgentPrompt: "Prompt",
+    conflictAgentAccept: "I confirm the selected agent may edit and stage these files, and will not commit.",
+    conflictAgentCancel: "Cancel",
+    conflictAgentConfirm: "Hand off",
+    conflictAgentWorking: "Starting…",
+    conflictAgentLoading: "Reading conflicts…",
+    conflictAgentLaunched: "The brief is written. The agent will edit and stage these files from the prompt. It will not commit, push, or abort.",
+    conflictAgentHanded: "Handed to {name}",
+    conflictAgentBrief: "Brief: {path}",
+    conflictAgentCliMissing: "This terminal CLI is no longer available. Detect it again in Preferences.",
+    conflictAgentDesktopMissing: "This agent desktop is no longer available. Detect it again in Preferences.",
+    conflictAgentEmpty: "No conflicted files to resolve.",
+    conflictAgentCli: "CLI",
+    conflictAgentDesktop: "Desktop",
+    conflictAgentBinary: "Binary",
+    conflictAgentKindContent: "Content",
+    conflictAgentKindAddAdd: "Both added",
+    conflictAgentKindModifyDelete: "Modify/delete",
+    conflictAgentKindDeleteModify: "Delete/modify",
+    conflictAgentKindBothDeleted: "Both deleted",
+    conflictAgentKindAddedByUs: "Added by us",
+    conflictAgentKindAddedByThem: "Added by them",
+    conflictAgentKindRename: "Rename",
+    conflictAgentKindSubmodule: "Submodule",
+    conflictAgentKindSymlink: "Symlink",
+    conflictAgentKindTypeChange: "Type change",
+    conflictAgentKindOther: "Other conflict",
     setRemoteUrl: "Set URL",
     remoteNameAuto: "Remote name: {name}",
     remoteAccountTitle: "Account for this remote",

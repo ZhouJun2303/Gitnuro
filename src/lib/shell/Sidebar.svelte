@@ -2,8 +2,8 @@
   import { onDestroy, tick } from "svelte";
   import { getShell } from "./context";
   import "./Sidebar.css";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { branchGroup, onVirtualScroll, windowSlice } from "../view";
+  import { localBranchMenu, remoteBranchMenu } from "./branch-menu";
   import { liveSideRows, type SideRow } from "./sideRows";
   import { beginWorktree, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
   import type { WorktreeRow } from "../status";
@@ -283,27 +283,7 @@
             class:current={row.current}
             class:selected={shell.sideSelected === `local:${row.name}`}
             role="group"
-            oncontextmenu={(event) => shell.openMenu(event, [
-              ...(!row.current ? [
-                { label: shell.tr(checkedOut ? "worktree.open" : "menu.checkout"), disabled: checkedOut ? checkedOut.missing : !!shell.progress, run: () => shell.requestCheckout(row.name) },
-                { label: shell.tr("menu.compareBranches"), disabled: !shell.compareWith || shell.compareWith === row.name, run: () => { shell.drops = [shell.compareWith, row.name]; void shell.compareDrops(); } },
-                { label: shell.tr("menu.pushAs"), run: () => { shell.draft = row.name; shell.draftExtra = shell.refs?.remotes[0]?.name ?? "origin"; shell.draftUser = row.name; shell.dialog = "pushAs"; } },
-                { label: shell.tr("menu.merge"), disabled: !!shell.progress, run: () => { shell.draft = row.name; shell.draftExtra = shell.settings.mergeNoFf ? "no-ff" : "ff"; shell.dialog = "merge"; } },
-                { label: shell.tr("menu.rebaseOnto"), disabled: !!shell.progress, run: () => shell.mutate({ action: "rebase", onto: row.name, autostash: true }) },
-                { label: shell.tr("menu.delete"), run: () => shell.removeBranch(row.name) },
-                { label: shell.tr("menu.forceDelete"), run: () => shell.ask(shell.tr("dialog.forceDeleteBranch"), shell.tr("dialog.forceDeleteBranchBody"), shell.bindMutation({ action: "deleteBranch", name: row.name, force: true }), [], { subject: row.name, danger: true, confirmLabel: shell.tr("menu.forceDelete") }) },
-              ] : []),
-              { label: shell.tr("worktree.add"), run: () => beginWorktree(shell, { kind: "add", source: "refs/heads/" + row.name, branch: row.name }) },
-              { label: shell.tr("menu.pushSelectedBranches"), disabled: shell.pushRefsDisabled("branches"), run: () => shell.openPushRefs("branches", row.name) },
-              { label: shell.pinnedHere.has(row.name) ? shell.tr("menu.unpin") : shell.tr("menu.pin"), run: () => shell.togglePin(row.name) },
-              { label: shell.tr("menu.createPr"), disabled: !shell.pullRequestUrl(row.name), run: () => void openUrl(shell.pullRequestUrl(row.name)) },
-              { label: shell.tr("menu.rename"), run: () => { shell.draft = row.name; shell.draftExtra = row.name; shell.dialog = "rename"; } },
-              { label: shell.tr("menu.setUpstream"), run: () => { const branch = shell.refs?.branches.find((item) => item.name === row.name); shell.draft = row.name; shell.draftExtra = branch?.upstream ?? ""; shell.dialog = "upstream"; } },
-              { label: shell.tr("menu.copyName"), run: () => shell.copyText(row.name) },
-              { label: shell.tr("menu.hide"), run: () => shell.hideRef(row.name) },
-              { label: shell.tr("menu.showOnly"), run: () => shell.showOnly(row.name) },
-              ...shell.commandItems("branch"),
-            ])}
+            oncontextmenu={(event) => shell.openMenu(event, localBranchMenu(shell, row))}
           >
             <button class="file-select" type="button" title={remoteState === "missing" ? `${row.name} · ${shell.tr("chrome.localOnly")}` : row.name} onclick={(event) => { clearLocate(); shell.sideSelected = `local:${row.name}`; if (event.ctrlKey || event.metaKey) shell.compareWith = row.name; else locate(event, row.name); }} ondblclick={() => !row.current && checkout(row.name)}>
               <span class="twist"></span>
@@ -347,14 +327,7 @@
             class:deeper={row.deeper}
             class:selected={shell.sideSelected === `remote:${row.remote}:${row.name}`}
             role="group"
-            oncontextmenu={(event) => shell.openMenu(event, [
-              { label: shell.tr(checkedOut ? "worktree.open" : "menu.checkout"), disabled: checkedOut?.missing, run: () => checkout(`${row.remote}/${row.name}`, { remote: row.remote, branch: row.name }) },
-              { label: shell.tr("worktree.add"), run: () => beginWorktree(shell, { kind: "add", source: "refs/remotes/" + row.remote + "/" + row.name }) },
-              { label: shell.tr("menu.pullInto"), run: () => shell.mutate({ action: "pullRef", remote: row.remote, branch: row.name, rebase: shell.settings.pullRebase, autostash: true }) },
-              { label: shell.tr("menu.pushHere"), run: () => shell.mutate({ action: "pushRef", remote: row.remote, branch: row.name, forceWithLease: shell.settings.forceWithLease, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }) },
-              { label: shell.tr("menu.deleteRemote"), run: () => shell.ask(shell.tr("menu.deleteRemote"), shell.tr("dialog.deleteRemoteBody"), shell.bindMutation({ action: "deleteRemoteBranch", remote: row.remote, branch: row.name }), [], { subject: `${row.remote}/${row.name}`, danger: true, confirmLabel: shell.tr("menu.deleteRemote") }) },
-              { label: shell.tr("menu.copyName"), run: () => shell.copyText(`${row.remote}/${row.name}`) },
-            ])}
+            oncontextmenu={(event) => shell.openMenu(event, remoteBranchMenu(shell, row))}
           >
             <button class="file-select" type="button" title={`${row.remote}/${row.name}`} onclick={(event) => { shell.sideSelected = `remote:${row.remote}:${row.name}`; locate(event, `${row.remote}/${row.name}`); }} ondblclick={() => checkout(`${row.remote}/${row.name}`, { remote: row.remote, branch: row.name })}>
               <span class="twist"></span>
@@ -455,6 +428,7 @@
           oncontextmenu={(event) => shell.openMenu(event, [
             { label: shell.tr("menu.checkout"), disabled: true },
             { label: shell.tr("menu.merge"), disabled: !!shell.progress, run: () => { shell.draft = shell.branchLabel; shell.draftExtra = "ff"; shell.dialog = "merge"; } },
+            { label: shell.tr("menu.aiMerge"), disabled: true },
             { label: shell.tr("menu.rebaseOnto"), disabled: true },
             { label: shell.tr("menu.rename"), run: () => { shell.draft = shell.branchLabel; shell.draftExtra = shell.branchLabel; shell.dialog = "rename"; } },
             { label: shell.tr("menu.delete"), run: () => shell.ask(shell.tr("dialog.deleteBranch"), shell.tr("dialog.deleteBranchBody"), () => {}, [], { subject: shell.branchLabel, danger: true }) },

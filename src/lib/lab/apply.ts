@@ -5,6 +5,7 @@ import type { ShellState } from "../shell/state.svelte";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
+import { beginAiMerge } from "../shell/ai-merge";
 
 const FILL = 24;
 
@@ -1025,6 +1026,21 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       await Promise.resolve();
       await shell.loadMergePreview();
       return;
+    case "aiMerge":
+      if (shell.settings.agentDesktopFound == null) {
+        const agentDesktops = shell.settings.agentDesktops.some((app) => app.id === "claude-desktop")
+          ? shell.settings.agentDesktops
+          : [...shell.settings.agentDesktops, { id: "claude-desktop", name: "Claude Desktop", url: "claude://code/new?folder={path}" }];
+        shell.settings = { ...shell.settings, agentDesktops, agentDesktopFound: { "claude-desktop": "url:claude://" } };
+      }
+      if (shell.settings.terminalCliFound == null) {
+        const terminalClis = shell.settings.terminalClis.some((cli) => cli.id === "claude")
+          ? shell.settings.terminalClis
+          : [...shell.settings.terminalClis, { id: "claude", name: "Claude Code", path: "claude" }];
+        shell.settings = { ...shell.settings, terminalClis, terminalCliFound: { claude: "C:/bin/claude.exe" } };
+      }
+      beginAiMerge(shell, { source: "topic", target: shell.snapshot?.branch || "main", kind: "branch" });
+      break;
     case "repo":
       shell.draft = shell.settings.authorName || "AweGit Lab";
       shell.draftExtra = shell.settings.authorEmail || "lab@example.com";
@@ -1118,6 +1134,13 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       break;
     case "groupRename":
       shell.draft = "工作";
+      break;
+    case "conflictAgent":
+      shell.settings = {
+        ...shell.settings,
+        terminalCliFound: { grok: "C:\\lab\\grok.exe" },
+        agentDesktopFound: { cursor: "C:\\lab\\Cursor.exe" },
+      };
       break;
     default:
       break;

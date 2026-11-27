@@ -6,6 +6,7 @@
 mod autostash;
 mod change;
 mod cli;
+mod conflict_agent;
 mod fakeignore;
 mod fingerprint;
 pub mod flow;
@@ -34,6 +35,7 @@ pub use change::{
     staged_diff, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
     ConflictSides, ConflictView, DiffLine, DiffLineKind, FileDiff, FilePreview, LineEdit,
 };
+pub use conflict_agent::{conflict_agent_plan, write_conflict_brief, ConflictAgentPlan, ConflictAgentTask};
 pub use cli::{
     cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,

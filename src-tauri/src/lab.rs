@@ -406,6 +406,20 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
         "open_agent_desktop" => Ok(Value::Null),
+        "conflict_agent_plan" => done_result(tauri::async_runtime::block_on(super::conflict_agent_plan(
+            req(args, "path")?,
+            req(args, "locale")?,
+        ))),
+        "launch_conflict_agent" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let prompt: String = req(args, "prompt")?;
+            let brief = crate::tools::conflict_brief_path(&repo, &prompt)?;
+            done(crate::tools::ConflictAgentOpened {
+                brief_path: brief.display().to_string(),
+                instruction: crate::tools::CONFLICT_AGENT_INSTRUCTION.to_string(),
+                opened: "lab".into(),
+            })
+        }
         "clipboard_text" => done("lab clipboard"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {

@@ -456,6 +456,12 @@
       {@const canStagedBatch = stagedFiles.length > 1}
       <div class="pick-bar">
         <span class="pick-count">{shell.tr("chrome.pickedCount", { count: String(unstagedFiles.length + stagedFiles.length) })}</span>
+        {#if shell.mode === "live" && shell.conflicted && pane !== "staged"}
+          <button class="conflict-agent-btn" type="button" title={shell.tr("chrome.conflictAgentTip")} onclick={() => (shell.dialog = "conflictAgent")}>
+            <svg class="conflict-agent-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.4 6.1 14.9 8 9.4 9.9 8 14.9 6.6 9.9 1.1 8 6.6 6.1z"/></svg>
+            {shell.tr("chrome.conflictAgent")}
+          </button>
+        {/if}
         <div class="pick-actions">
           {#if pane !== "staged"}
             <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stageSelected")} title={shell.tr("chrome.stageSelected")} disabled={!canUnstagedBatch || shell.stageDisabled} onclick={() => void shell.stagePicked(unstagedFiles)}>

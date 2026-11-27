@@ -4,6 +4,7 @@ import type { WorktreeRow } from "../status";
 import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 import { agentDesktopMenu } from "./agent-desktop";
+import { beginAiMerge } from "./ai-merge";
 
 export type WorktreeDialogState = {
   kind: "manage" | "add" | "remove" | "lock" | "move" | "repair" | "prune";
@@ -170,11 +171,33 @@ export function worktreeMenu(shell: ShellState, row: WorktreeRow): MenuItem[] {
   return [
     { label: shell.tr("worktree.open"), disabled: unavailable, run: () => void openWorktree(shell, row) },
     { label: shell.tr("worktree.history"), disabled: !row.head, run: () => viewWorktreeHistory(shell, row) },
-    ...(!row.main ? [{
-      label: main?.branch ? shell.tr("worktree.mergeInto", { branch: main.branch }) : shell.tr("worktree.mergeMain"),
-      disabled: pending || (shell.viewing(main?.path) && !!shell.progress),
-      run: () => void mergeWorktree(shell, row, main),
+    ...(row.main ? [{
+      label: shell.tr("menu.aiMerge"),
+      disabled: pending || !row.head || !!shell.progress,
+      run: () => beginAiMerge(shell, {
+        source: row.branch || (row.head ? row.head.slice(0, 12) : ""),
+        target: row.branch || "",
+        kind: "worktree",
+        worktreePath: row.path,
+      }),
     }] : []),
+    ...(!row.main ? [
+      {
+        label: main?.branch ? shell.tr("worktree.mergeInto", { branch: main.branch }) : shell.tr("worktree.mergeMain"),
+        disabled: pending || (shell.viewing(main?.path) && !!shell.progress),
+        run: () => void mergeWorktree(shell, row, main),
+      },
+      {
+        label: shell.tr("menu.aiMerge"),
+        disabled: pending || !row.head,
+        run: () => beginAiMerge(shell, {
+          source: row.branch || (row.head ? row.head.slice(0, 12) : ""),
+          target: main?.branch || shell.snapshot?.branch || "",
+          kind: "worktree",
+          worktreePath: row.path,
+        }),
+      },
+    ] : []),
     { label: shell.tr("worktree.manage"), run: worktreeAction("manage") },
     { label: shell.tr("chrome.explorer"), disabled: unavailable, run: () => void shell.openLocal(row.path, true) },
     { label: shell.tr("chrome.terminal"), disabled: unavailable, run: () =>

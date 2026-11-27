@@ -447,6 +447,8 @@ export const zh: Messages = {
     taskBlocked: "前置任务未完成",
     unstagePending: "正在取消暂存…",
     pickedCount: "已选 {count} 个文件",
+    conflictAgent: "AI 解决",
+    conflictAgentTip: "让已检测到的终端 CLI 或 Agent 桌面修改并暂存冲突文件，不会提交、推送或中止。",
     mergeRoute: "合并",
     stageConflictBinary: "这是二进制冲突，双击不能暂存。请用合并工具处理。",
     stashAndRetry: "贮藏后重试",
@@ -499,6 +501,15 @@ export const zh: Messages = {
   menu: {
     checkout: "检出",
     merge: "合并…",
+    aiMerge: "AI 合并…",
+    mergeIntoBranch: "合并到「{branch}」…",
+    rebaseCurrentOn: "把「{current}」变基到「{branch}」…",
+    rebaseInteractiveOn: "交互变基「{current}」到「{branch}」…",
+    pullIntoBranch: "拉取到「{branch}」…",
+    pushTo: "推送到「{remote}」…",
+    checkoutWorktree: "检出为工作树…",
+    tracking: "跟踪",
+    unsetUpstream: "取消上游",
     rebaseOnto: "变基到此",
     rename: "重命名…",
     delete: "删除…",
@@ -749,6 +760,47 @@ export const zh: Messages = {
     mergeFileCount: "{count} 个文件",
     mergeFastForwardNote: "快进不会生成合并提交。要把说明写进历史，选非快进。",
     mergeAutostash: "会先贮藏本地修改。",
+    aiMergeTitle: "AI 合并",
+    aiMergeFrom: "从",
+    aiMergeTo: "到",
+    aiMergePrompt: "提示词",
+    aiMergeRegenerate: "重新生成提示词",
+    aiMergeLaunch: "启动",
+    aiMergeAgents: "Agent 桌面",
+    aiMergeClis: "终端 CLI",
+    aiMergeNone: "还没有检测到可用项",
+    aiMergeNoneHint: "请先在偏好设置 → 集成里检测 Agent 桌面或终端 CLI。",
+    aiMergeCliNote: "将打开终端，并把下面的提示词交给这个 CLI。",
+    aiMergeDesktopNote: "将打开桌面应用并定位到工作目录，提示词会复制到剪贴板，请粘贴到对话里发送。",
+    aiMergeDirectory: "工作目录：{path}",
+    aiMergeSameBranch: "源分支和目标分支相同。",
+    aiMergeInProgress: "当前仓库已有进行中的合并或变基。代理应先停下来说明，不要再开一次操作。",
+    aiMergeDirty: "目标目录有未提交的修改。提示词要求先贮藏，不要丢弃。",
+    aiMergeTargetLocal: "目标必须是本地分支。",
+    aiMergeSituationWorktree: "源工作树目录：{path}。只合并已经提交的历史。源工作树里尚未提交的修改不要带走，也不要删除源工作树。",
+    aiMergeSituationCheckedOut: "目标分支已经在工作目录检出，直接在这里合并。",
+    aiMergeSituationCheckout: "目标分支当前没有工作树检出。确认工作区干净后再 checkout 到它，然后合并。",
+    aiMergeRemoteSource: "源是远程跟踪分支。合并这个引用本身，不要为了合并新建同名本地分支。",
+    aiMergePromptBody: `把 {source} 合并到 {target}。
+工作目录：{directory}
+{situation}
+{remoteNote}
+在这个工作目录里完成合并，并遵守这些规则：
+- 如果已经在合并、变基、拣选或还原，停下来说明，不要再开一次操作。
+- 不要执行 git reset --hard，不要推送，不要强制，不要丢弃未提交的工作。只有为了给合并腾出空间才贮藏，结束后再把贮藏恢复回来。
+- 如果目标分支已经在另一个工作树检出，就在那个工作树里操作，不要在别处 checkout 覆盖它。
+- 用 git merge 合并 {source}。能快进就快进。
+- 内容冲突：阅读 base、ours 和 theirs，保留双方意图，不要悄悄丢掉任何一边。
+- 只有空白差异时，跟随周围代码的风格。
+- 修改/删除：改动仍然适用就保留文件；否则接受删除，并说明原因。
+- 双方新增：把两边的新增内容合在一起。
+- 重命名冲突：跟随重命名，再把另一边的改动重放上去，不要留下重复副本。
+- 目录/文件：不要删除仍含有独有工作的目录。
+- 二进制或生成文件：不要编造字节。锁文件重新生成。其他二进制文件停下来说明。
+- 子模块：不要递归进入。只有双方的提交都存在时才更新 gitlink，否则停下来。
+- 没有把握的冲突：留下冲突标记，并解释原因。
+- 解决之后执行 git add，用恰好一行主题完成合并提交：chore: 合并 {source} 到 {target}
+- 最后的 git status 不能还有未合并路径。不要推送。`,
     fastForward: "快进",
     noFastForward: "非快进",
     squash: "压缩",
@@ -1232,6 +1284,38 @@ export const zh: Messages = {
     mergeConflictBodyFlow: "自动合并失败。解决冲突后点「{action}」。",
     restoreConflictTitle: "本地改动与结果冲突",
     restoreConflictBody: "操作已经完成，但你之前未提交的改动和结果冲突。解决这些冲突后提交；改动仍然在 stash 里，确认不需要后可以丢弃。",
+    conflictAgentTitle: "AI 解决冲突",
+    conflictAgentBody: "所选 Agent 会修改并暂存这些冲突文件，不会提交、推送或中止。",
+    conflictAgentAgents: "Agent",
+    conflictAgentNone: "没有检测到终端 CLI 或 Agent 桌面。请到偏好设置里检测后再试。",
+    conflictAgentTasks: "冲突文件",
+    conflictAgentPrompt: "提示词",
+    conflictAgentAccept: "我确认让所选 Agent 修改并暂存这些文件，且不提交。",
+    conflictAgentCancel: "取消",
+    conflictAgentConfirm: "交给 Agent",
+    conflictAgentWorking: "正在启动…",
+    conflictAgentLoading: "正在读取冲突…",
+    conflictAgentLaunched: "任务书已写好。Agent 会按提示修改并暂存这些文件，不会提交、推送或中止。",
+    conflictAgentHanded: "已交给 {name}",
+    conflictAgentBrief: "任务书：{path}",
+    conflictAgentCliMissing: "这个终端 CLI 已经不在了。请到偏好设置里重新检测。",
+    conflictAgentDesktopMissing: "这个 Agent 桌面已经不在了。请到偏好设置里重新检测。",
+    conflictAgentEmpty: "没有需要解决的冲突文件。",
+    conflictAgentCli: "CLI",
+    conflictAgentDesktop: "桌面",
+    conflictAgentBinary: "二进制",
+    conflictAgentKindContent: "内容",
+    conflictAgentKindAddAdd: "双方新增",
+    conflictAgentKindModifyDelete: "修改/删除",
+    conflictAgentKindDeleteModify: "删除/修改",
+    conflictAgentKindBothDeleted: "双方删除",
+    conflictAgentKindAddedByUs: "我方新增",
+    conflictAgentKindAddedByThem: "对方新增",
+    conflictAgentKindRename: "重命名",
+    conflictAgentKindSubmodule: "子模块",
+    conflictAgentKindSymlink: "符号链接",
+    conflictAgentKindTypeChange: "类型变化",
+    conflictAgentKindOther: "其他冲突",
     setRemoteUrl: "设置地址",
     remoteNameAuto: "远程名称：{name}",
     remoteAccountTitle: "将使用的账号",

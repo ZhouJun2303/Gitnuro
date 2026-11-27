@@ -69,6 +69,8 @@
     "allow-program-exists",
     "allow-watch-repository",
     "allow-open-terminal",
+    "allow-conflict-agent-plan",
+    "allow-launch-conflict-agent",
     "allow-open-agent-desktop",
     "allow-clipboard-text",
     "allow-pick-directory",

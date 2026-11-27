@@ -227,8 +227,59 @@ pub fn detected_terminal_clis(clis: &[TerminalCli]) -> BTreeMap<String, String> 
         .collect()
 }
 
+/// Told to the agent as an argument. ASCII, with no cmd metacharacters, so it never needs quoting tricks.
+/// The caller prompt stays in the brief file and is not part of this text.
+pub const CONFLICT_AGENT_INSTRUCTION: &str = "Read the markdown file named by the environment variable AWEGIT_CONFLICT_BRIEF and carry out every conflict task in it. Stage each resolution. Do not commit, push, reset, or abort.";
+
+const TERMINAL_START: &str = r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#;
+const TERMINAL_SHELL: &str = r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%""#;
+const CONFLICT_SHELL_SUFFIX: &str = r#" %AWEGIT_CONFLICT_FLAGS% "%AWEGIT_CONFLICT_ASK%""#;
+
+struct TerminalLaunchPlan {
+    raw_arg: &'static str,
+    shell: String,
+    flags: &'static str,
+    ask: &'static str,
+}
+
+/// `prompt` is accepted and ignored. Putting it in the shell line would run it through cmd.
+fn terminal_launch_plan(cli_id: &str, prompt: Option<&str>) -> TerminalLaunchPlan {
+    let mut shell = String::from(TERMINAL_SHELL);
+    let (flags, ask) = if let Some(prompt) = prompt {
+        let _prompt_stays_in_the_brief = prompt;
+        shell.push_str(CONFLICT_SHELL_SUFFIX);
+        (conflict_cli_flags(cli_id), CONFLICT_AGENT_INSTRUCTION)
+    } else {
+        ("", "")
+    };
+    TerminalLaunchPlan { raw_arg: TERMINAL_START, shell, flags, ask }
+}
+
+/// Only these ids add arguments. codex, grok, cursor-agent, gemini, and anything else get none.
+fn conflict_cli_flags(id: &str) -> &'static str {
+    match id {
+        "claude" => "--permission-mode acceptEdits",
+        "aider" => "--yes --message",
+        _ => "",
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn process_args_from_plan(plan: &TerminalLaunchPlan) -> Vec<String> {
+    let mut args: Vec<String> = plan.flags.split_whitespace().map(str::to_string).collect();
+    if !plan.ask.is_empty() {
+        args.push(plan.ask.to_string());
+    }
+    args
+}
+
 #[cfg(windows)]
 fn windows_terminal_cli(tool: &Path, repo: &Path) -> std::io::Result<()> {
+    windows_terminal_at(tool, repo, None, &terminal_launch_plan("", None))
+}
+
+#[cfg(windows)]
+fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
 
@@ -241,11 +292,170 @@ fn windows_terminal_cli(tool: &Path, repo: &Path) -> std::io::Result<()> {
     let mut command = Command::new(&shell);
     // START allocates the console. The inner cmd expands the project and tool paths once.
     command.args(["/D", "/E:ON", "/V:OFF", "/C"])
-        .raw_arg(r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#)
+        .raw_arg(plan.raw_arg)
         .env("AWEGIT_TERMINAL_SHELL", &shell)
-        .env("AWEGIT_TERMINAL_COMMAND", r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%""#)
+        .env("AWEGIT_TERMINAL_COMMAND", &plan.shell)
+        .env("AWEGIT_TERMINAL_PROJECT", repo)
+        .env("AWEGIT_TERMINAL_CLI", tool);
+    if let Some(brief) = brief {
+        command.env("AWEGIT_CONFLICT_BRIEF", brief)
+            .env("AWEGIT_CONFLICT_FLAGS", plan.flags)
+            .env("AWEGIT_CONFLICT_ASK", plan.ask);
+    }
+    command.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .current_dir(system_dir);
+    awegit_git::hide_console(&mut command);
+    let status = command.status()?;
+    if !status.success() {
+        return Err(std::io::Error::other(format!("cmd.exe {status}")));
+    }
+    Ok(())
+}
+
+fn launch_terminal_cli(cli: &TerminalCli, repo: &Path, brief: Option<&Path>, prompt: &str) -> Result<(), String> {
+    let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
+    #[cfg(windows)]
+    {
+        if let Some(brief) = brief {
+            let plan = terminal_launch_plan(&cli.id, Some(prompt));
+            windows_terminal_at(&tool, repo, Some(brief), &plan).map_err(|error| error.to_string())?;
+        } else {
+            windows_terminal_cli(&tool, repo).map_err(|error| error.to_string())?;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let plan = terminal_launch_plan(&cli.id, brief.map(|_| prompt));
+        #[cfg(target_os = "macos")]
+        launch_macos_terminal(&tool, repo, brief, &plan)?;
+        #[cfg(not(target_os = "macos"))]
+        launch_linux_terminal(&tool, repo, brief, &plan)?;
+    }
+    Ok(())
+}
+
+pub fn open_terminal_cli(cli: &TerminalCli, repo: &Path, prompt: Option<&str>) -> Result<(), String> {
+    if let Some(prompt) = prompt.filter(|text| !text.trim().is_empty()) {
+        let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
+        return launch_terminal_cli_prompt(cli, &tool, repo, prompt);
+    }
+    launch_terminal_cli(cli, repo, None, "")
+}
+
+/// File flag for a CLI that reads the prompt from a path. Every other id,
+/// including unknown ones, takes the prompt as one positional argument.
+pub fn prompt_file_flag(id: &str) -> Option<&'static str> {
+    match id {
+        "aider" => Some("--message-file"),
+        "grok" => Some("--prompt-file"),
+        _ => None,
+    }
+}
+
+/// Both branches live in the script. The prompt text is never inlined.
+#[cfg(any(windows, test))]
+fn powershell_prompt_script() -> &'static str {
+    r#"$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $env:AWEGIT_TERMINAL_PROJECT
+if (-not [string]::IsNullOrEmpty($env:AWEGIT_PROMPT_FLAG)) {
+    & $env:AWEGIT_TERMINAL_CLI $env:AWEGIT_PROMPT_FLAG $env:AWEGIT_PROMPT_FILE
+} else {
+    $text = [string](Get-Content -LiteralPath $env:AWEGIT_PROMPT_FILE -Encoding UTF8 -Raw)
+    if ($text.StartsWith([char]0xFEFF)) { $text = $text.Substring(1) }
+    & $env:AWEGIT_TERMINAL_CLI $text
+}
+"#
+}
+
+fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join("awegit-ai-merge");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir.join(format!("{prefix}-{}-{nanos}-{n}.{extension}", std::process::id())))
+}
+
+/// UTF-8 with a leading BOM so Windows PowerShell 5 `Get-Content -Encoding UTF8` reads Chinese.
+/// The file is left in place; the terminal reads it after we return.
+fn write_prompt_file(prompt: &str) -> Result<PathBuf, String> {
+    let path = unique_ai_merge_path("prompt", "txt")?;
+    let mut bytes = Vec::with_capacity(prompt.len() + 3);
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(prompt.as_bytes());
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+fn launch_terminal_cli_prompt(cli: &TerminalCli, tool: &Path, repo: &Path, prompt: &str) -> Result<(), String> {
+    let prompt_file = write_prompt_file(prompt)?;
+    let flag = prompt_file_flag(&cli.id);
+    #[cfg(windows)]
+    windows_terminal_cli_prompt(tool, repo, &prompt_file, flag).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let line = terminal_prompt_shell(tool, repo, &prompt_file, flag);
+        let output = Command::new("/usr/bin/osascript")
+            .args([
+                "-e", "on run argv",
+                "-e", "tell application \"Terminal\"",
+                "-e", "do script (item 1 of argv)",
+                "-e", "activate",
+                "-e", "end tell",
+                "-e", "end run",
+            ])
+            .arg(line)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let line = terminal_prompt_shell(tool, repo, &prompt_file, flag);
+        Command::new("x-terminal-emulator")
+            .arg("-e")
+            .arg("bash")
+            .arg("-lc")
+            .arg(&line)
+            .current_dir(repo)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_terminal_cli_prompt(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+
+    let system_dir = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is missing"))?
+        .join("System32");
+    let shell = system_dir.join("cmd.exe");
+    let powershell = system_dir.join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    let script = unique_ai_merge_path("prompt-script", "ps1").map_err(|error| std::io::Error::other(error))?;
+    std::fs::write(&script, powershell_prompt_script())?;
+    let mut command = Command::new(&shell);
+    // START allocates the console. Paths stay in AWEGIT_* so the prompt text is not a command-line argument.
+    command.args(["/D", "/E:ON", "/V:OFF", "/C"])
+        .raw_arg(r#"start "" "%AWEGIT_TERMINAL_POWERSHELL%" -NoExit -NoLogo -ExecutionPolicy Bypass -File "%AWEGIT_PROMPT_SCRIPT%""#)
+        .env("AWEGIT_TERMINAL_POWERSHELL", &powershell)
+        .env("AWEGIT_PROMPT_SCRIPT", &script)
         .env("AWEGIT_TERMINAL_PROJECT", repo)
         .env("AWEGIT_TERMINAL_CLI", tool)
+        .env("AWEGIT_PROMPT_FILE", prompt_file)
+        .env("AWEGIT_PROMPT_FLAG", flag.unwrap_or(""))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -258,29 +468,100 @@ fn windows_terminal_cli(tool: &Path, repo: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn open_terminal_cli(cli: &TerminalCli, repo: &Path) -> Result<(), String> {
-    let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
-    #[cfg(windows)]
-    windows_terminal_cli(&tool, repo).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "macos")]
-    {
-        let output = Command::new("/usr/bin/osascript")
-            .args([
-                "-e", "on run argv",
-                "-e", "tell application \"Terminal\"",
-                "-e", "do script (\"cd -- \" & quoted form of item 1 of argv & \" && exec \" & quoted form of item 2 of argv)",
-                "-e", "activate",
-                "-e", "end tell",
-                "-e", "end run",
-            ])
-            .arg(repo).arg(tool).output().map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+/// `cd` and `exec` for macOS Terminal and Linux `bash -lc`. The prompt stays in the file.
+#[cfg(any(test, not(windows)))]
+fn shell_single_quote(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for ch in text.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\"'\"'");
+        } else {
+            quoted.push(ch);
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    Command::new("x-terminal-emulator").arg("-e").arg(tool).current_dir(repo)
-        .spawn().map_err(|error| error.to_string())?;
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(any(test, not(windows)))]
+fn terminal_prompt_shell(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>) -> String {
+    let mut command = format!(
+        "cd -- {} && exec {}",
+        shell_single_quote(&repo.display().to_string()),
+        shell_single_quote(&tool.display().to_string()),
+    );
+    match flag {
+        Some(flag) => {
+            command.push(' ');
+            command.push_str(flag);
+            command.push(' ');
+            command.push_str(&shell_single_quote(&prompt_file.display().to_string()));
+        }
+        None => {
+            command.push_str(" \"$(/bin/cat ");
+            command.push_str(&shell_single_quote(&prompt_file.display().to_string()));
+            command.push_str(")\"");
+        }
+    }
+    command
+}
+
+#[cfg(target_os = "macos")]
+fn launch_macos_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> Result<(), String> {
+    let mut command = Command::new("/usr/bin/osascript");
+    if let Some(brief) = brief {
+        command.args([
+            "-e", "on run argv",
+            "-e", "set launch to \"cd -- \" & quoted form of item 1 of argv & \" && AWEGIT_CONFLICT_BRIEF=\" & quoted form of item 3 of argv & \" exec \" & quoted form of item 2 of argv",
+            "-e", "repeat with argIndex from 4 to (count of argv)",
+            "-e", "set launch to launch & \" \" & quoted form of item argIndex of argv",
+            "-e", "end repeat",
+            "-e", "tell application \"Terminal\"",
+            "-e", "do script launch",
+            "-e", "activate",
+            "-e", "end tell",
+            "-e", "end run",
+        ]);
+        command.arg(repo).arg(tool).arg(brief).env("AWEGIT_CONFLICT_BRIEF", brief);
+        for arg in process_args_from_plan(plan) {
+            command.arg(arg);
+        }
+    } else {
+        command.args([
+            "-e", "on run argv",
+            "-e", "tell application \"Terminal\"",
+            "-e", "do script (\"cd -- \" & quoted form of item 1 of argv & \" && exec \" & quoted form of item 2 of argv)",
+            "-e", "activate",
+            "-e", "end tell",
+            "-e", "end run",
+        ])
+        .arg(repo)
+        .arg(tool);
+    }
+    let output = command.output().map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn launch_linux_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> Result<(), String> {
+    let mut command = Command::new("x-terminal-emulator");
+    if let Some(brief) = brief {
+        command.arg("-e")
+            .arg("env")
+            .arg(format!("AWEGIT_CONFLICT_BRIEF={}", brief.display()))
+            .arg(tool)
+            .env("AWEGIT_CONFLICT_BRIEF", brief);
+        for arg in process_args_from_plan(plan) {
+            command.arg(arg);
+        }
+    } else {
+        command.arg("-e").arg(tool);
+    }
+    command.current_dir(repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -683,31 +964,49 @@ fn open_desktop_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn spawn_agent_executable(exe: &Path, folder: &Path) -> Result<(), String> {
+fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::process::Stdio;
         let mut command = Command::new(exe);
-        command.arg(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.arg(folder);
+        if let Some(extra) = extra {
+            command.arg(extra);
+        }
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         awegit_git::hide_console(&mut command);
         command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
-        let status = Command::new("/usr/bin/open").arg("-a").arg(exe).arg(folder).status().map_err(|error| error.to_string())?;
+        let mut command = Command::new("/usr/bin/open");
+        command.arg("-a").arg(exe).arg(folder);
+        if let Some(extra) = extra {
+            command.arg(extra);
+        }
+        let status = command.status().map_err(|error| error.to_string())?;
         if !status.success() {
             return Err("agent-desktop-missing".into());
         }
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        Command::new(exe).arg(folder).spawn().map_err(|_| "agent-desktop-missing".to_string())?;
+        let mut command = Command::new(exe);
+        command.arg(folder);
+        if let Some(extra) = extra {
+            command.arg(extra);
+        }
+        command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
     }
     Ok(())
 }
 
 /// Open one detected desktop on `folder`. `found` comes from the last scan.
 pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str) -> Result<(), String> {
+    open_agent_desktop_with(app, folder, found, None)
+}
+
+fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, extra: Option<&Path>) -> Result<(), String> {
     if !folder.is_dir() {
         return Err("agent-desktop-missing".into());
     }
@@ -715,14 +1014,74 @@ pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str) -> Res
     if found.is_empty() {
         return Err("agent-desktop-missing".into());
     }
-    if let Some(_marker) = found.strip_prefix("url:") {
+    if found.starts_with("url:") {
         return open_desktop_url(&agent_desktop_url(&app.url, folder)?);
     }
     let exe = Path::new(found);
     if !exe.is_file() && !exe.is_dir() {
         return Err("agent-desktop-missing".into());
     }
-    spawn_agent_executable(exe, folder)
+    spawn_agent_executable(exe, folder, extra)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAgentOpened {
+    pub brief_path: String,
+    pub instruction: String,
+    pub opened: String,
+}
+
+pub(crate) fn conflict_brief_path(repo: &Path, prompt: &str) -> Result<PathBuf, String> {
+    let brief = awegit_git::write_conflict_brief(repo, prompt).map_err(|error| error.to_string())?;
+    if brief.is_absolute() {
+        return Ok(brief);
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => Ok(cwd.join(brief)),
+        Err(_) => Ok(brief),
+    }
+}
+
+fn opened_conflict_agent(brief: &Path, opened: String) -> ConflictAgentOpened {
+    ConflictAgentOpened {
+        brief_path: brief.display().to_string(),
+        instruction: CONFLICT_AGENT_INSTRUCTION.to_string(),
+        opened,
+    }
+}
+
+/// Write the brief, then start the selected CLI or desktop app. The prompt is not a process argument.
+pub fn launch_conflict_agent(
+    repo: &Path,
+    prompt: &str,
+    kind: &str,
+    cli: Option<&TerminalCli>,
+    app: Option<&AgentDesktop>,
+    found: Option<&str>,
+) -> Result<ConflictAgentOpened, String> {
+    match kind {
+        "cli" => {
+            let cli = cli.ok_or_else(|| "A CLI entry is required to launch a conflict agent.".to_string())?;
+            let brief = conflict_brief_path(repo, prompt)?;
+            launch_terminal_cli(cli, repo, Some(&brief), prompt)?;
+            Ok(opened_conflict_agent(&brief, cli.name.clone()))
+        }
+        "desktop" => {
+            let app = app.ok_or_else(|| "A desktop app is required to launch a conflict agent.".to_string())?;
+            let found = found.map(str::trim).filter(|value| !value.is_empty()).ok_or_else(|| {
+                "A detected desktop target is required to launch a conflict agent.".to_string()
+            })?;
+            let brief = conflict_brief_path(repo, prompt)?;
+            if found.starts_with("url:") {
+                open_agent_desktop(app, repo, found)?;
+            } else {
+                open_agent_desktop_with(app, repo, found, Some(&brief))?;
+            }
+            Ok(opened_conflict_agent(&brief, app.name.clone()))
+        }
+        _ => Err("Conflict agent kind must be cli or desktop.".into()),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1427,6 +1786,61 @@ mod tests {
     use super::{pick_tool, tools_from_fork_json};
 
     #[test]
+    fn conflict_launch_keeps_the_prompt_out_of_the_shell() {
+        use super::{conflict_cli_flags, process_args_from_plan, terminal_launch_plan, CONFLICT_AGENT_INSTRUCTION};
+
+        let prompt = "hostile prompt % & | < > ^ \" must not reach cmd";
+        let claude = terminal_launch_plan("claude", Some(prompt));
+        assert_eq!(
+            claude.shell,
+            r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%" %AWEGIT_CONFLICT_FLAGS% "%AWEGIT_CONFLICT_ASK%""#
+        );
+        assert!(claude.shell.contains("AWEGIT_CONFLICT_ASK"));
+        assert!(!claude.shell.contains(prompt));
+        assert!(!claude.shell.contains("hostile"));
+        assert!(!claude.shell.contains("--permission-mode"));
+        assert!(!claude.raw_arg.contains(prompt));
+        assert!(!claude.raw_arg.contains("AWEGIT_CONFLICT"));
+        assert_eq!(claude.raw_arg, r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#);
+        assert_eq!(claude.flags, "--permission-mode acceptEdits");
+        assert_eq!(claude.ask, CONFLICT_AGENT_INSTRUCTION);
+        assert!(!claude.ask.contains("hostile"));
+
+        let plain = terminal_launch_plan("claude", None);
+        assert_eq!(plain.shell, r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%""#);
+        assert!(!plain.shell.contains("AWEGIT_CONFLICT"));
+        assert!(plain.flags.is_empty());
+        assert!(plain.ask.is_empty());
+
+        assert_eq!(conflict_cli_flags("claude"), "--permission-mode acceptEdits");
+        assert_eq!(conflict_cli_flags("aider"), "--yes --message");
+        assert_eq!(conflict_cli_flags("grok"), "");
+        assert_eq!(conflict_cli_flags("codex"), "");
+        assert_eq!(conflict_cli_flags("cursor-agent"), "");
+        assert_eq!(conflict_cli_flags("gemini"), "");
+        assert_eq!(terminal_launch_plan("aider", Some(prompt)).flags, "--yes --message");
+        assert_eq!(terminal_launch_plan("grok", Some(prompt)).flags, "");
+        assert!(!terminal_launch_plan("grok", Some(prompt)).shell.contains(prompt));
+
+        assert!(CONFLICT_AGENT_INSTRUCTION.is_ascii());
+        for ch in ['%', '&', '|', '<', '>', '^', '"'] {
+            assert!(!CONFLICT_AGENT_INSTRUCTION.contains(ch), "{ch} in conflict instruction");
+        }
+
+        let claude_args = process_args_from_plan(&claude);
+        assert_eq!(
+            claude_args,
+            vec!["--permission-mode".to_string(), "acceptEdits".to_string(), CONFLICT_AGENT_INSTRUCTION.to_string()]
+        );
+        assert!(claude_args.iter().all(|arg| !arg.contains("hostile") && !arg.contains(prompt)));
+        let aider = terminal_launch_plan("aider", Some(prompt));
+        let aider_args = process_args_from_plan(&aider);
+        assert_eq!(aider_args[..2], ["--yes".to_string(), "--message".to_string()]);
+        assert_eq!(aider_args[2], CONFLICT_AGENT_INSTRUCTION);
+        assert_eq!(process_args_from_plan(&terminal_launch_plan("grok", Some(prompt))), vec![CONFLICT_AGENT_INSTRUCTION.to_string()]);
+    }
+
+    #[test]
     fn terminal_cli_detection_accepts_commands_paths_and_skips_missing_files() {
         use super::{detected_terminal_clis, TerminalCli};
         use std::fs;
@@ -1476,6 +1890,70 @@ mod tests {
             { "id": "mine", "name": "Mine", "path": "C:/tools/mine.exe" },
         ]));
         assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), path: "C:/tools/mine.exe".into() }]);
+    }
+
+    #[test]
+    fn prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok() {
+        use super::prompt_file_flag;
+        assert_eq!(prompt_file_flag("aider"), Some("--message-file"));
+        assert_eq!(prompt_file_flag("grok"), Some("--prompt-file"));
+        assert_eq!(prompt_file_flag("claude"), None);
+        assert_eq!(prompt_file_flag("codex"), None);
+        assert_eq!(prompt_file_flag("cursor-agent"), None);
+        assert_eq!(prompt_file_flag("gemini"), None);
+        assert_eq!(prompt_file_flag("not-a-real-cli"), None);
+    }
+
+    #[test]
+    fn prompt_file_flag_powershell_script_covers_flag_and_positional_branches() {
+        let script = super::powershell_prompt_script();
+        assert!(script.contains("$ErrorActionPreference = 'Stop'"));
+        assert!(script.contains("Set-Location -LiteralPath $env:AWEGIT_TERMINAL_PROJECT"));
+        let flag_at = script
+            .find("& $env:AWEGIT_TERMINAL_CLI $env:AWEGIT_PROMPT_FLAG $env:AWEGIT_PROMPT_FILE")
+            .expect("flag branch");
+        let read_at = script
+            .find("Get-Content -LiteralPath $env:AWEGIT_PROMPT_FILE -Encoding UTF8 -Raw")
+            .expect("positional read");
+        let strip_at = script.find("[char]0xFEFF").expect("strip one leading U+FEFF");
+        let positional_at = script.find("& $env:AWEGIT_TERMINAL_CLI $text").expect("positional branch");
+        assert!(flag_at < read_at && read_at < strip_at && strip_at < positional_at);
+        assert!(script.contains("IsNullOrEmpty($env:AWEGIT_PROMPT_FLAG)"));
+        assert!(script.contains("Substring(1)"));
+        assert!(!script[positional_at..].contains("AWEGIT_PROMPT_FLAG"));
+        assert!(!script[positional_at..].contains("AWEGIT_PROMPT_FILE"));
+    }
+
+    #[test]
+    fn prompt_file_flag_file_starts_with_utf8_bom() {
+        let prompt = "请把两边的改动合并成一份。";
+        let path = super::write_prompt_file(prompt).unwrap();
+        let other = super::write_prompt_file(prompt).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(path.starts_with(std::env::temp_dir().join("awegit-ai-merge")));
+        assert_ne!(path, other);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&other);
+        let mut expected = vec![0xEF, 0xBB, 0xBF];
+        expected.extend_from_slice(prompt.as_bytes());
+        assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn prompt_file_flag_shell_command_uses_flag_or_cat() {
+        let repo = std::path::Path::new("/work/my repo");
+        let tool = std::path::Path::new("/usr/local/bin/aider");
+        let file = std::path::Path::new("/tmp/awegit-ai-merge/prompt.txt");
+        let quoted_repo = super::shell_single_quote(&repo.display().to_string());
+        let quoted_tool = super::shell_single_quote(&tool.display().to_string());
+        let quoted_file = super::shell_single_quote(&file.display().to_string());
+        assert_eq!(super::shell_single_quote("a'b"), "'a'\"'\"'b'");
+        let flagged = super::terminal_prompt_shell(tool, repo, file, Some("--message-file"));
+        assert_eq!(flagged, format!("cd -- {quoted_repo} && exec {quoted_tool} --message-file {quoted_file}"));
+        let positional = super::terminal_prompt_shell(tool, repo, file, None);
+        assert_eq!(positional, format!("cd -- {quoted_repo} && exec {quoted_tool} \"$(/bin/cat {quoted_file})\""));
+        assert!(!flagged.contains("请"));
+        assert!(!positional.contains("请"));
     }
 
     #[test]

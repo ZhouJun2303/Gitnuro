@@ -1,0 +1,985 @@
+//! One-shot conflict list and the prompt a coding agent can follow.
+//!
+//! Callers run this when the user asks, not on every status refresh.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{current_branch, Error, InProgress};
+
+const BRIEF_LIMIT: usize = 1_500_000;
+
+/// One unmerged path, classified for an agent that will resolve it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAgentTask {
+    pub path: String,
+    pub kind: String,
+    pub binary: bool,
+    pub ours: bool,
+    pub theirs: bool,
+    pub base: bool,
+    pub previous_path: Option<String>,
+}
+
+/// The in-progress operation, its conflicts, and the prompt that describes them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAgentPlan {
+    pub operation: String,
+    pub branch: String,
+    pub tasks: Vec<ConflictAgentTask>,
+    pub prompt: String,
+}
+
+/// Read unmerged paths once and build an agent prompt.
+///
+/// `locale` is `"en"` for English. Every other value is Chinese.
+pub fn conflict_agent_plan(repo: &Path, locale: &str) -> Result<ConflictAgentPlan, Error> {
+    let status = crate::cli::run(repo, &["status", "--porcelain", "-z"])?;
+    let records = parse_unmerged_status(&status.stdout)?;
+    let (stages, binary, renames) = if records.is_empty() {
+        (Vec::new(), HashSet::new(), Vec::new())
+    } else {
+        let listed = crate::cli::run(repo, &["ls-files", "-u", "--stage", "-z"])?;
+        let stages = parse_stage_modes(&listed.stdout)?;
+        let binary = unmerged_binary(binary_paths(repo)?, &records);
+        let renames = rename_pairs(repo);
+        (stages, binary, renames)
+    };
+    let tasks = classify(&records, &stages, &binary, &renames);
+    let operation = operation_name(repo)?;
+    let branch = current_branch(repo)?.unwrap_or_else(|| "HEAD".into());
+    let prompt = render_prompt(locale, &operation, &branch, &tasks);
+    Ok(ConflictAgentPlan {
+        operation,
+        branch,
+        tasks,
+        prompt,
+    })
+}
+
+/// Write `prompt` as UTF-8 to `<git-dir>/awegit/conflict-agent.md`.
+///
+/// The text is not passed to a shell. An empty prompt, a NUL, or more than
+/// 1_500_000 bytes is rejected before the git directory is touched.
+pub fn write_conflict_brief(repo: &Path, prompt: &str) -> Result<PathBuf, Error> {
+    if let Some(message) = brief_rejected(prompt) {
+        return Err(Error::Git(message.into()));
+    }
+    let directory = crate::flow::git_dir(repo)?.join("awegit");
+    std::fs::create_dir_all(&directory).map_err(|source| Error::Read {
+        path: directory.display().to_string(),
+        source,
+    })?;
+    let path = directory.join("conflict-agent.md");
+    std::fs::write(&path, prompt.as_bytes()).map_err(|source| Error::Read {
+        path: path.display().to_string(),
+        source,
+    })?;
+    std::path::absolute(&path).map_err(|source| Error::Read {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
+fn brief_rejected(prompt: &str) -> Option<&'static str> {
+    if prompt.is_empty() {
+        Some("conflict brief is empty")
+    } else if prompt.as_bytes().contains(&0) {
+        Some("conflict brief contains NUL")
+    } else if prompt.len() > BRIEF_LIMIT {
+        Some("conflict brief is larger than 1500000 bytes")
+    } else {
+        None
+    }
+}
+
+fn operation_name(repo: &Path) -> Result<String, Error> {
+    Ok(match crate::in_progress(repo)? {
+        Some(InProgress::Merge) => "merge",
+        Some(InProgress::Rebase) => "rebase",
+        Some(InProgress::CherryPick) => "cherryPick",
+        Some(InProgress::Revert) => "revert",
+        Some(InProgress::Am) => "am",
+        None => "unknown",
+    }
+    .to_string())
+}
+
+struct UnmergedRecord {
+    xy: [u8; 2],
+    path: String,
+}
+
+struct StageMode {
+    path: String,
+    stage: u8,
+    mode: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum BlobKind {
+    File,
+    Symlink,
+    Gitlink,
+}
+
+fn blob_kind(mode: u32) -> BlobKind {
+    match mode {
+        160000 => BlobKind::Gitlink,
+        120000 => BlobKind::Symlink,
+        _ => BlobKind::File,
+    }
+}
+
+fn is_unmerged(xy: [u8; 2]) -> bool {
+    matches!(&xy, b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU")
+}
+
+fn utf8_path(bytes: &[u8]) -> Result<String, Error> {
+    std::str::from_utf8(bytes)
+        .map(str::to_string)
+        .map_err(|_| Error::Git("path is not utf-8".into()))
+}
+
+/// `XY PATH\0` for ordinary rows. A rename or copy consumes the next NUL field.
+fn parse_unmerged_status(bytes: &[u8]) -> Result<Vec<UnmergedRecord>, Error> {
+    let mut records = Vec::new();
+    let mut parts = bytes.split(|byte| *byte == 0);
+    while let Some(part) = parts.next() {
+        if part.len() < 3 || part[2] != b' ' {
+            continue;
+        }
+        let xy = [part[0], part[1]];
+        if xy.contains(&b'R') || xy.contains(&b'C') {
+            let _second = parts.next();
+            continue;
+        }
+        if !is_unmerged(xy) {
+            continue;
+        }
+        let path = utf8_path(&part[3..])?;
+        if path.is_empty() {
+            continue;
+        }
+        records.push(UnmergedRecord { xy, path });
+    }
+    Ok(records)
+}
+
+fn parse_stage_modes(bytes: &[u8]) -> Result<Vec<StageMode>, Error> {
+    let mut stages = Vec::new();
+    for record in bytes.split(|byte| *byte == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let path = utf8_path(&record[tab + 1..])?;
+        if path.is_empty() {
+            continue;
+        }
+        let mut fields = record[..tab]
+            .split(|byte| *byte == b' ')
+            .filter(|field| !field.is_empty());
+        let (Some(mode), Some(_oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Ok(mode) = std::str::from_utf8(mode) else {
+            continue;
+        };
+        let Ok(mode) = mode.parse::<u32>() else {
+            continue;
+        };
+        let Ok(stage) = std::str::from_utf8(stage) else {
+            continue;
+        };
+        let Ok(stage) = stage.parse::<u8>() else {
+            continue;
+        };
+        if (1..=3).contains(&stage) {
+            stages.push(StageMode { path, stage, mode });
+        }
+    }
+    Ok(stages)
+}
+
+/// Paths whose numstat added-column is `-`.
+///
+/// A bare `git diff --numstat` compares the worktree with stage 2. Git leaves
+/// a binary conflict matching that stage, so the column stays `0`. Asking for
+/// both stage 2 and stage 3 prints `-\t-` when either blob is binary.
+fn binary_paths(repo: &Path) -> Result<HashSet<String>, Error> {
+    let output = crate::cli::run_output(
+        repo,
+        &[
+            "diff",
+            "--numstat",
+            "-z",
+            "--ours",
+            "--theirs",
+            "--no-ext-diff",
+        ],
+    )?;
+    if !matches!(output.status.code(), Some(0) | Some(1)) {
+        return Err(Error::Git(format!(
+            "git diff --numstat failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(parse_numstat_binary(&output.stdout))
+}
+
+fn unmerged_binary(mut paths: HashSet<String>, records: &[UnmergedRecord]) -> HashSet<String> {
+    let wanted: HashSet<&str> = records.iter().map(|record| record.path.as_str()).collect();
+    paths.retain(|path| wanted.contains(path.as_str()));
+    paths
+}
+
+fn split_numstat(record: &[u8]) -> Option<(&[u8], &[u8])> {
+    let tab = record.iter().position(|byte| *byte == b'\t')?;
+    let added = &record[..tab];
+    let rest = &record[tab + 1..];
+    let tab = rest.iter().position(|byte| *byte == b'\t')?;
+    Some((added, &rest[tab + 1..]))
+}
+
+fn parse_numstat_binary(bytes: &[u8]) -> HashSet<String> {
+    let parts: Vec<&[u8]> = bytes.split(|byte| *byte == 0).collect();
+    let mut binary = HashSet::new();
+    let mut index = 0;
+    while index < parts.len() {
+        let record = parts[index];
+        index += 1;
+        if record.is_empty() {
+            continue;
+        }
+        let Some((added, path)) = split_numstat(record) else {
+            continue;
+        };
+        let (old, path) = if path.is_empty() {
+            if index + 1 >= parts.len() {
+                break;
+            }
+            let old = parts[index];
+            let path = parts[index + 1];
+            index += 2;
+            (Some(old), path)
+        } else {
+            (None, path)
+        };
+        if added != b"-" {
+            continue;
+        }
+        for path in old.into_iter().chain(std::iter::once(path)) {
+            if let Ok(path) = std::str::from_utf8(path) {
+                if !path.is_empty() {
+                    binary.insert(path.to_string());
+                }
+            }
+        }
+    }
+    binary
+}
+
+fn rename_pairs(repo: &Path) -> Vec<(String, String)> {
+    let Ok(dir) = crate::flow::git_dir(repo) else {
+        return Vec::new();
+    };
+    let Some(head) = [
+        "MERGE_HEAD",
+        "REBASE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+    ]
+    .into_iter()
+    .find(|name| dir.join(name).is_file()) else {
+        return Vec::new();
+    };
+    let range = format!("HEAD...{head}");
+    let Ok(output) = crate::cli::run_output(
+        repo,
+        &["diff", "-M", "--name-status", "-z", "--no-ext-diff", &range],
+    ) else {
+        return Vec::new();
+    };
+    if !matches!(output.status.code(), Some(0) | Some(1)) {
+        return Vec::new();
+    }
+    parse_renames(&output.stdout)
+}
+
+fn parse_renames(bytes: &[u8]) -> Vec<(String, String)> {
+    let mut records = bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty());
+    let mut renames = Vec::new();
+    while let Some(status) = records.next() {
+        let Some(first) = records.next() else { break };
+        let Some(&kind) = status.first() else {
+            continue;
+        };
+        if !matches!(kind, b'R' | b'C') {
+            continue;
+        }
+        let Some(path) = records.next() else { break };
+        if kind != b'R' {
+            continue;
+        }
+        let (Ok(old), Ok(new)) = (std::str::from_utf8(first), std::str::from_utf8(path)) else {
+            continue;
+        };
+        if !old.is_empty() && !new.is_empty() && old != new {
+            renames.push((old.to_string(), new.to_string()));
+        }
+    }
+    renames
+}
+
+/// Classify without starting Git. `renames` are `(old, new)` pairs.
+fn classify(
+    records: &[UnmergedRecord],
+    stages: &[StageMode],
+    binary: &HashSet<String>,
+    renames: &[(String, String)],
+) -> Vec<ConflictAgentTask> {
+    let mut tasks = Vec::new();
+    let mut seen = HashSet::new();
+    for record in records {
+        if !seen.insert(record.path.clone()) {
+            continue;
+        }
+        let present: Vec<&StageMode> = stages
+            .iter()
+            .filter(|stage| stage.path == record.path && (1..=3).contains(&stage.stage))
+            .collect();
+        let (kind, previous_path) = kind_of(record.xy, &record.path, &present, renames);
+        tasks.push(ConflictAgentTask {
+            path: record.path.clone(),
+            kind,
+            binary: binary.contains(&record.path),
+            ours: present.iter().any(|stage| stage.stage == 2),
+            theirs: present.iter().any(|stage| stage.stage == 3),
+            base: present.iter().any(|stage| stage.stage == 1),
+            previous_path,
+        });
+    }
+    tasks.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
+    tasks
+}
+
+fn kind_of(
+    xy: [u8; 2],
+    path: &str,
+    present: &[&StageMode],
+    renames: &[(String, String)],
+) -> (String, Option<String>) {
+    let side_kinds: HashSet<BlobKind> = present
+        .iter()
+        .filter(|stage| stage.stage == 2 || stage.stage == 3)
+        .map(|stage| blob_kind(stage.mode))
+        .collect();
+    if side_kinds.contains(&BlobKind::Gitlink) && side_kinds.len() == 1 {
+        return ("submodule".into(), None);
+    }
+    let all_kinds: HashSet<BlobKind> = present.iter().map(|stage| blob_kind(stage.mode)).collect();
+    if all_kinds.len() > 1 {
+        return ("typeChange".into(), None);
+    }
+    if all_kinds.len() == 1 && all_kinds.contains(&BlobKind::Symlink) {
+        return ("symlink".into(), None);
+    }
+    let kind = match &xy {
+        b"UD" => "modifyDelete",
+        b"DU" => "deleteModify",
+        b"DD" => "bothDeleted",
+        b"AA" => "addAdd",
+        b"AU" => "addedByUs",
+        b"UA" => "addedByThem",
+        b"UU" => {
+            if let Some(old) = renames.iter().find(|(old, new)| new == path && old != path) {
+                return ("rename".into(), Some(old.0.clone()));
+            }
+            "content"
+        }
+        _ => "content",
+    };
+    (kind.into(), None)
+}
+
+fn render_prompt(
+    locale: &str,
+    operation: &str,
+    branch: &str,
+    tasks: &[ConflictAgentTask],
+) -> String {
+    let english = locale == "en";
+    let mut out = String::new();
+    if english {
+        push(&mut out, "Conflict tasks for a coding agent.");
+        push(&mut out, "");
+        push(&mut out, &format!("Operation: {operation}"));
+        push(&mut out, &format!("Branch: {branch}"));
+        push(&mut out, "");
+        push(
+            &mut out,
+            "Ours is stage 2 (the current branch). Theirs is stage 3 (the incoming side).",
+        );
+        if operation == "rebase" {
+            push(&mut out, "This is a rebase. Do not swap the two sides. Stage 2 stays the branch you are rebasing onto, and stage 3 stays the commit being replayed.");
+        }
+        push(&mut out, "");
+        push(&mut out, "Rules:");
+        push(&mut out, "- Only change the listed paths.");
+        push(&mut out, "- Do not commit.");
+        push(&mut out, "- Do not push.");
+        push(&mut out, "- Do not reset.");
+        push(&mut out, "- Do not abort.");
+        push(&mut out, "- Do not skip.");
+        push(
+            &mut out,
+            "- Do not leave conflict markers <<<<<<< ======= >>>>>>>.",
+        );
+        push(&mut out, "- After each task, stage only that path.");
+        push(
+            &mut out,
+            "- If a step is unsafe, leave the path unmerged and continue with the next task.",
+        );
+    } else {
+        push(&mut out, "给编码 Agent 的冲突处理任务。");
+        push(&mut out, "");
+        push(&mut out, &format!("操作：{operation}"));
+        push(&mut out, &format!("分支：{branch}"));
+        push(&mut out, "");
+        push(
+            &mut out,
+            "我们的版本是阶段 2（当前分支）。对方是阶段 3（传入侧）。",
+        );
+        if operation == "rebase" {
+            push(&mut out, "这是变基。不要把两侧对调。阶段 2 仍是正在变基到的当前分支，阶段 3 仍是正在重放的传入提交。");
+        }
+        push(&mut out, "");
+        push(&mut out, "规则：");
+        push(&mut out, "- 只处理列出的路径。");
+        push(&mut out, "- 不要提交。");
+        push(&mut out, "- 不要推送。");
+        push(&mut out, "- 不要 reset。");
+        push(&mut out, "- 不要中止。");
+        push(&mut out, "- 不要 skip。");
+        push(
+            &mut out,
+            "- 解决后不能留下冲突标记 <<<<<<< ======= >>>>>>>。",
+        );
+        push(&mut out, "- 每个任务完成后只暂存该路径。");
+        push(&mut out, "- 不安全就留着未合并并继续下一项。");
+    }
+    push(&mut out, "");
+    if tasks.is_empty() {
+        push(
+            &mut out,
+            if english {
+                "There are no unmerged paths."
+            } else {
+                "没有未合并路径。"
+            },
+        );
+        return out;
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        push(
+            &mut out,
+            &format!("## {}. {} {}", index + 1, task.kind, task.path),
+        );
+        push(&mut out, &stage_line(task, english));
+        push(&mut out, &task_body(task, english));
+        push(&mut out, "");
+    }
+    out
+}
+
+fn push(out: &mut String, line: &str) {
+    out.push_str(line);
+    out.push('\n');
+}
+
+fn stage_line(task: &ConflictAgentTask, english: bool) -> String {
+    let mark = |present: bool| {
+        if english {
+            if present {
+                "yes"
+            } else {
+                "no"
+            }
+        } else if present {
+            "有"
+        } else {
+            "无"
+        }
+    };
+    if english {
+        format!(
+            "Present stages: base {}, stage 2 {}, stage 3 {}.",
+            mark(task.base),
+            mark(task.ours),
+            mark(task.theirs)
+        )
+    } else {
+        format!(
+            "已有阶段：base {}，阶段 2 {}，阶段 3 {}。",
+            mark(task.base),
+            mark(task.ours),
+            mark(task.theirs)
+        )
+    }
+}
+
+fn quoted(path: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in path.chars() {
+        if ch == '\\' || ch == '"' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+fn show_spec(stage: u8, path: &str) -> String {
+    quoted(&format!(":{stage}:{path}"))
+}
+
+fn task_body(task: &ConflictAgentTask, english: bool) -> String {
+    let path = quoted(&task.path);
+    let binary_merge = task.binary && matches!(task.kind.as_str(), "content" | "addAdd" | "rename");
+    let binary_delete = task.binary
+        && matches!(
+            task.kind.as_str(),
+            "modifyDelete" | "deleteModify" | "bothDeleted"
+        );
+    if binary_merge {
+        return binary_merge_body(task, &path, english);
+    }
+    if binary_delete {
+        return if english {
+            format!(
+                "This file is binary. Use checkout or git rm -- {path}. Do not edit it as text."
+            )
+        } else {
+            format!("这是二进制文件。用 checkout 或 git rm -- {path}，禁止文本编辑。")
+        };
+    }
+    match task.kind.as_str() {
+        "content" => {
+            if english {
+                format!("Open the worktree file, merge both sides' intent, then git add -- {path}.")
+            } else {
+                format!("打开工作区文件，合并双方意图，然后 git add -- {path}。")
+            }
+        }
+        "addAdd" => {
+            let ours = show_spec(2, &task.path);
+            let theirs = show_spec(3, &task.path);
+            if english {
+                format!("Both sides added this path. Merge the additions from git show {ours} and git show {theirs}, then git add -- {path}.")
+            } else {
+                format!("用 git show {ours} 和 git show {theirs} 合并两边新增内容，然后 git add -- {path}。")
+            }
+        }
+        "modifyDelete" => {
+            if english {
+                format!("We modified this path and they deleted it. If our change is still needed, keep the file and git add -- {path}. Otherwise git rm -- {path}.")
+            } else {
+                format!("我们改了，对方删了。我们的修改还需要就保留并 git add -- {path}，否则 git rm -- {path}。")
+            }
+        }
+        "deleteModify" => {
+            if english {
+                format!("We deleted this path and the incoming side modified it. If the incoming change is still needed, keep the file and git add -- {path}. Otherwise git rm -- {path}.")
+            } else {
+                format!("我们删了，传入侧改了。传入修改还需要就保留并 git add -- {path}，否则 git rm -- {path}。")
+            }
+        }
+        "bothDeleted" => {
+            if english {
+                format!("Both sides deleted this path. Run git rm -- {path}. If the file is already gone, git add -- {path} to mark it resolved.")
+            } else {
+                format!("两边都删了。git rm -- {path}，文件已经没了就 git add -- {path} 标记解决。")
+            }
+        }
+        "addedByUs" | "addedByThem" => {
+            if english {
+                let who = if task.kind == "addedByUs" {
+                    "We"
+                } else {
+                    "They"
+                };
+                format!("{who} added this path. If a directory occupies the path, stop and leave it unmerged. Otherwise git add -- {path}.")
+            } else {
+                format!("若该路径被目录占住就停下留未合并，否则 git add -- {path}。")
+            }
+        }
+        "rename" => rename_body(task, english, false),
+        "submodule" => {
+            if english {
+                format!("This is a gitlink. Do not merge submodule worktree files inside the parent repository. If the submodule worktree is dirty, leave the path unmerged. If it is clean, check out the commit to keep inside the submodule, then git add -- {path} in the parent repository.")
+            } else {
+                format!("这是 gitlink。不要在父仓库里合并子模块工作区文件。子模块工作区脏就留下未合并。干净时在子模块里检出要保留的提交，再在父仓库 git add -- {path}。")
+            }
+        }
+        "symlink" => {
+            if english {
+                format!("The blob is the link target. Do not turn it into a regular file without a reason. Then git add -- {path}.")
+            } else {
+                format!("blob 是链接目标，不要无故改成普通文件。确定目标后 git add -- {path}。")
+            }
+        }
+        "typeChange" => {
+            if english {
+                format!("The two sides have different types. Do not mix them into one file. If you cannot choose, leave the path unmerged.")
+            } else {
+                format!("两侧类型不同，不要混成一个文件。无法选择就留未合并。")
+            }
+        }
+        _ => {
+            if english {
+                format!("Leave {path} unmerged.")
+            } else {
+                format!("留着 {path} 未合并。")
+            }
+        }
+    }
+}
+
+fn binary_merge_body(task: &ConflictAgentTask, path: &str, english: bool) -> String {
+    let rename = if task.kind == "rename" {
+        Some(rename_body(task, english, true))
+    } else {
+        None
+    };
+    let choose = if english {
+        format!("This file is binary. Do not invent bytes and do not merge it as text. Choose one side with git checkout --ours -- {path} or git checkout --theirs -- {path}, then git add -- {path}. If you cannot decide, leave it unmerged.")
+    } else {
+        format!("不要编造字节，不要当文本合并。用 git checkout --ours -- {path} 或 git checkout --theirs -- {path} 选一侧再 git add -- {path}。无法判断就留未合并。")
+    };
+    match rename {
+        Some(prefix) => format!("{prefix} {choose}"),
+        None => choose,
+    }
+}
+
+fn rename_body(task: &ConflictAgentTask, english: bool, binary: bool) -> String {
+    let new = quoted(&task.path);
+    let old = task.previous_path.as_deref().map(quoted);
+    if english {
+        let names = match &old {
+            Some(old) => format!("The old path is {old} and the new path is {new}."),
+            None => format!("The new path is {new}. The old path is unknown."),
+        };
+        if binary {
+            names
+        } else {
+            format!("{names} Resolve the content at the target path, git add -- {new}, and handle the old path.")
+        }
+    } else {
+        let names = match &old {
+            Some(old) => format!("旧路径是 {old}，新路径是 {new}。"),
+            None => format!("新路径是 {new}，旧路径未知。"),
+        };
+        if binary {
+            names
+        } else {
+            format!("{names}在目标路径解决内容，git add -- {new}，并处理旧路径。")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(xy: &str, path: &str) -> UnmergedRecord {
+        let bytes = xy.as_bytes();
+        UnmergedRecord {
+            xy: [bytes[0], bytes[1]],
+            path: path.into(),
+        }
+    }
+
+    fn stage(path: &str, stage: u8, mode: u32) -> StageMode {
+        StageMode {
+            path: path.into(),
+            stage,
+            mode,
+        }
+    }
+
+    fn modes(path: &str) -> Vec<StageMode> {
+        (1..=3).map(|index| stage(path, index, 100644)).collect()
+    }
+
+    fn task<'a>(tasks: &'a [ConflictAgentTask], path: &str) -> &'a ConflictAgentTask {
+        tasks
+            .iter()
+            .find(|task| task.path == path)
+            .unwrap_or_else(|| panic!("missing {path}"))
+    }
+
+    #[test]
+    fn classify_names_every_kind_and_keeps_binary_as_a_flag() {
+        let records = vec![
+            record("UU", "content.txt"),
+            record("AA", "add.txt"),
+            record("UD", "mod-del.txt"),
+            record("DU", "del-mod.txt"),
+            record("DD", "both.txt"),
+            record("AU", "ours-add.txt"),
+            record("UA", "theirs-add.txt"),
+            record("UU", "renamed.txt"),
+            record("UU", "vendor"),
+            record("UU", "link"),
+            record("UD", "link-gone"),
+            record("UU", "switched"),
+            record("UU", "blob.bin"),
+            record("UU", "vendor-file"),
+            record("AA", "also-renamed"),
+            record("UU", "content.txt"),
+        ];
+        let mut stages = Vec::new();
+        stages.extend(modes("content.txt"));
+        stages.extend([stage("add.txt", 2, 100644), stage("add.txt", 3, 100755)]);
+        stages.extend([
+            stage("mod-del.txt", 1, 100644),
+            stage("mod-del.txt", 2, 100644),
+        ]);
+        stages.extend([
+            stage("del-mod.txt", 1, 100644),
+            stage("del-mod.txt", 3, 100644),
+        ]);
+        stages.push(stage("both.txt", 1, 100644));
+        stages.push(stage("ours-add.txt", 2, 100644));
+        stages.push(stage("theirs-add.txt", 3, 100644));
+        stages.extend(modes("renamed.txt"));
+        stages.extend([
+            stage("vendor", 1, 100644),
+            stage("vendor", 2, 160000),
+            stage("vendor", 3, 160000),
+        ]);
+        stages.extend([
+            stage("link", 1, 120000),
+            stage("link", 2, 120000),
+            stage("link", 3, 120000),
+        ]);
+        stages.extend([stage("link-gone", 1, 120000), stage("link-gone", 2, 120000)]);
+        stages.extend([stage("switched", 2, 100644), stage("switched", 3, 120000)]);
+        stages.extend([stage("blob.bin", 2, 100644), stage("blob.bin", 3, 100644)]);
+        stages.extend([
+            stage("vendor-file", 2, 160000),
+            stage("vendor-file", 3, 100644),
+        ]);
+        stages.extend(modes("also-renamed"));
+        let binary = HashSet::from([
+            "blob.bin".into(),
+            "mod-del.txt".into(),
+            "not-unmerged.bin".into(),
+        ]);
+        let renames = vec![
+            ("old.txt".into(), "renamed.txt".into()),
+            ("renamed.txt".into(), "renamed.txt".into()),
+            ("other.txt".into(), "also-renamed".into()),
+            ("before".into(), "vendor".into()),
+        ];
+        let tasks = classify(&records, &stages, &binary, &renames);
+        assert_eq!(
+            tasks
+                .iter()
+                .filter(|task| task.path == "content.txt")
+                .count(),
+            1
+        );
+
+        let content = task(&tasks, "content.txt");
+        assert_eq!(content.kind, "content");
+        assert!(!content.binary);
+        assert!(content.ours && content.theirs && content.base);
+        assert_eq!(content.previous_path, None);
+
+        let add = task(&tasks, "add.txt");
+        assert_eq!(add.kind, "addAdd");
+        assert!(!add.base && add.ours && add.theirs);
+
+        let modified = task(&tasks, "mod-del.txt");
+        assert_eq!(modified.kind, "modifyDelete");
+        assert!(modified.binary);
+        assert!(modified.base && modified.ours && !modified.theirs);
+
+        let deleted = task(&tasks, "del-mod.txt");
+        assert_eq!(deleted.kind, "deleteModify");
+        assert!(deleted.base && !deleted.ours && deleted.theirs);
+
+        let both = task(&tasks, "both.txt");
+        assert_eq!(both.kind, "bothDeleted");
+        assert!(both.base && !both.ours && !both.theirs);
+
+        assert_eq!(task(&tasks, "ours-add.txt").kind, "addedByUs");
+        assert!(task(&tasks, "ours-add.txt").ours && !task(&tasks, "ours-add.txt").theirs);
+        assert_eq!(task(&tasks, "theirs-add.txt").kind, "addedByThem");
+        assert!(!task(&tasks, "theirs-add.txt").ours && task(&tasks, "theirs-add.txt").theirs);
+
+        let renamed = task(&tasks, "renamed.txt");
+        assert_eq!(renamed.kind, "rename");
+        assert_eq!(renamed.previous_path.as_deref(), Some("old.txt"));
+
+        let vendor = task(&tasks, "vendor");
+        assert_eq!(vendor.kind, "submodule");
+        assert_eq!(vendor.previous_path, None);
+
+        assert_eq!(task(&tasks, "link").kind, "symlink");
+        assert_eq!(task(&tasks, "link-gone").kind, "symlink");
+        assert_eq!(task(&tasks, "switched").kind, "typeChange");
+        assert_eq!(task(&tasks, "vendor-file").kind, "typeChange");
+
+        let blob = task(&tasks, "blob.bin");
+        assert_eq!(blob.kind, "content");
+        assert!(blob.binary);
+        assert_eq!(task(&tasks, "also-renamed").kind, "addAdd");
+        assert!(tasks.iter().all(|task| task.path != "not-unmerged.bin"));
+    }
+
+    #[test]
+    fn classify_sorts_paths_by_bytes() {
+        let records = vec![record("UU", "b"), record("UU", "a"), record("UU", "Z")];
+        let tasks = classify(&records, &[], &HashSet::new(), &[]);
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.path.as_str())
+                .collect::<Vec<_>>(),
+            ["Z", "a", "b"]
+        );
+    }
+
+    #[test]
+    fn parsers_keep_unmerged_paths_binary_rows_and_renames() {
+        let status = b"R  old\x00new\x00UU my file.txt\x00UD gone\x00?? extra\x00AA both\x00";
+        let records = parse_unmerged_status(status).unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.path.as_str())
+                .collect::<Vec<_>>(),
+            ["my file.txt", "gone", "both"]
+        );
+
+        let listed = b"100644 abc 1\tmy file.txt\x00120000 def 2\tlink\x00160000 ghi 3\tvendor\x00";
+        let stages = parse_stage_modes(listed).unwrap();
+        assert_eq!(stages.len(), 3);
+        assert_eq!(stages[0].mode, 100644);
+        assert_eq!(stages[1].mode, 120000);
+        assert_eq!(stages[2].stage, 3);
+
+        let numstat = b"0\t1\tkeep.txt\x00-\t-\tbin.dat\x000\t0\tbin.dat\x00-\t-\t\x00old name\x00new name\x003\t1\t\x00old\x00new.txt\x00";
+        let binary = parse_numstat_binary(numstat);
+        assert!(binary.contains("bin.dat"));
+        assert!(binary.contains("old name") && binary.contains("new name"));
+        assert!(!binary.contains("keep.txt") && !binary.contains("new.txt"));
+
+        let names = b"M\x00content.txt\x00R095\x00old.txt\x00renamed.txt\x00C100\x00src\x00copy\x00D\x00gone\x00";
+        assert_eq!(
+            parse_renames(names),
+            vec![("old.txt".into(), "renamed.txt".into())]
+        );
+    }
+
+    #[test]
+    fn prompt_uses_english_only_for_en_and_states_rebase_sides() {
+        let records = vec![
+            record("UU", "content.txt"),
+            record("AA", "add.txt"),
+            record("UD", "mod-del.txt"),
+            record("DU", "del-mod.txt"),
+            record("DD", "both.txt"),
+            record("AU", "ours-add.txt"),
+            record("UA", "theirs-add.txt"),
+            record("UU", "renamed.txt"),
+            record("UU", "vendor"),
+            record("UU", "link"),
+            record("UU", "switched"),
+            record("UU", "blob.bin"),
+        ];
+        let mut stages = Vec::new();
+        stages.extend(modes("content.txt"));
+        stages.extend([
+            stage("add.txt", 2, 100644),
+            stage("add.txt", 3, 100644),
+        ]);
+        stages.extend([stage("mod-del.txt", 2, 100644)]);
+        stages.extend([stage("del-mod.txt", 3, 100644)]);
+        stages.push(stage("both.txt", 1, 100644));
+        stages.push(stage("ours-add.txt", 2, 100644));
+        stages.push(stage("theirs-add.txt", 3, 100644));
+        stages.extend(modes("renamed.txt"));
+        stages.extend([
+            stage("vendor", 2, 160000),
+            stage("vendor", 3, 160000),
+        ]);
+        stages.extend([stage("link", 2, 120000), stage("link", 3, 120000)]);
+        stages.extend([
+            stage("switched", 2, 100644),
+            stage("switched", 3, 160000),
+        ]);
+        stages.extend(modes("blob.bin"));
+        let binary = HashSet::from(["blob.bin".into(), "mod-del.txt".into()]);
+        let renames = vec![("old.txt".into(), "renamed.txt".into())];
+        let tasks = classify(&records, &stages, &binary, &renames);
+        let chinese = render_prompt("zh", "merge", "main", &tasks);
+        let english = render_prompt("en", "rebase", "feature", &tasks);
+        let also_chinese = render_prompt("EN", "merge", "main", &tasks);
+        assert!(also_chinese.contains("不要提交"));
+        for phrase in [
+            "不要提交",
+            "不要推送",
+            "不要中止",
+            "阶段 2",
+            "阶段 3",
+            "不要编造字节",
+            "不要当文本合并",
+            "gitlink",
+        ] {
+            assert!(chinese.contains(phrase), "missing {phrase}\n{chinese}");
+        }
+        assert!(!chinese.contains("不要把两侧对调"));
+        assert!(chinese.contains("旧路径是 \"old.txt\""));
+        assert!(chinese.contains("用 checkout 或 git rm"));
+        for phrase in [
+            "Do not commit",
+            "Do not push",
+            "Do not abort",
+            "stage 2",
+            "stage 3",
+            "Do not swap the two sides",
+            "Do not invent bytes",
+        ] {
+            assert!(english.contains(phrase), "missing {phrase}\n{english}");
+        }
+        assert!(english.contains("Operation: rebase"));
+        assert!(english.contains("Branch: feature"));
+        assert!(chinese.contains("## 1. addAdd add.txt"));
+        let json = serde_json::to_value(task(&tasks, "renamed.txt")).unwrap();
+        assert_eq!(json["previousPath"], "old.txt");
+        assert!(json.get("previous_path").is_none());
+    }
+
+    #[test]
+    fn brief_rejects_empty_nul_and_oversize_text() {
+        assert_eq!(brief_rejected(""), Some("conflict brief is empty"));
+        assert_eq!(brief_rejected("a\0b"), Some("conflict brief contains NUL"));
+        assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT)).is_none());
+        assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT + 1)).is_some());
+    }
+}

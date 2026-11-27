@@ -1040,7 +1040,9 @@ export function copyText(shell: ShellState, text: string) {
       fallback();
       return;
     }
-    void clipboard.writeText(text).catch(() => fallback());
+    return clipboard.writeText(text).catch(() => {
+      fallback();
+    });
   }
 
 export function clearTextSelection(shell: ShellState) {

@@ -6,6 +6,10 @@
 
 ## 最近完成
 
+- [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。
+
+- [x] 变更栏在冲突时提供带动画的 AI 解决按钮和二级确认；按内容、增删、双方新增、重命名、二进制、子模块等类型派发任务；提示词写入仓库 Git 目录的 awegit/conflict-agent.md，再打开所选 CLI 或桌面程序。实现见本条所在提交 `feat: 分支菜单增加 AI 合并，冲突可交给 Agent 按类型解决`。回归见 `conflict_agent_plan_sorts_content_delete_add_and_binary`、`conflict_launch_keeps_the_prompt_out_of_the_shell` 及 `e2e/conflict-agent.spec.ts`，覆盖三套主题。
+
 - [x] 打开已经不存在的仓库时卸掉该路径，错误文案不再带上 `: missing`，工作区菜单在错误页仍可切换。克隆、打开、新建仓库移到单独的「文件」菜单。终端 CLI 补上 CC Switch 的 OpenClaw、Hermes、Pi、MiniMax Code、DeepSeek Harness、Antigravity CLI、Oh My Pi，并把 Grok、Kimi、Copilot 的显示名对齐；设置 schema 升到 3，只给非空列表补一次，清空后的列表保持空白。实现见本条所在提交 `fix: 缺失仓库可切换工作区，文件菜单独立，并补上主流 CLI`。回归见 `settings_schema_3_adds_ccswitch_clis_once_and_keeps_an_empty_list` 及 `e2e/missing-workspace.spec.ts`，覆盖三套主题。
 
 - [x] 项目标签和工作树右键增加 AgentGUI，只列出偏好设置里检测到的 Agent 桌面，并用仓库目录打开。实现见本条所在提交 `feat: 项目菜单接入已检测到的 Agent 桌面`。回归见 `agent_desktop_urls_encode_query_paths_and_keep_file_slashes`、`agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol`、`settings_missing_agent_desktops_use_presets_without_a_schema_bump` 及 `e2e/tool-detection.spec.ts` 的 AgentGUI 用例，覆盖三套主题。
