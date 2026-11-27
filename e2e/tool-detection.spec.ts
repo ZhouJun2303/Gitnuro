@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { AgentDesktop, TerminalCli } from "../src/lib/status";
 import { pinLabSettings } from "./helpers";
 
 const commonTools = [
@@ -233,6 +234,89 @@ for (const theme of themes) {
     await agent.hover();
     await expect(submenu.getByRole("menuitem")).toHaveText(["Claude Desktop"]);
     expect(scans).toBe(1);
+  });
+}
+
+for (const theme of themes) {
+  test(`${theme.name}: independent agent profiles show actual paths and launch with their own settings`, async ({ page }) => {
+    const desktop = { id: "codex-desktop", name: "Codex Desktop", url: "codex://threads/new?path={path}" };
+    const cli = { id: "codex", name: "Codex CLI", path: "codex" };
+    const installedDesktop = "C:/Program Files/WindowsApps/OpenAI.Codex/app/Codex.exe";
+    const customDesktop = "D:/Portable Agents/Separate Codex Installation/Codex.exe";
+    const installedCli = "C:/Users/Developer/AppData/Roaming/npm/codex.cmd";
+    const desktopEnv = "AGENT_BASE_URL=https://desktop.example.invalid/v1\nAGENT_API_KEY=${DESKTOP_AGENT_KEY}";
+    const cliEnv = "AGENT_BASE_URL=https://cli.example.invalid/v1\nAGENT_API_KEY=${CLI_AGENT_KEY}";
+    let openedDesktop: AgentDesktop | undefined;
+    let openedCli: TerminalCli | undefined;
+    await pinLabSettings(page, { agentDesktops: [desktop], terminalClis: [cli], agentDesktopFound: null, terminalCliFound: null });
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      let value: Record<string, string> | null = null;
+      if (cmd === "detect_agent_desktops") {
+        value = Object.fromEntries((args.apps as AgentDesktop[]).map((app) => [app.id, app.path === customDesktop ? customDesktop : `url:${installedDesktop}`]));
+      } else if (cmd === "detect_terminal_clis") {
+        value = Object.fromEntries((args.clis as TerminalCli[]).filter((item) => item.path === "codex").map((item) => [item.id, installedCli]));
+      } else if (cmd === "open_agent_desktop") {
+        openedDesktop = args.app;
+      } else if (cmd === "open_terminal") {
+        openedCli = args.cli;
+      } else {
+        return route.fallback();
+      }
+      return route.fulfill({ json: { ok: true, value } });
+    });
+
+    if (theme.name === "dark") await page.setViewportSize({ width: 960, height: 640 });
+    await openTools(page, "diff", theme);
+    const desktops = page.getByRole("region", { name: /Agent 桌面|Agent desktops/ });
+    const clis = page.getByRole("region", { name: /终端 CLI|Terminal CLIs/ });
+    const configure = async (input: ReturnType<Page["locator"]>, value: string) => {
+      await input.fill(value);
+      await input.press("Tab");
+    };
+
+    await desktops.getByRole("button", { name: /^(添加桌面端|Add desktop)$/ }).click();
+    const customApp = desktops.locator("[data-agent]").last();
+    await configure(customApp.locator(".cli-name"), "Codex Desktop B");
+    await customApp.locator("summary").click();
+    await configure(customApp.getByRole("textbox", { name: /程序或启动脚本的完整路径|Full path to a program or launcher script/ }), customDesktop);
+    await configure(customApp.getByRole("textbox", { name: /启动参数|Arguments/ }), "--folder\n{path}");
+    await configure(customApp.getByRole("textbox", { name: /环境变量|Environment variables/ }), desktopEnv);
+    await desktops.getByRole("button", { name: /^(检测桌面端|Detect desktops)$/ }).click();
+    await expect(customApp.locator(".cli-location code")).toHaveText(customDesktop);
+    await expect(desktops.locator('[data-agent="codex-desktop"] .cli-location code')).toHaveText(installedDesktop);
+
+    await clis.getByRole("button", { name: /^(添加 CLI|Add CLI)$/ }).click();
+    const customCli = clis.locator("[data-cli]").last();
+    await configure(customCli.locator(".cli-name"), "Codex CLI B");
+    await configure(customCli.locator(".cli-command"), "codex");
+    await customCli.locator("summary").click();
+    await configure(customCli.getByRole("textbox", { name: /启动参数|Arguments/ }), "--profile\nsecond profile");
+    await configure(customCli.getByRole("textbox", { name: /环境变量|Environment variables/ }), cliEnv);
+    const cliDetect = clis.getByRole("button", { name: /^(检测 CLI|Detect CLIs)$/ });
+    await cliDetect.click();
+    await expect(customCli.locator(".cli-location code")).toHaveText(installedCli);
+    await expect(cliDetect).toBeEnabled();
+    await configure(customCli.locator(".cli-name"), "Codex CLI Work");
+    await expect(customCli.locator(".cli-location code")).toHaveText(installedCli);
+    await page.locator('[data-dialog="prefs"]').getByRole("button", { name: /^(完成|Done)$/ }).click();
+
+    const scene = "tab-copy-path";
+    await page.goto(`/?scene=${scene}&theme=${theme.name}&locale=${theme.locale}`);
+    await expect(page.locator(`[data-lab-scene="${scene}"]`)).toBeVisible();
+    const project = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
+    const menu = page.locator('[data-layer="menu"]');
+    const submenu = page.locator('[data-layer="submenu"]');
+    await project.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: /^AgentGUI( ›)?$/ }).press("ArrowRight");
+    await expect(submenu.getByRole("menuitem")).toHaveText(["Codex Desktop", "Codex Desktop B"]);
+    await submenu.getByRole("menuitem", { name: "Codex Desktop B" }).click();
+    await expect.poll(() => openedDesktop).toMatchObject({ name: "Codex Desktop B", path: customDesktop, args: "--folder\n{path}", env: desktopEnv });
+    await project.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: /^(终端|Terminal)( ›)?$/ }).press("ArrowRight");
+    await expect(submenu.getByRole("menuitem")).toHaveText([/打开终端|Open terminal/, "Codex CLI", "Codex CLI Work"]);
+    await submenu.getByRole("menuitem", { name: "Codex CLI Work" }).click();
+    await expect.poll(() => openedCli).toMatchObject({ name: "Codex CLI Work", path: "codex", args: "--profile\nsecond profile", env: cliEnv });
   });
 }
 

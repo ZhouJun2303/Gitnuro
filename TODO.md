@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] Agent 桌面和终端 CLI 可以为同一个程序保存多个启动条目，分别指定参数、接口地址环境变量和密钥引用。集成设置直接显示检测到的路径。实现见本条所在提交 `feat: 支持 Agent 独立启动配置并显示实际路径`。回归见 `desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments` 和 `e2e/tool-detection.spec.ts` 的 `independent agent profiles show actual paths and launch with their own settings`，覆盖三套主题。
+
 - [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。
 
 - [x] 变更栏在冲突时提供带动画的 AI 解决按钮和二级确认；按内容、增删、双方新增、重命名、二进制、子模块等类型派发任务；提示词写入仓库 Git 目录的 awegit/conflict-agent.md，再打开所选 CLI 或桌面程序。实现见本条所在提交 `feat: 分支菜单增加 AI 合并，冲突可交给 Agent 按类型解决`。回归见 `conflict_agent_plan_sorts_content_delete_add_and_binary`、`conflict_launch_keeps_the_prompt_out_of_the_shell` 及 `e2e/conflict-agent.spec.ts`，覆盖三套主题。

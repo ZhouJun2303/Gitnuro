@@ -5,6 +5,7 @@
   import ShortcutPage from "./ShortcutPage.svelte";
   import RevisionPreviewFormats from "./RevisionPreviewFormats.svelte";
   import FontSettings from "./FontSettings.svelte";
+  import type { AgentLaunchOptions } from "../status";
   import type { MenuItem, PrefTab } from "./types";
 
   const shell = getShell();
@@ -74,6 +75,28 @@
   onpointercancel={() => (shell.prefSliderDragging = false)}
   onblur={() => (shell.prefSliderDragging = false)}
  />
+
+{#snippet agentLocation(found: string)}
+  <div class="cli-location">
+    <span>{shell.tr(found.endsWith("://") ? "dialog.agentLaunchProtocol" : "dialog.agentLaunchResolvedPath")}</span>
+    <code>{found}</code>
+  </div>
+{/snippet}
+
+{#snippet agentLaunchFields(profile: AgentLaunchOptions, update: (field: keyof AgentLaunchOptions, value: string) => void, desktop = false)}
+  <div class="cli-launch-fields">
+    <label>
+      <span>{shell.tr("dialog.agentLaunchArgs")}</span>
+      <textarea rows="2" value={profile.args ?? ""} spellcheck="false" onchange={(event) => update("args", event.currentTarget.value)}></textarea>
+      <small>{shell.tr(desktop ? "dialog.agentLaunchDesktopArgsHint" : "dialog.agentLaunchArgsHint")}</small>
+    </label>
+    <label>
+      <span>{shell.tr("dialog.agentLaunchEnvironment")}</span>
+      <textarea rows="2" value={profile.env ?? ""} spellcheck="false" onchange={(event) => update("env", event.currentTarget.value)}></textarea>
+      <small>{shell.tr("dialog.agentLaunchEnvironmentHint")}</small>
+    </label>
+  </div>
+{/snippet}
 
 {#snippet navIcon(id: PrefTab)}
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -707,13 +730,30 @@
               {#each shell.settings.agentDesktops as app (app.id)}
                 {@const rawFound = shell.settings.agentDesktopFound?.[app.id]}
                 {@const foundPath = rawFound?.startsWith("url:") ? rawFound.slice(4) : rawFound}
+                {@const direct = !!app.path?.trim()}
                 <div class="cli-row" data-agent={app.id}>
                   <input class="cli-name" value={app.name} placeholder={shell.tr("dialog.agentDesktopName")} aria-label={shell.tr("dialog.agentDesktopName")} onchange={(event) => shell.setAgentDesktopField(app.id, "name", event.currentTarget.value)} />
-                  <input class="cli-command" value={app.url} placeholder={shell.tr("dialog.agentDesktopUrl")} title={foundPath ?? ""} aria-label={shell.tr("dialog.agentDesktopUrl")} onchange={(event) => shell.setAgentDesktopField(app.id, "url", event.currentTarget.value)} />
-                  <span class="cli-status" class:found={!!rawFound} title={foundPath ?? ""}>
+                  {#if direct}
+                    <span class="cli-mode">{shell.tr("dialog.agentDesktopDirect")}</span>
+                  {:else}
+                    <input class="cli-command" value={app.url} placeholder={shell.tr("dialog.agentDesktopUrl")} title={app.url} aria-label={shell.tr("dialog.agentDesktopUrl")} onchange={(event) => shell.setAgentDesktopField(app.id, "url", event.currentTarget.value)} />
+                  {/if}
+                  <span class="cli-status" class:found={!!rawFound}>
                     {shell.tr(shell.settings.agentDesktopFound == null ? "dialog.agentDesktopUnchecked" : rawFound ? "dialog.agentDesktopFound" : "dialog.agentDesktopMissing")}
                   </span>
                   <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeAgentDesktop(app.id)}>×</button>
+                  {#if foundPath}{@render agentLocation(foundPath)}{/if}
+                  <details class="cli-launch">
+                    <summary>{shell.tr("dialog.agentLaunchOptions")}</summary>
+                    <label>
+                      <span>{shell.tr("dialog.agentDesktopPath")}</span>
+                      <input class="cli-command" value={app.path ?? ""} spellcheck="false" onchange={(event) => shell.setAgentDesktopField(app.id, "path", event.currentTarget.value)} />
+                      <small>{shell.tr("dialog.agentDesktopPathHint")}</small>
+                    </label>
+                    {#if direct}
+                      {@render agentLaunchFields(app, (field, value) => shell.setAgentDesktopField(app.id, field, value), true)}
+                    {/if}
+                  </details>
                 </div>
               {:else}
                 <p class="empty">{shell.tr("dialog.agentDesktopEmpty")}</p>
@@ -738,11 +778,16 @@
                 {@const foundPath = shell.settings.terminalCliFound?.[cli.id]}
                 <div class="cli-row" data-cli={cli.id}>
                   <input class="cli-name" value={cli.name} placeholder={shell.tr("dialog.terminalCliName")} aria-label={shell.tr("dialog.terminalCliName")} onchange={(event) => shell.setTerminalCliField(cli.id, "name", event.currentTarget.value)} />
-                  <input class="cli-command" value={cli.path} placeholder={shell.tr("dialog.terminalCliCommand")} title={foundPath ?? ""} aria-label={shell.tr("dialog.terminalCliCommand")} onchange={(event) => shell.setTerminalCliField(cli.id, "path", event.currentTarget.value)} />
-                  <span class="cli-status" class:found={!!foundPath} title={foundPath ?? ""}>
+                  <input class="cli-command" value={cli.path} placeholder={shell.tr("dialog.terminalCliCommand")} title={cli.path} aria-label={shell.tr("dialog.terminalCliCommand")} onchange={(event) => shell.setTerminalCliField(cli.id, "path", event.currentTarget.value)} />
+                  <span class="cli-status" class:found={!!foundPath}>
                     {shell.tr(shell.settings.terminalCliFound == null ? "dialog.terminalCliUnchecked" : foundPath ? "dialog.terminalCliFound" : "dialog.terminalCliMissing")}
                   </span>
                   <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeTerminalCli(cli.id)}>×</button>
+                  {#if foundPath}{@render agentLocation(foundPath)}{/if}
+                  <details class="cli-launch">
+                    <summary>{shell.tr("dialog.agentLaunchOptions")}</summary>
+                    {@render agentLaunchFields(cli, (field, value) => shell.setTerminalCliField(cli.id, field, value))}
+                  </details>
                 </div>
               {:else}
                 <p class="empty">{shell.tr("dialog.terminalCliEmpty")}</p>

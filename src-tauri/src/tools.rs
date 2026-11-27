@@ -4,6 +4,7 @@
 //! A path that is missing, or a Beyond Compare entry that points at another executable, is dropped.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -45,6 +46,60 @@ pub struct EditorTool {
     pub args: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AgentLaunch {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub args: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub env: String,
+}
+
+enum EnvironmentValue<'a> {
+    Literal(&'a str),
+    Reference(&'a str),
+}
+
+fn environment_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+impl AgentLaunch {
+    fn arguments(&self) -> impl Iterator<Item = &str> {
+        self.args.lines().filter(|arg| !arg.trim().is_empty())
+    }
+
+    fn environment(&self) -> Result<BTreeMap<&str, EnvironmentValue<'_>>, String> {
+        self.env.lines().filter(|line| !line.trim().is_empty()).map(|line| {
+            let (name, value) = line.split_once('=').ok_or("agent-launch-environment")?;
+            let name = name.trim();
+            if !environment_name(name) || name.to_ascii_uppercase().starts_with("AWEGIT_") || value.contains('\0') {
+                return Err("agent-launch-environment".into());
+            }
+            let value = match value.strip_prefix("${").and_then(|value| value.strip_suffix('}')) {
+                Some(reference) if environment_name(reference) => EnvironmentValue::Reference(reference),
+                Some(_) => return Err("agent-launch-environment".into()),
+                None => EnvironmentValue::Literal(value),
+            };
+            Ok((name, value))
+        }).collect()
+    }
+
+    fn resolved_environment(&self) -> Result<Vec<(&str, OsString)>, String> {
+        self.environment()?.into_iter().map(|(name, value)| {
+            let value = match value {
+                EnvironmentValue::Literal(value) => OsString::from(value),
+                EnvironmentValue::Reference(reference) => std::env::var_os(reference)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| format!("agent-launch-variable:{reference}"))?,
+            };
+            Ok((name, value))
+        }).collect()
+    }
+}
+
 /// A terminal CLI entry. The label is shown in Preferences and the launch
 /// menu; `path` is a command on PATH or an absolute executable path, and an
 /// empty path launches the name itself.
@@ -55,6 +110,8 @@ pub struct TerminalCli {
     pub name: String,
     #[serde(default)]
     pub path: String,
+    #[serde(flatten)]
+    pub launch: AgentLaunch,
 }
 
 struct TerminalCliPreset {
@@ -96,7 +153,7 @@ const TERMINAL_CLI_PRESETS: &[TerminalCliPreset] = &[
 pub fn default_terminal_clis() -> Vec<TerminalCli> {
     TERMINAL_CLI_PRESETS
         .iter()
-        .map(|preset| TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into() })
+        .map(|preset| TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into(), launch: AgentLaunch::default() })
         .collect()
 }
 
@@ -143,7 +200,7 @@ pub fn adopt_terminal_cli_presets(clis: &mut Vec<TerminalCli>) {
         if clis.iter().any(|cli| cli.id == preset.id) {
             continue;
         }
-        clis.push(TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into() });
+        clis.push(TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into(), launch: AgentLaunch::default() });
     }
 }
 
@@ -160,9 +217,18 @@ impl TerminalCli {
         }
         let direct = Path::new(command);
         if direct.is_absolute() || command.contains(['/', '\\']) {
-            return launcher_file(direct);
+            return launcher_file(&std::path::absolute(direct).ok()?);
         }
         paths.iter().filter(|dir| dir.is_absolute()).find_map(|dir| launcher_file(&dir.join(command)))
+    }
+
+    fn tool_id(&self) -> &str {
+        if TERMINAL_CLI_PRESETS.iter().any(|preset| preset.id == self.id) {
+            return &self.id;
+        }
+        let stem = Path::new(self.command()).file_stem().and_then(|name| name.to_str()).unwrap_or("");
+        TERMINAL_CLI_PRESETS.iter().find(|preset| preset.command.eq_ignore_ascii_case(stem))
+            .map_or(&self.id, |preset| preset.id)
     }
 }
 
@@ -274,12 +340,7 @@ fn process_args_from_plan(plan: &TerminalLaunchPlan) -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn windows_terminal_cli(tool: &Path, repo: &Path) -> std::io::Result<()> {
-    windows_terminal_at(tool, repo, None, &terminal_launch_plan("", None))
-}
-
-#[cfg(windows)]
-fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> std::io::Result<()> {
+fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan, environment: &[(&str, OsString)]) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
 
@@ -293,6 +354,7 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
     // START allocates the console. The inner cmd expands the project and tool paths once.
     command.args(["/D", "/E:ON", "/V:OFF", "/C"])
         .raw_arg(plan.raw_arg)
+        .envs(environment.iter().map(|(name, value)| (*name, value)))
         .env("AWEGIT_TERMINAL_SHELL", &shell)
         .env("AWEGIT_TERMINAL_COMMAND", &plan.shell)
         .env("AWEGIT_TERMINAL_PROJECT", repo)
@@ -316,23 +378,46 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
 
 fn launch_terminal_cli(cli: &TerminalCli, repo: &Path, brief: Option<&Path>, prompt: &str) -> Result<(), String> {
     let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
+    let plan = terminal_launch_plan(cli.tool_id(), brief.map(|_| prompt));
     #[cfg(windows)]
     {
-        if let Some(brief) = brief {
-            let plan = terminal_launch_plan(&cli.id, Some(prompt));
-            windows_terminal_at(&tool, repo, Some(brief), &plan).map_err(|error| error.to_string())?;
+        if cli.launch.arguments().next().is_none() {
+            let environment = cli.launch.resolved_environment()?;
+            windows_terminal_at(&tool, repo, brief, &plan, &environment).map_err(|error| error.to_string())?;
         } else {
-            windows_terminal_cli(&tool, repo).map_err(|error| error.to_string())?;
+            windows_configured_terminal(&tool, repo, &cli.launch, process_args_from_plan(&plan), brief)?;
         }
     }
     #[cfg(not(windows))]
     {
-        let plan = terminal_launch_plan(&cli.id, brief.map(|_| prompt));
-        #[cfg(target_os = "macos")]
-        launch_macos_terminal(&tool, repo, brief, &plan)?;
-        #[cfg(not(target_os = "macos"))]
-        launch_linux_terminal(&tool, repo, brief, &plan)?;
+        let command = terminal_shell(&tool, repo, &cli.launch, brief)?;
+        let args = process_args_from_plan(&plan);
+        open_terminal_shell(repo, append_shell_args(command, args.iter().map(String::as_str)))?;
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_configured_terminal(
+    tool: &Path,
+    repo: &Path,
+    launch: &AgentLaunch,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    brief: Option<&Path>,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let mut command = Command::new(tool);
+    command.current_dir(repo)
+        .args(launch.arguments())
+        .args(args)
+        .envs(launch.resolved_environment()?)
+        .creation_flags(CREATE_NEW_CONSOLE);
+    if let Some(brief) = brief {
+        command.env("AWEGIT_CONFLICT_BRIEF", brief);
+    }
+    command.spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -394,62 +479,46 @@ fn write_prompt_file(prompt: &str) -> Result<PathBuf, String> {
 }
 
 fn launch_terminal_cli_prompt(cli: &TerminalCli, tool: &Path, repo: &Path, prompt: &str) -> Result<(), String> {
-    let prompt_file = write_prompt_file(prompt)?;
-    let flag = prompt_file_flag(&cli.id);
+    let flag = prompt_file_flag(cli.tool_id());
     #[cfg(windows)]
-    windows_terminal_cli_prompt(tool, repo, &prompt_file, flag).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "macos")]
-    {
-        let line = terminal_prompt_shell(tool, repo, &prompt_file, flag);
-        let output = Command::new("/usr/bin/osascript")
-            .args([
-                "-e", "on run argv",
-                "-e", "tell application \"Terminal\"",
-                "-e", "do script (item 1 of argv)",
-                "-e", "activate",
-                "-e", "end tell",
-                "-e", "end run",
-            ])
-            .arg(line)
-            .output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
+    if cli.launch.arguments().next().is_some() {
+        let args = if let Some(flag) = flag {
+            vec![OsString::from(flag), write_prompt_file(prompt)?.into_os_string()]
+        } else {
+            vec![OsString::from(prompt)]
+        };
+        return windows_configured_terminal(tool, repo, &cli.launch, args, None);
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    let prompt_file = write_prompt_file(prompt)?;
+    #[cfg(windows)]
+    windows_terminal_cli_prompt(tool, repo, &prompt_file, flag, &cli.launch.resolved_environment()?)?;
+    #[cfg(not(windows))]
     {
-        let line = terminal_prompt_shell(tool, repo, &prompt_file, flag);
-        Command::new("x-terminal-emulator")
-            .arg("-e")
-            .arg("bash")
-            .arg("-lc")
-            .arg(&line)
-            .current_dir(repo)
-            .spawn()
-            .map_err(|error| error.to_string())?;
+        let command = terminal_shell(tool, repo, &cli.launch, None)?;
+        open_terminal_shell(repo, terminal_prompt_shell(command, &prompt_file, flag))?;
     }
     Ok(())
 }
 
 #[cfg(windows)]
-fn windows_terminal_cli_prompt(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>) -> std::io::Result<()> {
+fn windows_terminal_cli_prompt(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>, environment: &[(&str, OsString)]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
 
     let system_dir = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is missing"))?
+        .ok_or("SystemRoot is missing")?
         .join("System32");
     let shell = system_dir.join("cmd.exe");
     let powershell = system_dir.join("WindowsPowerShell").join("v1.0").join("powershell.exe");
-    let script = unique_ai_merge_path("prompt-script", "ps1").map_err(|error| std::io::Error::other(error))?;
-    std::fs::write(&script, powershell_prompt_script())?;
+    let script = unique_ai_merge_path("prompt-script", "ps1")?;
+    std::fs::write(&script, powershell_prompt_script()).map_err(|error| error.to_string())?;
     let mut command = Command::new(&shell);
     // START allocates the console. Paths stay in AWEGIT_* so the prompt text is not a command-line argument.
     command.args(["/D", "/E:ON", "/V:OFF", "/C"])
         .raw_arg(r#"start "" "%AWEGIT_TERMINAL_POWERSHELL%" -NoExit -NoLogo -ExecutionPolicy Bypass -File "%AWEGIT_PROMPT_SCRIPT%""#)
+        .envs(environment.iter().map(|(name, value)| (*name, value)))
         .env("AWEGIT_TERMINAL_POWERSHELL", &powershell)
         .env("AWEGIT_PROMPT_SCRIPT", &script)
         .env("AWEGIT_TERMINAL_PROJECT", repo)
@@ -461,9 +530,9 @@ fn windows_terminal_cli_prompt(tool: &Path, repo: &Path, prompt_file: &Path, fla
         .stderr(Stdio::null())
         .current_dir(system_dir);
     awegit_git::hide_console(&mut command);
-    let status = command.status()?;
+    let status = command.status().map_err(|error| error.to_string())?;
     if !status.success() {
-        return Err(std::io::Error::other(format!("cmd.exe {status}")));
+        return Err(format!("cmd.exe {status}"));
     }
     Ok(())
 }
@@ -485,12 +554,39 @@ fn shell_single_quote(text: &str) -> String {
 }
 
 #[cfg(any(test, not(windows)))]
-fn terminal_prompt_shell(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>) -> String {
-    let mut command = format!(
-        "cd -- {} && exec {}",
-        shell_single_quote(&repo.display().to_string()),
-        shell_single_quote(&tool.display().to_string()),
-    );
+fn append_shell_args(mut command: String, args: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    for arg in args {
+        command.push(' ');
+        command.push_str(&shell_single_quote(arg.as_ref()));
+    }
+    command
+}
+
+#[cfg(any(test, not(windows)))]
+fn terminal_shell(tool: &Path, repo: &Path, launch: &AgentLaunch, brief: Option<&Path>) -> Result<String, String> {
+    let mut command = format!("cd -- {} && ", shell_single_quote(&repo.to_string_lossy()));
+    let environment = launch.environment()?;
+    if !environment.is_empty() || brief.is_some() {
+        command.push_str("export");
+        for (name, value) in environment {
+            let value = match value {
+                EnvironmentValue::Literal(value) => shell_single_quote(value),
+                // Read secrets in the terminal's shell, after it loads its environment.
+                EnvironmentValue::Reference(name) => format!("\"${{{name}:?Missing environment variable {name}}}\""),
+            };
+            command.push_str(&format!(" {name}={value}"));
+        }
+        if let Some(brief) = brief {
+            command.push_str(&format!(" AWEGIT_CONFLICT_BRIEF={}", shell_single_quote(&brief.to_string_lossy())));
+        }
+        command.push_str(" && ");
+    }
+    command.push_str(&format!("exec {}", shell_single_quote(&tool.to_string_lossy())));
+    Ok(append_shell_args(command, launch.arguments()))
+}
+
+#[cfg(any(test, not(windows)))]
+fn terminal_prompt_shell(mut command: String, prompt_file: &Path, flag: Option<&str>) -> String {
     match flag {
         Some(flag) => {
             command.push(' ');
@@ -508,38 +604,19 @@ fn terminal_prompt_shell(tool: &Path, repo: &Path, prompt_file: &Path, flag: Opt
 }
 
 #[cfg(target_os = "macos")]
-fn launch_macos_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> Result<(), String> {
-    let mut command = Command::new("/usr/bin/osascript");
-    if let Some(brief) = brief {
-        command.args([
-            "-e", "on run argv",
-            "-e", "set launch to \"cd -- \" & quoted form of item 1 of argv & \" && AWEGIT_CONFLICT_BRIEF=\" & quoted form of item 3 of argv & \" exec \" & quoted form of item 2 of argv",
-            "-e", "repeat with argIndex from 4 to (count of argv)",
-            "-e", "set launch to launch & \" \" & quoted form of item argIndex of argv",
-            "-e", "end repeat",
-            "-e", "tell application \"Terminal\"",
-            "-e", "do script launch",
-            "-e", "activate",
-            "-e", "end tell",
-            "-e", "end run",
-        ]);
-        command.arg(repo).arg(tool).arg(brief).env("AWEGIT_CONFLICT_BRIEF", brief);
-        for arg in process_args_from_plan(plan) {
-            command.arg(arg);
-        }
-    } else {
-        command.args([
+fn open_terminal_shell(_repo: &Path, line: String) -> Result<(), String> {
+    let output = Command::new("/usr/bin/osascript")
+        .args([
             "-e", "on run argv",
             "-e", "tell application \"Terminal\"",
-            "-e", "do script (\"cd -- \" & quoted form of item 1 of argv & \" && exec \" & quoted form of item 2 of argv)",
+            "-e", "do script (item 1 of argv)",
             "-e", "activate",
             "-e", "end tell",
             "-e", "end run",
         ])
-        .arg(repo)
-        .arg(tool);
-    }
-    let output = command.output().map_err(|error| error.to_string())?;
+        .arg(line)
+        .output()
+        .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -547,21 +624,13 @@ fn launch_macos_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn launch_linux_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &TerminalLaunchPlan) -> Result<(), String> {
-    let mut command = Command::new("x-terminal-emulator");
-    if let Some(brief) = brief {
-        command.arg("-e")
-            .arg("env")
-            .arg(format!("AWEGIT_CONFLICT_BRIEF={}", brief.display()))
-            .arg(tool)
-            .env("AWEGIT_CONFLICT_BRIEF", brief);
-        for arg in process_args_from_plan(plan) {
-            command.arg(arg);
-        }
-    } else {
-        command.arg("-e").arg(tool);
-    }
-    command.current_dir(repo).spawn().map_err(|error| error.to_string())?;
+fn open_terminal_shell(repo: &Path, line: String) -> Result<(), String> {
+    Command::new("x-terminal-emulator")
+        .args(["-e", "bash", "-lc"])
+        .arg(line)
+        .current_dir(repo)
+        .spawn()
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -573,7 +642,12 @@ fn launch_linux_terminal(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &
 pub struct AgentDesktop {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    #[serde(flatten)]
+    pub launch: AgentLaunch,
 }
 
 struct AgentProbe {
@@ -697,7 +771,9 @@ const AGENT_DESKTOP_PROBES: &[AgentProbe] = &[
 pub fn default_agent_desktops() -> Vec<AgentDesktop> {
     AGENT_DESKTOP_PROBES
         .iter()
-        .map(|probe| AgentDesktop { id: probe.id.into(), name: probe.name.into(), url: probe.url.into() })
+        .map(|probe| AgentDesktop {
+            id: probe.id.into(), name: probe.name.into(), url: probe.url.into(), path: String::new(), launch: AgentLaunch::default(),
+        })
         .collect()
 }
 
@@ -744,7 +820,8 @@ pub fn agent_desktop_url(template: &str, folder: &Path) -> Result<String, String
 pub struct AgentEvidence {
     /// Scheme to the handler executable. An empty value means the protocol exists without a readable exe.
     pub schemes: BTreeMap<String, String>,
-    pub appx: BTreeSet<String>,
+    /// Package name to its executable or install directory.
+    pub appx: BTreeMap<String, String>,
     pub files: BTreeSet<String>,
 }
 
@@ -767,53 +844,48 @@ fn probe_files(probe: &AgentProbe) -> Vec<String> {
     probe.files.iter().filter_map(|parts| probe_file_path(parts).map(|path| path.display().to_string())).collect()
 }
 
-/// `url:` means open the template. A bare path means start that executable with the directory.
-pub fn classify_agent_desktop(app: &AgentDesktop, evidence: &AgentEvidence) -> Option<String> {
-    let probe = probe_for(&app.id);
-    let mut schemes = Vec::new();
-    if let Some(scheme) = scheme_of(&app.url) {
-        schemes.push(scheme);
-    }
-    if let Some(probe) = probe {
-        for scheme in probe.schemes {
-            if !schemes.iter().any(|item| item == scheme) {
-                schemes.push((*scheme).into());
-            }
-        }
-    }
-    let command_exe = schemes.iter().find_map(|scheme| {
-        let value = evidence.schemes.get(scheme)?;
-        (!value.is_empty()).then(|| value.clone())
-    });
-    let registered = schemes.iter().any(|scheme| evidence.schemes.contains_key(scheme));
-    let appx_hit = probe
-        .map(|probe| probe.appx.iter().any(|name| evidence.appx.iter().any(|installed| installed.eq_ignore_ascii_case(name))))
-        .unwrap_or(false);
-    let file = probe.and_then(|probe| {
-        probe_files(probe).into_iter().find(|path| evidence.files.iter().any(|found| found.eq_ignore_ascii_case(path)))
-    });
-    let useful_protocol = command_exe.is_some() || appx_hit;
-    if probe.is_some() {
-        if !useful_protocol && file.is_none() {
-            return None;
-        }
-        if useful_protocol || (registered && command_exe.is_some()) {
-            let shown = command_exe.or(file).unwrap_or_else(|| format!("{}://", schemes.first().map(String::as_str).unwrap_or("")));
-            return Some(format!("url:{shown}"));
-        }
-        return file;
-    }
-    if !registered {
+fn configured_desktop_path(app: &AgentDesktop) -> Option<PathBuf> {
+    let path = Path::new(app.path.trim());
+    if !path.is_absolute() {
         return None;
     }
-    let shown = command_exe.unwrap_or_else(|| format!("{}://", schemes.first().map(String::as_str).unwrap_or("")));
-    Some(format!("url:{shown}"))
+    #[cfg(target_os = "macos")]
+    if path.extension().is_some_and(|extension| extension == "app") && path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    launcher_file(path)
+}
+
+/// `url:` means open the template. A bare path means start that executable with the directory.
+pub fn classify_agent_desktop(app: &AgentDesktop, evidence: &AgentEvidence) -> Option<String> {
+    if !app.path.trim().is_empty() {
+        return configured_desktop_path(app).map(|path| path.to_string_lossy().into_owned());
+    }
+    let scheme = scheme_of(&app.url)?;
+    let registered = evidence.schemes.get(&scheme).filter(|_| app.url.contains("{path}"));
+    if let Some(exe) = registered.filter(|exe| !exe.is_empty()) {
+        return Some(format!("url:{exe}"));
+    }
+    let probe = probe_for(&app.id).filter(|probe| probe.schemes.contains(&scheme.as_str()));
+    if let Some(probe) = probe {
+        if app.url.contains("{path}") {
+            if let Some((_, installed)) = evidence.appx.iter().find(|(name, _)| {
+                probe.appx.iter().any(|wanted| name.eq_ignore_ascii_case(wanted))
+            }) {
+                return Some(if installed.is_empty() { format!("url:{scheme}://") } else { format!("url:{installed}") });
+            }
+        }
+        probe_files(probe).into_iter().find(|path| evidence.files.iter().any(|found| found.eq_ignore_ascii_case(path)))
+    } else {
+        registered.map(|_| format!("url:{scheme}://"))
+    }
 }
 
 pub fn classify_agent_desktops(apps: &[AgentDesktop], evidence: &AgentEvidence) -> BTreeMap<String, String> {
     apps.iter().filter_map(|app| classify_agent_desktop(app, evidence).map(|found| (app.id.clone(), found))).collect()
 }
 
+#[cfg(windows)]
 fn executable_from_command(command: &str) -> String {
     let command = command.trim();
     if command.is_empty() {
@@ -822,9 +894,13 @@ fn executable_from_command(command: &str) -> String {
     let token = if let Some(rest) = command.strip_prefix('"') {
         rest.split('"').next().unwrap_or("").to_string()
     } else {
-        command.split_whitespace().next().unwrap_or("").to_string()
+        // Registry handlers may leave the path unquoted even if it contains spaces.
+        command.split_whitespace().next().filter(|token| Path::new(token).is_file())
+            .or_else(|| command.to_ascii_lowercase().find(".exe").and_then(|end| command.get(..end + 4)))
+            .unwrap_or("").to_string()
     };
-    if token.is_empty() || !Path::new(&token).is_file() {
+    let path = Path::new(&token);
+    if !path.is_absolute() || !path.is_file() {
         String::new()
     } else {
         token
@@ -838,6 +914,9 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
     let mut appx = BTreeSet::<String>::new();
     let mut files = BTreeSet::<String>::new();
     for app in apps {
+        if !app.path.trim().is_empty() {
+            continue;
+        }
         if let Some(scheme) = scheme_of(&app.url) {
             schemes.insert(scheme);
         }
@@ -853,6 +932,9 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
             }
         }
     }
+    if schemes.is_empty() && appx.is_empty() && files.is_empty() {
+        return Ok(AgentEvidence::default());
+    }
     let payload = serde_json::json!({
         "schemes": schemes.into_iter().collect::<Vec<_>>(),
         "appx": appx.into_iter().collect::<Vec<_>>(),
@@ -866,7 +948,11 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
         foreach ($scheme in @($payload.schemes)) {
             if ([string]::IsNullOrWhiteSpace($scheme)) { continue }
             $key = "Registry::HKEY_CLASSES_ROOT\$scheme"
-            if (-not (Test-Path -LiteralPath $key)) { continue }
+            $choice = "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$scheme\UserChoice"
+            $progId = (Get-ItemProperty -LiteralPath $choice -Name ProgId -ErrorAction SilentlyContinue).ProgId
+            if ($progId) { $key = "Registry::HKEY_CLASSES_ROOT\$progId" }
+            $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+            if (-not $item -or (-not $progId -and $item.GetValueNames() -notcontains 'URL Protocol')) { continue }
             $cmd = ''
             $open = Join-Path $key 'shell\open\command'
             if (Test-Path -LiteralPath $open) {
@@ -876,17 +962,28 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
             }
             $schemesOut[$scheme] = $cmd
         }
-        $appxOut = New-Object System.Collections.Generic.List[string]
+        $appxOut = @{}
         foreach ($name in @($payload.appx)) {
             if ([string]::IsNullOrWhiteSpace($name)) { continue }
-            $pkg = Get-AppxPackage -Name $name -ErrorAction SilentlyContinue
-            if ($pkg) { [void]$appxOut.Add([string]$pkg.Name) }
+            $pkg = Get-AppxPackage -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $pkg) { continue }
+            $path = [string]$pkg.InstallLocation
+            $manifest = Get-AppxPackageManifest -Package $pkg.PackageFullName -ErrorAction SilentlyContinue
+            if ($manifest -and $path) {
+                foreach ($app in @($manifest.Package.Applications.Application)) {
+                    $protocols = @($app.Extensions.Extension.Protocol | ForEach-Object { $_.Name })
+                    if (-not ($protocols | Where-Object { $payload.schemes -contains $_ })) { continue }
+                    if ($app.Executable) { $path = Join-Path $path $app.Executable }
+                    break
+                }
+            }
+            $appxOut[$pkg.Name] = $path
         }
         $filesOut = New-Object System.Collections.Generic.List[string]
         foreach ($file in @($payload.files)) {
             if ($file -and (Test-Path -LiteralPath $file)) { [void]$filesOut.Add([string]$file) }
         }
-        [pscustomobject]@{ schemes = $schemesOut; appx = @($appxOut); files = @($filesOut) } | ConvertTo-Json -Compress -Depth 5
+        [pscustomobject]@{ schemes = $schemesOut; appx = $appxOut; files = @($filesOut) } | ConvertTo-Json -Compress -Depth 5
     "#;
     let output = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
@@ -903,12 +1000,12 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
         #[serde(default)]
         schemes: BTreeMap<String, String>,
         #[serde(default)]
-        appx: Vec<String>,
+        appx: BTreeMap<String, String>,
         #[serde(default)]
         files: Vec<String>,
     }
     let scan: Scan = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
-    let mut evidence = AgentEvidence { appx: scan.appx.into_iter().collect(), files: files.into_iter().filter(|file| scan.files.iter().any(|found| found.eq_ignore_ascii_case(file))).collect(), schemes: BTreeMap::new() };
+    let mut evidence = AgentEvidence { appx: scan.appx, files: files.into_iter().filter(|file| scan.files.iter().any(|found| found.eq_ignore_ascii_case(file))).collect(), schemes: BTreeMap::new() };
     for (scheme, command) in scan.schemes {
         evidence.schemes.insert(scheme, executable_from_command(&command));
     }
@@ -919,6 +1016,9 @@ fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String
 fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String> {
     let mut evidence = AgentEvidence::default();
     for app in apps {
+        if !app.path.trim().is_empty() {
+            continue;
+        }
         let Some(probe) = probe_for(&app.id) else { continue };
         for file in probe_files(probe) {
             let path = Path::new(&file);
@@ -964,21 +1064,9 @@ fn open_desktop_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::process::Stdio;
-        let mut command = Command::new(exe);
-        command.arg(folder);
-        if let Some(extra) = extra {
-            command.arg(extra);
-        }
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        awegit_git::hide_console(&mut command);
-        command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
-    }
+fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>, launch: Option<&AgentLaunch>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    {
+    if launch.is_none() {
         let mut command = Command::new("/usr/bin/open");
         command.arg("-a").arg(exe).arg(folder);
         if let Some(extra) = extra {
@@ -988,17 +1076,48 @@ fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>) -> Re
         if !status.success() {
             return Err("agent-desktop-missing".into());
         }
+        return Ok(());
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let mut command = Command::new(exe);
-        command.arg(folder);
-        if let Some(extra) = extra {
-            command.arg(extra);
+    #[cfg(target_os = "macos")]
+    let executable = if exe.is_dir() { app_bundle_executable(exe)? } else { exe.to_path_buf() };
+    #[cfg(not(target_os = "macos"))]
+    let executable = exe;
+
+    let mut command = Command::new(executable);
+    let mut includes_folder = false;
+    if let Some(launch) = launch {
+        command.envs(launch.resolved_environment()?);
+        for arg in launch.arguments() {
+            includes_folder |= arg.contains("{path}");
+            command.arg(arg.replace("{path}", &folder.to_string_lossy()));
         }
-        command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
     }
+    if !includes_folder {
+        command.arg(folder);
+    }
+    command.args(extra);
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        awegit_git::hide_console(&mut command);
+    }
+    command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn app_bundle_executable(bundle: &Path) -> Result<PathBuf, String> {
+    let output = Command::new("/usr/libexec/PlistBuddy")
+        .args(["-c", "Print :CFBundleExecutable"])
+        .arg(bundle.join("Contents/Info.plist"))
+        .output().map_err(|_| "agent-desktop-missing")?;
+    let name = String::from_utf8_lossy(&output.stdout);
+    let name = name.trim();
+    if !output.status.success() || name.is_empty() || name.contains('/') || matches!(name, "." | "..") {
+        return Err("agent-desktop-missing".into());
+    }
+    Ok(bundle.join("Contents/MacOS").join(name))
 }
 
 /// Open one detected desktop on `folder`. `found` comes from the last scan.
@@ -1009,6 +1128,10 @@ pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str) -> Res
 fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, extra: Option<&Path>) -> Result<(), String> {
     if !folder.is_dir() {
         return Err("agent-desktop-missing".into());
+    }
+    if !app.path.trim().is_empty() {
+        let exe = configured_desktop_path(app).ok_or("agent-desktop-missing")?;
+        return spawn_agent_executable(&exe, folder, extra, Some(&app.launch));
     }
     let found = found.trim();
     if found.is_empty() {
@@ -1021,7 +1144,7 @@ fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, extra
     if !exe.is_file() && !exe.is_dir() {
         return Err("agent-desktop-missing".into());
     }
-    spawn_agent_executable(exe, folder, extra)
+    spawn_agent_executable(exe, folder, extra, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1073,11 +1196,7 @@ pub fn launch_conflict_agent(
                 "A detected desktop target is required to launch a conflict agent.".to_string()
             })?;
             let brief = conflict_brief_path(repo, prompt)?;
-            if found.starts_with("url:") {
-                open_agent_desktop(app, repo, found)?;
-            } else {
-                open_agent_desktop_with(app, repo, found, Some(&brief))?;
-            }
+            open_agent_desktop_with(app, repo, found, Some(&brief))?;
             Ok(opened_conflict_agent(&brief, app.name.clone()))
         }
         _ => Err("Conflict agent kind must be cli or desktop.".into()),
@@ -1856,17 +1975,17 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(TerminalCli { id: "mine".into(), name: "Mine".into(), path: "my-cli".into() }.resolve(std::slice::from_ref(&directory)), None);
+            assert_eq!(TerminalCli { id: "mine".into(), name: "Mine".into(), path: "my-cli".into(), launch: Default::default() }.resolve(std::slice::from_ref(&directory)), None);
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let previous = std::env::var_os("PATH");
         std::env::set_var("PATH", &directory);
-        let cli = |id: &str, path: &str| TerminalCli { id: id.into(), name: id.into(), path: path.into() };
+        let cli = |id: &str, path: &str| TerminalCli { id: id.into(), name: id.into(), path: path.into(), launch: Default::default() };
         let found = detected_terminal_clis(&[
             cli("mine", "my-cli"),
             cli("missing", "no-such-cli"),
             cli("direct", &launcher.display().to_string()),
-            TerminalCli { id: "named".into(), name: "my-cli".into(), path: String::new() },
+            TerminalCli { id: "named".into(), name: "my-cli".into(), path: String::new(), launch: Default::default() },
         ]);
         match previous {
             Some(value) => std::env::set_var("PATH", value),
@@ -1889,7 +2008,7 @@ mod tests {
         let custom = terminal_clis_from_json(serde_json::json!([
             { "id": "mine", "name": "Mine", "path": "C:/tools/mine.exe" },
         ]));
-        assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), path: "C:/tools/mine.exe".into() }]);
+        assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), path: "C:/tools/mine.exe".into(), launch: Default::default() }]);
     }
 
     #[test]
@@ -1948,9 +2067,10 @@ mod tests {
         let quoted_tool = super::shell_single_quote(&tool.display().to_string());
         let quoted_file = super::shell_single_quote(&file.display().to_string());
         assert_eq!(super::shell_single_quote("a'b"), "'a'\"'\"'b'");
-        let flagged = super::terminal_prompt_shell(tool, repo, file, Some("--message-file"));
+        let command = super::terminal_shell(tool, repo, &Default::default(), None).unwrap();
+        let flagged = super::terminal_prompt_shell(command.clone(), file, Some("--message-file"));
         assert_eq!(flagged, format!("cd -- {quoted_repo} && exec {quoted_tool} --message-file {quoted_file}"));
-        let positional = super::terminal_prompt_shell(tool, repo, file, None);
+        let positional = super::terminal_prompt_shell(command, file, None);
         assert_eq!(positional, format!("cd -- {quoted_repo} && exec {quoted_tool} \"$(/bin/cat {quoted_file})\""));
         assert!(!flagged.contains("请"));
         assert!(!positional.contains("请"));
@@ -1978,14 +2098,17 @@ mod tests {
     #[test]
     fn agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol() {
         use super::{classify_agent_desktop, probe_files, probe_for, AgentDesktop, AgentEvidence};
-        let app = |id: &str, url: &str| AgentDesktop { id: id.into(), name: id.into(), url: url.into() };
+        let app = |id: &str, url: &str| AgentDesktop {
+            id: id.into(), name: id.into(), url: url.into(), path: String::new(), launch: Default::default(),
+        };
         let mut evidence = AgentEvidence::default();
         evidence.schemes.insert("claude".into(), String::new());
-        evidence.appx.insert("Claude".into());
+        evidence.appx.insert("Claude".into(), r"C:\Program Files\WindowsApps\Claude\app\claude.exe".into());
         assert_eq!(
             classify_agent_desktop(&app("claude-desktop", "claude://code/new?folder={path}"), &evidence).as_deref(),
-            Some("url:claude://")
+            Some(r"url:C:\Program Files\WindowsApps\Claude\app\claude.exe")
         );
+        assert_eq!(classify_agent_desktop(&app("claude-desktop", "personal-claude://new?folder={path}"), &evidence), None);
         evidence.schemes.insert("codex".into(), String::new());
         assert_eq!(classify_agent_desktop(&app("codex-desktop", "codex://threads/new?path={path}"), &evidence), None);
         evidence.schemes.insert("cursor".into(), r"D:\MyExe\cursor\Cursor.exe".into());
@@ -2006,11 +2129,77 @@ mod tests {
         assert_eq!(classify_agent_desktop(&app("workbuddy", "workbuddy://file/{path}"), &files).as_deref(), Some(file.as_str()));
     }
 
+    #[test]
+    fn desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments() {
+        use super::{classify_agent_desktop, detected_agent_desktops, open_agent_desktop, AgentDesktop, AgentEvidence};
+        use std::fs;
+        use std::time::{Duration, Instant};
+
+        let repo = std::env::temp_dir().join(format!("awegit agent profiles {}", std::process::id()));
+        fs::create_dir_all(&repo).unwrap();
+        #[cfg(windows)]
+        let launcher = repo.join("agent launcher.cmd");
+        #[cfg(unix)]
+        let launcher = repo.join("agent launcher");
+        #[cfg(windows)]
+        fs::write(&launcher, "@echo off\r\n(echo %FIXTURE_ENDPOINT%& echo %FIXTURE_KEY%& echo %~2)>\"%~1\"\r\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&launcher, "#!/bin/sh\nprintf '%s\\n' \"$FIXTURE_ENDPOINT\" \"$FIXTURE_KEY\" \"$2\" > \"$1\"\n").unwrap();
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        let variants = [("first", "key-a"), ("second", "key-b")];
+        let profiles: Vec<AgentDesktop> = variants.iter().map(|(name, key)| {
+            let reference = format!("AWE_TEST_KEY_{name}_{}", std::process::id());
+            std::env::set_var(&reference, key);
+            serde_json::from_value(serde_json::json!({
+                "id": name,
+                "name": name,
+                "path": launcher,
+                "args": format!("{{path}}/{name}.txt\n{name} profile"),
+                "env": format!("FIXTURE_ENDPOINT=https://{name}.example.invalid/v1\nFIXTURE_KEY=${{{reference}}}"),
+            })).unwrap()
+        }).collect();
+        let found = detected_agent_desktops(&profiles).unwrap();
+        for profile in &profiles {
+            assert_eq!(std::path::Path::new(&found[&profile.id]), launcher);
+            open_agent_desktop(profile, &repo, &found[&profile.id]).unwrap();
+            std::env::remove_var(format!("AWE_TEST_KEY_{}_{}", profile.id, std::process::id()));
+        }
+
+        for (name, key) in variants {
+            let marker = repo.join(format!("{name}.txt"));
+            let deadline = Instant::now() + Duration::from_secs(4);
+            let lines = loop {
+                if let Ok(text) = fs::read_to_string(&marker) {
+                    let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+                    if lines.len() == 3 { break lines; }
+                }
+                assert!(Instant::now() < deadline, "agent did not finish writing {}", marker.display());
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert_eq!(lines, [format!("https://{name}.example.invalid/v1"), key.into(), format!("{name} profile")]);
+            fs::remove_file(marker).unwrap();
+        }
+
+        let mut missing = profiles[0].clone();
+        missing.path = repo.join("missing.exe").display().to_string();
+        missing.url = "codex://threads/new?path={path}".into();
+        let mut evidence = AgentEvidence::default();
+        evidence.schemes.insert("codex".into(), launcher.display().to_string());
+        assert_eq!(classify_agent_desktop(&missing, &evidence), None);
+        assert_eq!(open_agent_desktop(&missing, &repo, "url:codex://"), Err("agent-desktop-missing".into()));
+        fs::remove_file(launcher).unwrap();
+        fs::remove_dir(repo).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "opens a console and requires a Windows desktop session"]
     fn windows_terminal_cli_runs_batch_shims_in_the_project_directory() {
-        use super::windows_terminal_cli;
+        use super::{terminal_launch_plan, windows_terminal_at};
         use std::fs;
         use std::time::{Duration, Instant};
 
@@ -2030,7 +2219,7 @@ mod tests {
             "popd\r\n",
             "exit\r\n",
         )).unwrap();
-        windows_terminal_cli(&launcher, &repo).unwrap();
+        windows_terminal_at(&launcher, &repo, None, &terminal_launch_plan("", None), &[]).unwrap();
         fs::write(&released, "").unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let contents = loop {
