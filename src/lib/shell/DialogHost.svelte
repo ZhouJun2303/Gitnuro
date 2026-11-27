@@ -25,7 +25,11 @@
   const loading = $derived(shell.dialogLoading !== null && shell.dialogLoading === shell.dialog);
   const subjectError = $derived(shell.dialog === "reword" || (shell.dialog === "continue" && shell.editContinue) ? shell.commitSubjectError(shell.draft) : "");
   const messageBlockReason = $derived(subjectError || (shell.dialog === "continue" ? shell.continueBlockReason : ""));
-  const patchTargets = $derived(shell.dialog === "patch" ? patchFiles(shell.draft) : []);
+  const patchTargets = $derived(shell.dialog === "patch" && !shell.patchFile ? patchFiles(shell.draft) : []);
+  const patchReady = $derived(!!shell.patchFile || (shell.patchCommit ? !!shell.draft.trim() : patchTargets.length > 0));
+  const pushRefsEntries = $derived(shell.dialog === "pushRefs"
+    ? (shell.refs?.[shell.pushRefsKind] ?? []).filter(({ name }) => shell.matchesQuery(name, shell.pushRefsQuery)).map(({ name }) => ({ text: name }))
+    : []);
   let remoteAccountPick = $state("");
   let remoteDialogKey = "";
   let remoteLoadedOverride = "";
@@ -113,6 +117,54 @@
       shell.stashSelectedFiles = [];
     }
     shell.dialog = null;
+  }
+
+  async function pickPatchFile() {
+    const path = shell.repoPath();
+    const gen = ++shell.dialogLoadGen;
+    shell.dialogLoading = "patch";
+    try {
+      const file = await invoke<string | null>("pick_file", { initial: shell.patchFile || path, kind: "patch" });
+      if (file && shell.viewing(path) && shell.dialogLoadGen === gen) {
+        shell.patchFile = file;
+        shell.actionError = null;
+      }
+    } catch (error) {
+      if (shell.viewing(path) && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
+  }
+
+  async function exportPatch() {
+    const path = shell.repoPath(), first = shell.draft.trim(), last = shell.draftExtra.trim();
+    if (!first || !last) return;
+    const gen = ++shell.dialogLoadGen;
+    shell.dialogLoading = "exportPatch";
+    shell.actionError = null;
+    try {
+      const saved = await invoke<boolean>("export_patch", { path, first, last });
+      if (saved && shell.viewing(path) && shell.dialogLoadGen === gen) closeDialog();
+    } catch (error) {
+      if (shell.viewing(path) && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
+  }
+
+  async function saveRefspecs() {
+    const expected = shell.refspecsBefore;
+    if (!expected) return;
+    const lines = (text: string, original: string[]) => text === original.join("\n")
+      ? original : text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const gen = shell.dialogLoadGen;
+    shell.dialogLoading = "remoteRefspecs";
+    try {
+      await shell.mutate({ action: "setRemoteRefspecs", name: shell.draft, expected,
+        refspecs: { fetch: lines(shell.draftExtra, expected.fetch), push: lines(shell.draftUser, expected.push) } });
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
   }
 
   function toggleStashFile(file: string, checked: boolean) {
@@ -209,6 +261,17 @@
   <label class="check"><input type="checkbox" checked={stalePicked.has(name)} onchange={() => { shell.stalePicked = stalePicked.has(name) ? shell.stalePicked.filter((item) => item !== name) : [...shell.stalePicked, name]; }} /> {name}</label>
 {/snippet}
 
+{#snippet pushRef(name: string)}
+  <label class="check" title={name}>
+    <input type="checkbox" checked={shell.pushRefsSelected.has(name)} onchange={(event) => {
+      const next = new Set(shell.pushRefsSelected);
+      if (event.currentTarget.checked) next.add(name);
+      else next.delete(name);
+      shell.pushRefsSelected = next;
+    }} /> <span>{name}</span>
+  </label>
+{/snippet}
+
 {#if shell.dialog}
     <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs") return; closeDialog(); }}>
       <div class="dialog {dialogSize(shell.dialog ?? "")}" class:prefs={shell.dialog === "prefs"} class:slider-dragging={shell.dialog === "prefs" && shell.prefSliderDragging} class:path-dialog={shell.dialog === "clone"} class:workspace={shell.dialog === "workspace"} data-dialog={shell.dialog} role="dialog" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={trapTab}>
@@ -293,6 +356,12 @@
             shell.dialog = null;
             void shell.mutate(request);
           }
+          else if (shell.dialog === "pushRefs") {
+            const kind = shell.pushRefsKind;
+            if (!shell.draft || !shell.pushRefsSelected.size || shell.pushRefsDisabled(kind)) return;
+            void shell.mutate({ action: "pushRefs", kind, remote: shell.draft, names: [...shell.pushRefsSelected],
+              forceWithLease: shell.syncForce, setUpstream: kind === "branches" && shell.pushRefsUpstream });
+          }
           else if (shell.dialog === "stash") {
             const hasPaths = shell.stashFiles.length > 0;
             const files = [...shell.stashSelectedFiles];
@@ -321,7 +390,15 @@
               shell.actionError = shell.message(error);
             }
           }
-          else if (shell.dialog === "patch") void shell.mutate({ action: "applyPatch", patch: shell.draft });
+          else if (shell.dialog === "patch") {
+            if (!patchReady || shell.writeBlocked || shell.progress || shell.conflicted) return;
+            if (shell.patchFile || shell.patchCommit) {
+              const source = shell.patchFile ? { file: shell.patchFile } : { text: shell.draft };
+              void shell.mutate({ action: "importPatch", source, createCommits: shell.patchCommit });
+            } else void shell.mutate({ action: "applyPatch", patch: shell.draft });
+          }
+          else if (shell.dialog === "exportPatch") void exportPatch();
+          else if (shell.dialog === "remoteRefspecs") void saveRefspecs();
           else if (shell.dialog === "submodule") void shell.mutate({ action: "submoduleAdd", url: shell.draft, path: shell.draftExtra });
           else if (shell.dialog === "workspace") {
             if (shell.draft.trim()) {
@@ -732,13 +809,67 @@
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={shell.mode !== "live" || shell.rebasePicked.length === 0 || loading}>{shell.tr("dialog.startRebase")}</button>
           </div>
+        {:else if shell.dialog === "pushRefs"}
+          <h2>{shell.tr(shell.pushRefsKind === "branches" ? "menu.pushSelectedBranches" : "menu.pushSelectedTags")}</h2>
+          <label>{shell.tr("dialog.remoteName")}
+            <select bind:value={shell.draft}>
+              {#each shell.refs?.remotes ?? [] as remote (remote.name)}<option value={remote.name}>{remote.name}</option>{/each}
+            </select>
+          </label>
+          <input type="search" aria-label={shell.tr("chrome.search")} placeholder={shell.tr("chrome.search")} bind:value={shell.pushRefsQuery} />
+          <div class="branch-pick-list">
+            {#if pushRefsEntries.length > 100}
+              <WrappedRows items={pushRefsEntries} rowHeight={26}>
+                {#snippet children(entry)}<div class="push-ref-entry">{@render pushRef(entry.text)}</div>{/snippet}
+              </WrappedRows>
+            {:else}
+              {#each pushRefsEntries as entry (entry.text)}{@render pushRef(entry.text)}{/each}
+            {/if}
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={shell.syncForce} /> {shell.tr("dialog.forceWithLease")}</label>
+          {#if shell.pushRefsKind === "branches"}
+            <label class="check"><input type="checkbox" bind:checked={shell.pushRefsUpstream} /> {shell.tr("dialog.pushRefsUpstream")}</label>
+          {/if}
+          <div class="composer-row actions">
+            <span class="meta" aria-live="polite">{shell.tr("dialog.pushRefsCount", { count: String(shell.pushRefsSelected.size) })}</span>
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.draft || !shell.pushRefsSelected.size || shell.pushRefsDisabled(shell.pushRefsKind)}>{shell.tr("chrome.push")}</button>
+          </div>
         {:else if shell.dialog === "patch"}
           <h2>{shell.tr("dialog.applyPatch")}</h2>
-          <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
-          <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
+          <div class="composer-row">
+            <button class="text-button" type="button" disabled={loading} onclick={pickPatchFile}>{shell.tr("dialog.patchFile")}</button>
+            {#if shell.patchFile}<button class="text-button" type="button" disabled={loading} onclick={() => (shell.patchFile = "")}>{shell.tr("dialog.usePatchText")}</button>{/if}
+          </div>
+          {#if shell.patchFile}
+            <p class="patch-targets" title={shell.patchFile}>{shell.patchFile}</p>
+          {:else}
+            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
+            <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
+          {/if}
+          <label class="check"><input type="checkbox" bind:checked={shell.patchCommit} /> {shell.tr("dialog.patchCreateCommits")}</label>
+          {#if shell.patchCommit}<p class="empty">{shell.tr("dialog.patchCommitHint")}</p>{/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading || patchTargets.length === 0}>{shell.tr("dialog.applyNow")}</button>
+            <button class="commit" type="submit" disabled={loading || !patchReady || shell.writeBlocked || !!shell.progress || shell.conflicted}>{shell.tr("dialog.applyNow")}</button>
+          </div>
+        {:else if shell.dialog === "exportPatch"}
+          <h2>{shell.tr("menu.exportPatch")}</h2>
+          <p class="empty">{shell.tr("dialog.patchRangeHint")}</p>
+          <label>{shell.tr("dialog.patchFirstCommit")}<input spellcheck="false" bind:value={shell.draft} disabled={loading} /></label>
+          <label>{shell.tr("dialog.patchLastCommit")}<input spellcheck="false" bind:value={shell.draftExtra} disabled={loading} /></label>
+          <div class="composer-row actions">
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.draft.trim() || !shell.draftExtra.trim()}>{shell.tr("dialog.save")}</button>
+          </div>
+        {:else if shell.dialog === "remoteRefspecs"}
+          <h2>{shell.tr("menu.editRefspecs")} {shell.draft}</h2>
+          <p class="empty">{shell.tr("dialog.refspecsHint")}</p>
+          <label>{shell.tr("dialog.fetchRefspecs")}<textarea rows="4" spellcheck="false" bind:value={shell.draftExtra} disabled={loading || !shell.refspecsBefore}></textarea></label>
+          <label>{shell.tr("dialog.pushRefspecs")}<textarea rows="4" spellcheck="false" bind:value={shell.draftUser} disabled={loading || !shell.refspecsBefore}></textarea></label>
+          <div class="composer-row actions">
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.refspecsBefore || shell.writeBlocked}>{shell.tr("dialog.save")}</button>
           </div>
         {:else if shell.dialog === "submodule"}
           <h2>{shell.tr("dialog.addSubmodule")}</h2>

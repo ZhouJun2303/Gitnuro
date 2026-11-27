@@ -128,10 +128,12 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: "", sep: true },
     ];
     if (selected.length > 1) {
+      const first = selected[selected.length - 1].id, last = selected[0].id;
       return [
         ...selection,
         { label: shell.tr("menu.cherryPickSelected", { count }), disabled: locked || !!shell.progress, run: () => previewCherrySelection(shell, selected, false) },
         { label: shell.tr("menu.cherryPickSelectedRecord", { count }), disabled: locked || !!shell.progress, run: () => previewCherrySelection(shell, selected, true) },
+        { label: shell.tr("menu.exportPatch"), disabled: locked, run: () => shell.openPatchExport(first, last) },
         { label: shell.tr("menu.copySha"), run: () => shell.copyText(selected.map((row) => row.id).join("\n")) },
       ];
     }
@@ -148,6 +150,7 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: shell.tr("menu.createTag"), disabled: shell.mode === "loading", run: () => { shell.draft = ""; shell.draftExtra = commit.id; shell.dialog = "tag"; } },
       { label: shell.tr("menu.editMessage"), disabled: locked || !!shell.progress || !shell.refs?.head || commit.id !== shell.refs.head, run: () => { shell.draft = commit.summary; shell.draftExtra = commit.id; shell.dialog = "reword"; } },
       { label: shell.tr("menu.interactiveRebase"), disabled: locked || !!shell.progress, run: () => { shell.selectedCommit = commit.id; shell.openRebase(); } },
+      { label: shell.tr("menu.exportPatch"), disabled: locked, run: () => shell.openPatchExport(commit.id) },
       { label: shell.tr("menu.copySha"), run: () => shell.copyText(commit.id) },
       { label: shell.mergeOpen(commit.id) ? shell.tr("menu.fold") : shell.tr("menu.unfold"), disabled: !shell.mergeOwner(commit.id), run: () => shell.toggleFold(commit.id) },
       { label: shell.tr("menu.openWeb"), disabled: !shell.commitWeb(commit.id), run: () => void openUrl(shell.commitWeb(commit.id)) },
@@ -216,6 +219,7 @@ export function repositoryItems(shell: ShellState) {
       { label: shell.tr("chrome.fetch"), disabled: shell.syncDisabled("fetch"), run: () => shell.confirmSync("fetch") },
       { label: shell.tr("chrome.pull"), disabled: shell.syncDisabled("pull"), run: () => shell.confirmSync("pull") },
       { label: shell.tr("chrome.push"), disabled: shell.syncDisabled("push"), run: () => shell.confirmSync("push") },
+      { label: shell.tr("menu.importPatch"), disabled: locked || shell.writeBlocked || !!shell.progress || shell.conflicted, run: () => shell.openPatchImport() },
       { label: shell.tr("chrome.stash"), disabled: locked || shell.writeBlocked, run: () => shell.openStash([]) },
       { label: shell.tr("chrome.bisect"), disabled: locked || shell.writeBlocked, run: () => void shell.mutate({ action: "bisect", verb: shell.facts?.bisectActive ? "reset" : "start", rev: "" }).then(() => shell.loadFacts(true)) },
       { label: shell.tr("dialog.gitignore"), disabled: locked, run: () => { shell.draft = "node_modules/\ntarget/\n"; shell.dialog = "gitignore"; } },

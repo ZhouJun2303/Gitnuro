@@ -846,6 +846,13 @@ export class ShellState {
 
   /** The remote dialog edits an existing remote's URL instead of adding one. */
   remoteEdit = $state(false);
+  refspecsBefore = $state.raw<import("./types").RemoteRefspecs | null>(null);
+  patchFile = $state("");
+  patchCommit = $state(false);
+  pushRefsKind = $state<import("./types").PushRefsKind>("branches");
+  pushRefsSelected = $state.raw(new Set<string>());
+  pushRefsQuery = $state("");
+  pushRefsUpstream = $state(false);
   repoInfoPath = $state("");
 
 
@@ -1849,6 +1856,7 @@ export class ShellState {
   taskLabel(action: string) {
     const labels: Record<string, string> = {
       createBranch: "menu.createBranch", deleteBranch: "dialog.deleteBranch", renameBranch: "menu.rename", setUpstream: "chrome.repoSettings",
+      pushRefs: "chrome.push", importPatch: "menu.importPatch", setRemoteRefspecs: "menu.editRefspecs",
       tag: "menu.createTag", deleteTag: "menu.delete", deleteRemoteTag: "menu.deleteRemoteTag", deleteRemoteBranch: "menu.deleteRemote",
       addRemote: "chrome.remotes", removeRemote: "menu.remove", setRemoteUrl: "chrome.remotes",
       stash: "chrome.stash", stashPaths: "chrome.stash", stashRename: "menu.renameStash", stashPatch: "menu.stashPatch",
@@ -3879,6 +3887,16 @@ export class ShellState {
           command: this.gitLine(["push", request.setUpstream ? "--set-upstream" : "", request.tags ? "--tags" : "", request.force ? "--force" : request.forceWithLease ? "--force-with-lease" : "", remote, `${source}:${target}`]),
         };
       }
+      case "pushRefs": {
+        const tags = request.kind === "tags";
+        return { title: this.tr(tags ? "menu.pushSelectedTags" : "menu.pushSelectedBranches"), command: this.gitLine(["push", remote]) };
+      }
+      case "importPatch": {
+        const file = (request.source as { file?: string } | undefined)?.file;
+        return { title: this.tr("flow.importPatch"), command: this.gitLine([
+          request.createCommits ? "am" : "apply", request.createCommits ? "--3way" : "--index", file ? "--" : "", file ?? "",
+        ]) };
+      }
       case "checkout":
         return { title: `${this.tr("menu.checkout")} ${text("name")}`, command: this.gitLine(["checkout", text("name")]) };
       case "checkoutRemote":
@@ -4174,8 +4192,8 @@ export class ShellState {
     let refreshStageDiff = false;
     if (!background && ["fetch", "pull", "pullRef"].includes(action)) this.cancelAutomaticFetch();
     // Menus and shortcuts obey the same restrictions as the sync toolbar.
-    if (["fetch", "pull", "pullRef", "push", "pushRef"].includes(action)) {
-      const kind = action === "pullRef" ? "pull" : action === "pushRef" ? "push" : action as "fetch" | "pull" | "push";
+    if (["fetch", "pull", "pullRef", "push", "pushRef", "pushRefs"].includes(action)) {
+      const kind = action === "pullRef" ? "pull" : action === "pushRef" || action === "pushRefs" ? "push" : action as "fetch" | "pull" | "push";
       if (this.viewing(path) && this.syncDisabled(kind)) return;
     }
     if (!background && this.viewing(path) && this.progress && this.startsFlow(action)) {
@@ -4195,7 +4213,8 @@ export class ShellState {
       if (!background) this.mergeConflictRestore = false;
       const described = this.describeRequest(request);
       const dialogBefore = this.dialog;
-      if (!background && dialogBefore && dialogBefore !== "prefs" && dialogBefore !== "worktree") this.dialog = null;
+      if (!background && dialogBefore && dialogBefore !== "prefs" && dialogBefore !== "worktree"
+          && !(dialogBefore === "remoteRefspecs" && action === "setRemoteRefspecs")) this.dialog = null;
       const dialogAfter = this.dialog;
       const refreshContext = this.needsContext(action);
       const followSubmodules = this.settings.updateSubmodulesOnCheckout && (action === "checkout" || action === "checkoutRemote") && (this.refs?.submodules.length ?? 0) > 0;
@@ -4216,7 +4235,7 @@ export class ShellState {
       };
       try {
         report = await invoke<StatusSnapshot & import("../operation-flow").MutationResult>("mutate", { path, request, retryStash, __taskLabel: described.title,
-          ...(["push", "pull"].includes(action) ? { __branch: expectedBranch } : {}),
+          ...(["push", "pull", "importPatch", "applyPatch"].includes(action) ? { __branch: expectedBranch } : {}),
           ...(patchActions.has(action) ? { __expectedDiff: expectedDiff } : {}),
             ...(action === "resolve" && request.side === "text" ? (() => {
               const file = String(request.file ?? "");
@@ -4575,6 +4594,7 @@ export class ShellState {
     if (this.progress === "merge") return this.tr("chrome.finishMerge");
     if (this.progress === "cherryPick") return this.tr("chrome.continueCherryPick");
     if (this.progress === "revert") return this.tr("chrome.continueRevert");
+    if (this.progress === "am") return this.tr("dialog.continuePatchImport");
     return this.tr("chrome.commit");
   }
 
@@ -4617,7 +4637,7 @@ export class ShellState {
 
   /** Writes that start a new flow; a paused flow owns HEAD until it ends. */
   startsFlow(action: string) {
-    return ["pull", "pullRef", "merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "checkout", "checkoutRemote", "reset", "reword", "squash", "stashBranch", "gitFlowStart", "gitFlowFinish"].includes(action);
+    return ["pull", "pullRef", "merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "checkout", "checkoutRemote", "reset", "reword", "squash", "stashBranch", "gitFlowStart", "gitFlowFinish", "importPatch"].includes(action);
   }
 
 
@@ -5312,6 +5332,60 @@ export class ShellState {
 
   async pastePatch() {
     return pastePatch(this);
+  }
+
+  openPatchImport(text = "") {
+    this.patchFile = "";
+    this.patchCommit = false;
+    this.draft = text;
+    this.dialog = "patch";
+  }
+
+  openPatchExport(first: string, last = first) {
+    this.draft = first;
+    this.draftExtra = last;
+    this.dialog = "exportPatch";
+  }
+
+  async openRemoteRefspecs(name: string) {
+    const path = this.repoPath();
+    this.draft = name;
+    this.draftExtra = "";
+    this.draftUser = "";
+    this.refspecsBefore = null;
+    this.dialog = "remoteRefspecs";
+    this.dialogLoading = "remoteRefspecs";
+    const gen = ++this.dialogLoadGen;
+    try {
+      const values = await invoke<import("./types").RemoteRefspecs>("remote_refspecs", { path, name });
+      if (this.dialogLoadGen !== gen || !this.viewing(path)) return;
+      this.refspecsBefore = values;
+      this.draftExtra = values.fetch.join("\n");
+      this.draftUser = values.push.join("\n");
+    } catch (error) {
+      if (this.dialogLoadGen === gen && this.viewing(path)) this.actionError = this.message(error);
+    } finally {
+      if (this.dialogLoadGen === gen) this.dialogLoading = null;
+    }
+  }
+
+  pushRefsDisabled(kind: import("./types").PushRefsKind) {
+    return this.mode !== "live" || this.syncDisabled("push") || !this.refs?.remotes.length || !this.refs[kind].length;
+  }
+
+  openPushRefs(kind: import("./types").PushRefsKind, name?: string) {
+    if (this.pushRefsDisabled(kind)) return;
+    const remotes = this.refs?.remotes ?? [];
+    const branch = this.refs?.branches.find((item) => kind === "branches" && name ? item.name === name : item.current);
+    const upstream = remotes.filter((row) => branch?.upstream?.startsWith(`${row.name}/`))
+      .sort((left, right) => right.name.length - left.name.length)[0];
+    this.draft = upstream?.name ?? remotes.find((row) => row.name === "origin")?.name ?? remotes[0]?.name ?? "";
+    this.pushRefsKind = kind;
+    this.pushRefsSelected = new Set(name ? [name] : []);
+    this.pushRefsQuery = "";
+    this.pushRefsUpstream = false;
+    this.syncForce = kind === "branches" && this.settings.forceWithLease;
+    this.dialog = "pushRefs";
   }
 
 
@@ -8183,6 +8257,7 @@ export class ShellState {
 
 
   progressLabel(value: InProgress) {
+    if (value === "am") return this.tr("dialog.patchImportOperation");
     if (value === "cherryPick") return "Cherry-pick";
     if (value === "rebase") return "Rebase";
     if (value === "revert") return "Revert";

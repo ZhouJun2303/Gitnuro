@@ -12,8 +12,10 @@ pub mod flow;
 mod locks;
 mod model;
 mod ops;
+pub mod patch;
 mod proc;
 mod pull;
+pub mod remote;
 mod status_fallback;
 mod submodule;
 mod timing;
@@ -60,7 +62,7 @@ pub use ops::{
     approve_credential, cherry_preview, merge_preview, merge_state, merged_branches, perform, perform_stashed,
     pick_history, push_commit_target, repo_facts, repo_facts_brief, scan_repositories, search_commits, set_repo_author,
     tracked_directories, HotPath, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
-    RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
+    PushRefsKind, RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
 };
 
 use gix::bstr::BStr;

@@ -29,6 +29,13 @@ pub enum ResetMode {
     Hard,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PushRefsKind {
+    Branches,
+    Tags,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     tag = "action",
@@ -335,6 +342,15 @@ pub enum Mutation {
         #[serde(default)]
         rebase: bool,
     },
+    PushRefs {
+        remote: String,
+        kind: PushRefsKind,
+        names: Vec<String>,
+        #[serde(default)]
+        force_with_lease: bool,
+        #[serde(default)]
+        set_upstream: bool,
+    },
     PullRef {
         remote: String,
         branch: String,
@@ -364,6 +380,10 @@ pub enum Mutation {
     ApplyPatch {
         patch: String,
     },
+    ImportPatch {
+        source: crate::patch::Source,
+        create_commits: bool,
+    },
     AddRemote {
         name: String,
         url: String,
@@ -374,6 +394,11 @@ pub enum Mutation {
     SetRemoteUrl {
         name: String,
         url: String,
+    },
+    SetRemoteRefspecs {
+        name: String,
+        expected: crate::remote::Refspecs,
+        refspecs: crate::remote::Refspecs,
     },
     AddWorktree {
         path: String,
@@ -511,16 +536,17 @@ impl Mutation {
     pub fn refresh_areas(&self) -> &'static [&'static str] {
         use Mutation::*;
         match self {
-            Fetch { .. } | Push { .. } | PushRef { .. } | CreateBranch { .. } | DeleteBranch { .. }
+            Fetch { .. } | Push { .. } | PushRef { .. } | PushRefs { set_upstream: false, .. } | CreateBranch { .. } | DeleteBranch { .. }
                 | Tag { .. } | DeleteTag { .. } | DeleteRemoteTag { .. } | DeleteRemoteBranch { .. } => &["refs"],
             RenameBranch { .. } | SetUpstream { .. } | AddRemote { .. } | RemoveRemote { .. } | SetRemoteUrl { .. }
+                | SetRemoteRefspecs { .. } | PushRefs { set_upstream: true, .. }
                 => &["refs", "config"],
             AddWorktree { .. } | RemoveWorktree { .. } | PruneWorktrees { .. } => &["refs", "history"],
             SetWorktreeLock { .. } | MoveWorktree { .. } | RepairWorktree { .. } => &["refs"],
             StashDrop { .. } | StashRename { .. } => &["stashes"],
             Stash { .. } | StashPop { .. } | StashPaths { .. } => &["worktree", "index", "stashes"],
             StashApply { .. } | RestoreFile { .. } | Discard { .. } | DiscardPaths { .. } | Delete { .. } | DeletePaths { .. }
-                | ApplyPatch { .. } => &["worktree", "index"],
+                | ApplyPatch { .. } | ImportPatch { create_commits: false, .. } => &["worktree", "index"],
             SubmoduleUpdate | SubmoduleUpdatePath { .. } => &["worktree", "index", "refs"],
             StageHunk { .. } | StageLine { .. } | StageLines { .. } | StagePaths { .. } => &["index"],
             DiscardUnstaged { .. } | DiscardHunk { .. } | DiscardLine { .. } | DiscardLines { .. } | LfsPull => &["worktree"],
@@ -536,7 +562,8 @@ impl Mutation {
             Pull { .. } | PullRef { .. } | Checkout { .. } | CheckoutRemote { .. } | Merge { .. } | MergeWorktree { .. } | Rebase { .. }
                 | RebaseInteractive { .. } | Abort | Continue { .. } | Skip | Reset { .. } | CherryPick { .. }
                 | Revert { .. } | Reword { .. } | Bisect { .. } | GitFlowStart { .. } | GitFlowFinish { .. }
-                | Squash { .. } | Clone { .. } | Init { .. } | Custom { .. } => &["worktree", "index", "refs", "history", "flow"],
+                | Squash { .. } | Clone { .. } | Init { .. } | Custom { .. }
+                | ImportPatch { create_commits: true, .. } => &["worktree", "index", "refs", "history", "flow"],
             StashBranch { .. } => &["worktree", "index", "refs", "history", "stashes", "flow"],
         }
     }
@@ -579,7 +606,7 @@ pub fn perform_stashed(repo: &Path, mut mutation: Mutation) -> Result<String, Er
             with_autostash(repo, "retry stash", || { output = perform(repo, mutation)?; Ok(()) })?;
             Ok(output)
         }
-        Mutation::ApplyPatch { .. } => {
+        Mutation::ApplyPatch { .. } | Mutation::ImportPatch { create_commits: false, .. } => {
             let mut output = String::new();
             with_autostash(repo, "retry patch", || { output = perform(repo, mutation)?; Ok(()) })?;
             Ok(output)
@@ -845,6 +872,7 @@ fn ensure_no_paused_flow(repo: &Path, mutation: &Mutation) -> Result<(), Error> 
         InProgress::Rebase => "rebase",
         InProgress::CherryPick => "cherry-pick",
         InProgress::Revert => "revert",
+        InProgress::Am => "patch import",
     };
     Err(Error::Git(format!(
         "a {name} is in progress; continue or abort it before starting another operation"
@@ -872,6 +900,7 @@ fn starts_flow(mutation: &Mutation) -> bool {
             | Mutation::StashPop { .. }
             | Mutation::GitFlowStart { .. }
             | Mutation::GitFlowFinish { .. }
+            | Mutation::ImportPatch { .. }
     )
 }
 
@@ -1169,6 +1198,9 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
                 rebase,
             },
         ),
+        Mutation::PushRefs { remote, kind, names, force_with_lease, set_upstream } => {
+            push_refs(repo, &remote, kind, &names, force_with_lease, set_upstream)
+        }
         Mutation::PullRef {
             remote,
             branch,
@@ -1189,6 +1221,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
         Mutation::ApplyPatch { patch } => {
             run_stdin(repo, &["apply", "--index"], patch.as_bytes()).map(|_| ())
         }
+        Mutation::ImportPatch { source, create_commits } => crate::patch::import(repo, source, create_commits),
         Mutation::AddRemote { name, url } => run(
             repo,
             &["remote", "add", check_name(&name)?, check_url(&url)?],
@@ -1202,6 +1235,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             &["remote", "set-url", check_name(&name)?, check_url(&url)?],
         )
         .map(|_| ()),
+        Mutation::SetRemoteRefspecs { name, expected, refspecs } => crate::remote::set_refspecs(repo, &name, expected, refspecs),
         Mutation::AddWorktree { path, branch, mode, start } => crate::worktree::add(repo, &path, &branch, mode, start.as_deref()),
         Mutation::RemoveWorktree { .. } => Ok(()),
         Mutation::SetWorktreeLock { path, locked, reason } => crate::worktree::set_lock(repo, &path, locked, reason.as_deref()),
@@ -1553,6 +1587,7 @@ fn abort_killer_pull(repo: &Path) -> String {
                     InProgress::Rebase => "rebase",
                     InProgress::CherryPick => "cherry-pick",
                     InProgress::Revert => "revert",
+                    InProgress::Am => "am",
                 };
                 match run(repo, &[name, "--abort"]) {
                     Ok(_) => notes.push(format!("{name} aborted. / 已中止 {name}。")),
@@ -2241,7 +2276,7 @@ fn flow(repo: &Path, verb: &str) -> Result<(), Error> {
     }
     if verb == "skip" && matches!(in_progress(repo)?, Some(InProgress::Merge) | None) {
         return Err(Error::Git(
-            "skip is only available during rebase, cherry-pick, or revert".into(),
+            "skip is only available during rebase, cherry-pick, revert, or patch import".into(),
         ));
     }
     let (command, mode) = match in_progress(repo)? {
@@ -2249,6 +2284,7 @@ fn flow(repo: &Path, verb: &str) -> Result<(), Error> {
         Some(InProgress::Rebase) => ("rebase", AuthorMode::CommitterOnly),
         Some(InProgress::CherryPick) => ("cherry-pick", AuthorMode::CommitterOnly),
         Some(InProgress::Revert) => ("revert", AuthorMode::CommitterOnly),
+        Some(InProgress::Am) => ("am", AuthorMode::CommitterOnly),
         None => return Err(Error::Git("nothing in progress".into())),
     };
     let flag = format!("--{verb}");
@@ -3483,6 +3519,42 @@ fn push_ref(repo: &Path, options: PushRefOptions<'_>) -> Result<(), Error> {
         config_local(repo, &format!("branch.{branch}.merge"), &destination)?;
     }
     Ok(())
+}
+
+fn push_refs(
+    repo: &Path,
+    remote: &str,
+    kind: PushRefsKind,
+    names: &[String],
+    force_with_lease: bool,
+    set_upstream: bool,
+) -> Result<(), Error> {
+    crate::remote::check_remote(repo, remote)?;
+    if names.is_empty() {
+        return Err(Error::Git("select at least one reference to push".into()));
+    }
+    let mut args = vec!["push".into(), "--no-follow-tags".into(), "--no-mirror".into()];
+    if force_with_lease {
+        args.push("--force-with-lease".into());
+    }
+    if kind == PushRefsKind::Branches && set_upstream {
+        args.push("--set-upstream".into());
+    }
+    args.push(remote.into());
+    let namespace = if kind == PushRefsKind::Branches { "heads" } else { "tags" };
+    let mut seen = HashSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            continue;
+        }
+        let reference = format!("refs/{namespace}/{name}");
+        if gix::validate::reference::name(gix::bstr::BStr::new(reference.as_bytes())).is_err() {
+            return Err(Error::Rev(reference));
+        }
+        args.push(format!("{reference}:{reference}"));
+    }
+    crate::submodule::check_push(repo, &args)?;
+    push_args(repo, &args)
 }
 
 fn pull_ref(repo: &Path, remote: &str, branch: &str, rebase: bool) -> Result<(), Error> {

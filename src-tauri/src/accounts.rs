@@ -132,7 +132,7 @@ pub fn install_https(repo: &Path, request: &awegit_git::Mutation, settings: &Set
         return HttpsSession;
     }
     let mut targets = targets_for(repo, request);
-    if matches!(request, awegit_git::Mutation::Push { .. } | awegit_git::Mutation::PushRef { .. }) {
+    if matches!(request, awegit_git::Mutation::Push { .. } | awegit_git::Mutation::PushRef { .. } | awegit_git::Mutation::PushRefs { .. }) {
         targets.extend(submodule_targets(repo));
     }
     let creds = credentials_for_accounts(&accounts, &targets, &overrides_for(repo, request));
@@ -1232,6 +1232,7 @@ fn fresh_id() -> String {
 
 fn targets_for(repo: &Path, request: &awegit_git::Mutation) -> Vec<RemoteTarget> {
     match request {
+        awegit_git::Mutation::PushRefs { remote, .. } => named_remote(repo, remote),
         awegit_git::Mutation::Fetch { remote: Some(name), .. } | awegit_git::Mutation::Push { remote: Some(name), .. } | awegit_git::Mutation::PushRef { remote: name, .. } | awegit_git::Mutation::PullRef { remote: name, .. } | awegit_git::Mutation::DeleteRemoteTag { remote: name, .. } => named_remote(repo, name),
         awegit_git::Mutation::Fetch { remote: None, .. }
         | awegit_git::Mutation::Pull { .. }

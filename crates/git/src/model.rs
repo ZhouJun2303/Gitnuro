@@ -191,6 +191,7 @@ pub enum InProgress {
     Rebase,
     CherryPick,
     Revert,
+    Am,
 }
 
 pub fn commit_log(repo: &Path, limit: usize) -> Result<Vec<CommitRow>, Error> {
@@ -2006,6 +2007,9 @@ pub fn compare_file(
 pub fn in_progress(repo: &Path) -> Result<Option<InProgress>, Error> {
     let dir = absolute_git_dir(repo)?;
     let exists = |name: &str| dir.join(name).exists();
+    if exists("rebase-apply/applying") {
+        return Ok(Some(InProgress::Am));
+    }
     if exists("rebase-merge") || exists("rebase-apply") {
         return Ok(Some(InProgress::Rebase));
     }

@@ -195,7 +195,7 @@ fn layout() -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({
+    let mut layout = json!({
         "root": text(root.clone()),
         "repos": text(repos.clone()),
         "recentList": recent.join("\n"),
@@ -237,7 +237,9 @@ fn layout() -> Result<Value, String> {
         "unity": text(repos.join("unity")),
         "duplicate": text(repos.join("copies").join("full")),
         "pushbox": text(repos.join("pushbox")),
-    }))
+    });
+    layout["refspecs-patches"] = json!(text(repos.join("refspecs-patches")));
+    Ok(layout)
 }
 
 fn save_revision_lab(path: Option<String>, rev: String, file: String) -> Result<(), String> {
@@ -404,7 +406,12 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "clipboard_text" => done("lab clipboard"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {
-            let file = lab_root()?.join("repos").join("full").join("README.md");
+            let kind: Option<String> = req(args, "kind")?;
+            let file = if kind.as_deref() == Some("patch") {
+                lab_root()?.join("saved").join("commits.patch")
+            } else {
+                lab_root()?.join("repos").join("full").join("README.md")
+            };
             done(file.exists().then(|| file.display().to_string()))
         }
         "suggest_commit_message" => {
@@ -529,6 +536,15 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "open_window" => Ok(Value::Null),
         "reveal_commit" => Ok(Value::Null),
         "save_revision" => done_result(save_revision_lab(req(args, "path")?, req(args, "rev")?, req(args, "file")?)),
+        "remote_refspecs" => done_result(super::remote_refspecs(req(args, "path")?, req(args, "name")?)),
+        "export_patch" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let first: String = req(args, "first")?;
+            let last: String = req(args, "last")?;
+            let dir = lab_root()?.join("saved");
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            done_result(super::export_patch_to(&repo, &first, &last, &dir.join("commits.patch")).map(|()| true))
+        }
         "log_client" => {
             crate::perf::client(req(args, "entries")?);
             Ok(Value::Null)

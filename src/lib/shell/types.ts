@@ -14,17 +14,20 @@ export type Dialog =
     | "command"
     | "tag"
     | "remote"
+    | "remoteRefspecs"
     | "repoInfo"
     | "squash"
     | "credential"
     | "fetch"
     | "pull"
     | "push"
+    | "pushRefs"
     | "stash"
     | "rename"
     | "upstream"
     | "rebase"
     | "patch"
+    | "exportPatch"
     | "about"
     | "features"
     | "submodule"
@@ -55,6 +58,9 @@ export type Dialog =
     | "editorImport"
     | "update"
     | null;
+
+export type RemoteRefspecs = { fetch: string[]; push: string[] };
+export type PushRefsKind = "branches" | "tags";
 
 export type MergePick = "ours" | "theirs" | "both" | "none";
 

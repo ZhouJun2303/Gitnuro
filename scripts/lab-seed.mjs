@@ -585,6 +585,26 @@ function seedTagsRepo() {
   }
 }
 
+function seedRefspecsPatchesRepo() {
+  const path = join(repos, "refspecs-patches");
+  const bare = join(lab, "refspecs-patches.git");
+  wipe(path);
+  wipe(bare);
+  initWork(path);
+  initBare(bare);
+  commit(path, "readme.txt", "base\n", "patch base");
+  git(path, ["branch", "inbox"]);
+  commit(path, "asset.bin", Buffer.from([0, 11, 22, 33]), "add binary asset");
+  commit(path, "notes.txt", "patch notes\n", "add patch notes");
+  git(path, ["branch", "review"]);
+  git(path, ["branch", "keep-local"]);
+  git(path, ["tag", "review"]);
+  git(path, ["tag", "-a", "v1.0", "-m", "lab release"]);
+  git(path, ["tag", "-a", "keep-local", "-m", "local only"]);
+  git(path, ["config", "push.followTags", "true"]);
+  git(path, ["remote", "add", "origin", fileUrl(bare)]);
+}
+
 function seedUnityRepo() {
   const path = join(repos, "unity");
   wipe(path);
@@ -779,6 +799,7 @@ const restore = {
   "pull-noop": seedPullNoopRepo,
   "pull-disjoint": () => seedPullNoopRepo("pull-disjoint"),
   tags: seedTagsRepo,
+  "refspecs-patches": seedRefspecsPatchesRepo,
   unity: seedUnityRepo,
   operation: seedOperationRepo,
   conflict: seedConflictRepo,
@@ -1001,6 +1022,7 @@ seedPullNoopRepo("pull-disjoint");
 seedCherryRepo();
 seedRevertRepo();
 seedTagsRepo();
+seedRefspecsPatchesRepo();
 seedHistoryImagesRepo();
 seedStageManyRepo();
 seedStageManyRepo("stage-dense", true);

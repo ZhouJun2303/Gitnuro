@@ -696,6 +696,10 @@ pub fn run_stdin(repo: &Path, args: &[&str], stdin: &[u8]) -> Result<std::proces
     run_prepared(repo, args, &[], Some(stdin), AuthorMode::Both, false)
 }
 
+pub(crate) fn run_stdin_committer_only(repo: &Path, args: &[&str], stdin: &[u8]) -> Result<std::process::Output, Error> {
+    run_prepared(repo, args, &[], Some(stdin), AuthorMode::CommitterOnly, false)
+}
+
 /// Like `run_stdin`, but a non-zero exit still returns the output.
 pub(crate) fn run_stdin_output(
     repo: &Path,

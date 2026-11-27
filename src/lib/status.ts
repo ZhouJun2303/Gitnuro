@@ -193,7 +193,7 @@ export type RefSnapshot = {
   signOffFormat?: string;
 };
 
-export type InProgress = "merge" | "rebase" | "cherryPick" | "revert";
+export type InProgress = "merge" | "rebase" | "cherryPick" | "revert" | "am";
 
 export type MergeState = {
   source: string;

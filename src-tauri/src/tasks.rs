@@ -552,7 +552,7 @@ fn verified_push(repo: &Path, prerequisite: &str, force_with_lease: bool, killer
 
 /// Keep the original IPC names so desktop and lab exercise exactly the same commands.
 pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
-    if matches!(args.pointer("/request/action").and_then(Value::as_str), Some("push" | "pull")) && args.get("__pushCommit").is_none() {
+    if matches!(args.pointer("/request/action").and_then(Value::as_str), Some("push" | "pull" | "applyPatch" | "importPatch")) && args.get("__pushCommit").is_none() {
         if let Some(branch) = args.get("__branch") {
             let repo = super::repo_from(arg(args, "path")?)?;
             let current = awegit_git::current_branch(&repo).map_err(|error| error.to_string())?;

@@ -767,9 +767,8 @@ export function reopenClosed(shell: ShellState) {
 export async function pastePatch(shell: ShellState) {
     const path = shell.repoPath(), openGen = shell.openGen;
     const text = await navigator.clipboard?.readText().catch(() => "");
-    if (!text?.includes("diff") || !shell.viewing(path) || shell.openGen !== openGen) return;
-    shell.draft = text;
-    shell.dialog = "patch";
+    if (!text?.trim() || !shell.viewing(path) || shell.openGen !== openGen) return;
+    shell.openPatchImport(text);
   }
 
 export function confirmSync(shell: ShellState, kind: "fetch" | "pull" | "push") {

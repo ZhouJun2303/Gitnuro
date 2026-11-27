@@ -171,6 +171,7 @@ pub fn commit(repo: &Path, request: CommitRequest) -> Result<(), Error> {
                     InProgress::Revert => {
                         "a revert is in progress; continue or skip it instead of committing"
                     }
+                    InProgress::Am => "a patch import is in progress; continue or skip it instead of committing",
                     InProgress::Merge => unreachable!(),
                 }
                 .into(),
@@ -1139,6 +1140,7 @@ fn theirs_party(repo: &Path, path: &str, theirs: Option<&str>) -> (String, Optio
             subject_of(repo, "REVERT_HEAD").unwrap_or_else(|| "revert".into()),
             Some("REVERT_HEAD".into()),
         ),
+        Some(InProgress::Am) => ("patch".into(), None),
         None => match theirs.and_then(|oid| stash_party(repo, path, oid)) {
             Some((label, rev)) => (label, Some(rev)),
             None => ("theirs".into(), None),

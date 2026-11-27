@@ -668,6 +668,13 @@ fn in_progress(path: Option<String>) -> Result<Option<awegit_git::InProgress>, S
 }
 
 #[tauri::command]
+fn remote_refspecs(path: Option<String>, name: String) -> Result<awegit_git::remote::Refspecs, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    awegit_git::remote::refspecs(&repo, &name).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn file_history(path: Option<String>, file: String, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<awegit_git::CommitRow>, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -754,6 +761,9 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
     };
     let _turn = repo_turn(&next);
     tasks::validate_intent(&repo)?;
+    if let awegit_git::Mutation::ImportPatch { source: awegit_git::patch::Source::File(file), .. } = &request {
+        lab::ensure_lab_path(Path::new(file))?;
+    }
     use awegit_git::Mutation::{AddWorktree, MergeWorktree, MoveWorktree, PruneWorktrees, RemoveWorktree, RepairWorktree, SetWorktreeLock};
     if matches!(&request, AddWorktree { .. } | MoveWorktree { .. } | PruneWorktrees { .. } |
         RemoveWorktree { .. } | RepairWorktree { .. } | SetWorktreeLock { .. } | MergeWorktree { .. }) {
@@ -834,7 +844,7 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         } else {
             action()
         };
-        if matches!(action_name, "pull" | "pullRef" | "push" | "pushRef") {
+        if matches!(action_name, "pull" | "pullRef" | "push" | "pushRef" | "pushRefs") {
             tasks::verifying();
         }
         let excel_restore_error = excel_session.as_ref().and_then(|session| excel::restore(session).err());
@@ -860,7 +870,7 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
             (before_refs == awegit_git::pull_refresh_state(&repo)).then_some("status")
         } else { None };
         let conflict_capable = matches!(action_name, "pull" | "pullRef" | "merge" | "rebase" | "rebaseInteractive" | "revert" | "cherryPick"
-            | "checkout" | "checkoutRemote" | "stashPop" | "stashApply" | "stashBranch" | "continue" | "skip" | "abort" | "gitFlowFinish");
+            | "checkout" | "checkoutRemote" | "stashPop" | "stashApply" | "stashBranch" | "continue" | "skip" | "abort" | "gitFlowFinish" | "importPatch");
         let conflicted = conflict_capable && status.as_ref().is_some_and(|status| status.staged.iter().chain(&status.unstaged).any(|file| file.kind == awegit_git::ChangeKind::Conflict));
         let outcome = if conflicted { "conflict" } else if result.is_err() { "failed" } else { "completed" }.to_string();
         let error = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
@@ -972,15 +982,18 @@ fn action_label(request: &awegit_git::Mutation) -> &'static str {
         awegit_git::Mutation::DeleteRemoteBranch { .. } => "deleteRemoteBranch",
         awegit_git::Mutation::CheckoutRemote { .. } => "checkoutRemote",
         awegit_git::Mutation::PushRef { .. } => "pushRef",
+        awegit_git::Mutation::PushRefs { .. } => "pushRefs",
         awegit_git::Mutation::PullRef { .. } => "pullRef",
         awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } => "discard",
         awegit_git::Mutation::DiscardUnstaged { .. } => "discardUnstaged",
         awegit_git::Mutation::Delete { .. } => "delete",
         awegit_git::Mutation::DeletePaths { .. } => "deletePaths",
         awegit_git::Mutation::ApplyPatch { .. } => "applyPatch",
+        awegit_git::Mutation::ImportPatch { .. } => "importPatch",
         awegit_git::Mutation::AddRemote { .. } => "addRemote",
         awegit_git::Mutation::RemoveRemote { .. } => "removeRemote",
         awegit_git::Mutation::SetRemoteUrl { .. } => "setRemoteUrl",
+        awegit_git::Mutation::SetRemoteRefspecs { .. } => "setRemoteRefspecs",
         awegit_git::Mutation::AddWorktree { .. } => "addWorktree",
         awegit_git::Mutation::RemoveWorktree { .. } => "removeWorktree",
         awegit_git::Mutation::SetWorktreeLock { .. } => "setWorktreeLock",
@@ -1080,8 +1093,14 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
         Mutation::PushRef { remote, branch, remote_ref, remote_branch, .. } => {
             join([scrub(remote), scrub(branch), scrub(remote_ref.as_deref().unwrap_or(remote_branch))])
         }
+        Mutation::PushRefs { remote, names, .. } => format!("{} refs={}", scrub(remote), names.len()),
         Mutation::ApplyPatch { patch } => format!("bytes={}", patch.len()),
+        Mutation::ImportPatch { source, create_commits } => match source {
+            awegit_git::patch::Source::Text(patch) => format!("bytes={} create_commits={create_commits}", patch.len()),
+            awegit_git::patch::Source::File(file) => format!("{} create_commits={create_commits}", scrub(file)),
+        },
         Mutation::AddRemote { name, url } | Mutation::SetRemoteUrl { name, url } => join([scrub(name), public_url(url)]),
+        Mutation::SetRemoteRefspecs { name, .. } => scrub(name),
         Mutation::AddWorktree { path, branch, .. } => join([scrub(path), scrub(branch)]),
         Mutation::RemoveWorktree { path, .. } | Mutation::SetWorktreeLock { path, .. } => scrub(path),
         Mutation::MoveWorktree { path, to } => join([scrub(path), scrub(to)]),
@@ -2071,15 +2090,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
 fn pick_file(initial: Option<String>, kind: Option<String>) -> Result<Option<String>, String> {
     let start = initial.unwrap_or_default();
     let program = kind.as_deref() == Some("program");
+    let patch = kind.as_deref() == Some("patch");
     #[cfg(windows)]
     {
         let filter = if program {
             "Programs (*.exe;*.bat;*.cmd;*.com)|*.exe;*.bat;*.cmd;*.com|All files (*.*)|*.*"
+        } else if patch {
+            "Patch files (*.patch;*.diff;*.mbox;*.eml)|*.patch;*.diff;*.mbox;*.eml|All files (*.*)|*.*"
         } else {
             "JSON (*.json)|*.json|All files (*.*)|*.*"
         };
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Filter = $env:AWEGIT_PICK_FILTER
 $dialog.CheckFileExists = $true
@@ -2110,8 +2133,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
     #[cfg(target_os = "macos")]
     {
         let _ = start;
-        let kinds = if program { "{\"public.executable\", \"public.unix-executable\"}" } else { "{\"public.json\"}" };
-        let script = format!("try\nPOSIX path of (choose file of type {kinds})\non error number -128\n\"\"\nend try");
+        let kind = if program { " of type {\"public.executable\", \"public.unix-executable\"}" } else if patch { "" } else { " of type {\"public.json\"}" };
+        let script = format!("try\nPOSIX path of (choose file{kind})\non error number -128\n\"\"\nend try");
         let output = std::process::Command::new("osascript")
             .args(["-e", &script])
             .output()
@@ -2121,7 +2144,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (start, program);
+        let _ = (start, program, patch);
         Err("This system has no file picker.".into())
     }
 }
@@ -2966,11 +2989,27 @@ fn save_revision(path: Option<String>, rev: String, file: String) -> Result<(), 
     std::fs::write(dest, bytes).map_err(|error| error.to_string())
 }
 
+fn export_patch_to(repo: &Path, first: &str, last: &str, dest: &Path) -> Result<(), String> {
+    lab::ensure_lab_path(dest)?;
+    awegit_git::patch::export(repo, first, last, dest).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn export_patch(path: Option<String>, first: String, last: String) -> Result<bool, String> {
+    let repo = repo_from(path)?;
+    let Some(dest) = pick_save("commits.patch")? else {
+        return Ok(false);
+    };
+    export_patch_to(&repo, &first, &last, Path::new(&dest))?;
+    Ok(true)
+}
+
 fn pick_save(name: &str) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $dialog = New-Object System.Windows.Forms.SaveFileDialog
 $dialog.Filter = "All files (*.*)|*.*"
 $dialog.FileName = $env:AWEGIT_SAVE_NAME
@@ -3311,6 +3350,7 @@ pub fn run() {
             commit_files,
             show_commit_file,
             in_progress,
+            remote_refspecs,
             mutate,
             operation_flow,
             operation_history,
@@ -3417,6 +3457,7 @@ pub fn run() {
             reveal_commit,
             request_history_action,
             save_revision,
+            export_patch,
             log_client,
             perf_snapshot,
             diagnostics,
@@ -3836,6 +3877,7 @@ mod watch_plan_tests {
             "allow-open-editor",
             "allow-launch-tool",
             "allow-save-revision",
+            "allow-export-patch",
             "allow-open-path",
             "opener:allow-reveal-item-in-dir",
         ] {
@@ -3845,6 +3887,8 @@ mod watch_plan_tests {
         assert!(viewers.contains("allow-reveal-path"));
         assert!(viewers.contains("allow-open-file"));
         assert!(defaults.contains("allow-open-file"));
+        assert!(defaults.contains("allow-export-patch"));
+        assert!(defaults.contains("allow-remote-refspecs"));
         assert!(viewers.contains("allow-git-runtime"));
         assert!(!viewers.contains("**"));
         assert!(!defaults.contains("**"));

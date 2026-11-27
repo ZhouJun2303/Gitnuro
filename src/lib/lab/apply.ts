@@ -235,7 +235,7 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings = { ...shell.settings, showEntireFile: true };
     return showChange(shell, "README.md", "unstaged");
   }
-  if (id === "history" || id === "commit" || id === "history-remote") return showHistory(shell);
+  if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
   if (id === "history-multiselect" || id === "cherry-many-confirm") {
     await showHistory(shell);
     const commits = shell.commitsLive.slice(0, 3);
@@ -908,6 +908,9 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       shell.draft = "";
       shell.draftExtra = "https://github.com/lab/example.git";
       break;
+    case "remoteRefspecs":
+      await shell.openRemoteRefspecs(shell.refs?.remotes[0]?.name ?? "origin");
+      return;
     case "repoInfo":
       shell.repoInfoPath = shell.repoPath() ?? "";
       break;
@@ -933,6 +936,9 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       shell.resetPushTarget();
       shell.draft = "origin";
       break;
+    case "pushRefs":
+      shell.openPushRefs("branches", shell.refs?.branches.find((branch) => branch.current)?.name);
+      return;
     case "stash":
       shell.draft = "WIP before the palette";
       shell.stashFiles = Array.from({ length: FILL }, (_, index) => `pending/file-${pad(index + 1)}.txt`);
@@ -952,13 +958,19 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       return;
     }
     case "patch":
-      shell.draft = [
+      shell.openPatchImport([
         "diff --git a/README.md b/README.md",
         "--- a/README.md",
         "+++ b/README.md",
         ...Array.from({ length: FILL }, (_, index) => `+patch line ${index + 1}`),
-      ].join("\n");
-      break;
+      ].join("\n"));
+      return;
+    case "exportPatch": {
+      const last = shell.commitsLive[0]?.id ?? "HEAD";
+      const first = shell.commitsLive[1]?.id ?? last;
+      shell.openPatchExport(first, last);
+      return;
+    }
     case "submodule":
       shell.draft = "https://example.com/lab/lib.git";
       shell.draftExtra = "vendor";

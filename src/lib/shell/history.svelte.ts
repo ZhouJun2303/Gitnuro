@@ -537,14 +537,16 @@ export function refKind(shell: ShellState, label: string) {
   }
 
 export function branchRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label) => {
+    return labels.filter((label, index) => {
+      if (labels.indexOf(label) !== index) return false;
       const kind = shell.refKind(label);
       return kind === "local" || kind === "remote";
     });
   }
 
 export function plainRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label) => {
+    return labels.filter((label, index) => {
+      if (labels.indexOf(label) !== index) return false;
       const kind = shell.refKind(label);
       return kind !== "local" && kind !== "remote";
     });
