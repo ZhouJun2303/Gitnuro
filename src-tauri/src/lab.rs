@@ -399,10 +399,13 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "common_tools" => done(crate::tools::common_tools()),
         "detect_terminal_clis" => done(std::collections::BTreeMap::<String, String>::new()),
         "terminal_cli_presets" => done(crate::tools::default_terminal_clis()),
+        "detect_agent_desktops" => done(std::collections::BTreeMap::<String, String>::new()),
+        "agent_desktop_presets" => done(crate::tools::default_agent_desktops()),
         "editor_tools" => done(super::editor_tools()),
         "program_exists" => done(super::program_exists(req(args, "path")?)),
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
+        "open_agent_desktop" => Ok(Value::Null),
         "clipboard_text" => done("lab clipboard"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {

@@ -3,6 +3,7 @@ import type { MutationResult } from "../operation-flow";
 import type { WorktreeRow } from "../status";
 import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
+import { agentDesktopMenu } from "./agent-desktop";
 
 export type WorktreeDialogState = {
   kind: "manage" | "add" | "remove" | "lock" | "move" | "repair" | "prune";
@@ -165,6 +166,7 @@ export function worktreeMenu(shell: ShellState, row: WorktreeRow): MenuItem[] {
   const changePath = row.main || row.locked != null || pending;
   const main = shell.refs?.worktrees.find((worktree) => worktree.main);
   const worktreeAction = (kind: WorktreeDialogState["kind"]) => () => beginWorktree(shell, { kind, path: row.path });
+  const agent = unavailable ? null : agentDesktopMenu(shell, row.path);
   return [
     { label: shell.tr("worktree.open"), disabled: unavailable, run: () => void openWorktree(shell, row) },
     { label: shell.tr("worktree.history"), disabled: !row.head, run: () => viewWorktreeHistory(shell, row) },
@@ -177,6 +179,7 @@ export function worktreeMenu(shell: ShellState, row: WorktreeRow): MenuItem[] {
     { label: shell.tr("chrome.explorer"), disabled: unavailable, run: () => void shell.openLocal(row.path, true) },
     { label: shell.tr("chrome.terminal"), disabled: unavailable, run: () =>
       void invoke("open_terminal", { path: row.path }).catch((error) => { shell.actionError = shell.message(error); }) },
+    ...(agent ? [agent] : []),
     { label: shell.tr("worktree.editor"), disabled: unavailable, run: () => {
       const editor = shell.defaultTool("editor");
       const tool = editor?.path && editor.args.includes("{file}") && !editor.args.includes("{line}")

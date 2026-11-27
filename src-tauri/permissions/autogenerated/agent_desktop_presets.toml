@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-desktop-presets"
+description = "Enables the agent_desktop_presets command without any pre-configured scope."
+commands.allow = ["agent_desktop_presets"]
+
+[[permission]]
+identifier = "deny-agent-desktop-presets"
+description = "Denies the agent_desktop_presets command without any pre-configured scope."
+commands.deny = ["agent_desktop_presets"]

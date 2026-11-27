@@ -325,6 +325,8 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 项目标签右键菜单提供“拷贝项目路径”，复制该标签对应仓库的完整路径；未选中的标签和自定义名称的标签同样适用。试验台场景：`tab-copy-path`；验证：`pnpm test:ui -- --reuse e2e/lab.spec.ts --grep "tab context menu copies"`。
 
+项目标签和工作树右键的 AgentGUI 只列出「偏好设置 → 集成」里已经检测到的 Agent 桌面，例如 Claude Desktop、Codex Desktop、WorkBuddy 和 Cursor。还没检测，或这次没找到的，菜单里不出现。打开时把仓库目录放进该应用的链接；只找到程序文件、没有可用的协议处理时，则启动程序并传入目录。Claude Desktop 仍会要求确认信任。验证：`pnpm test:ui -- --reuse e2e/tool-detection.spec.ts --grep AgentGUI`。
+
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。
 
 文件夹右键菜单在文件夹内文件全部被选中时，按整个选择范围显示数量，丢弃、删除和贮藏都作用于全部所选文件；只选中文件夹本身时仍只作用于该文件夹。验证：`pnpm test:ui -- --reuse e2e/lab.spec.ts --grep "folder menu counts"`。

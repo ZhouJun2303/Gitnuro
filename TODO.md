@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 项目标签和工作树右键增加 AgentGUI，只列出偏好设置里检测到的 Agent 桌面，并用仓库目录打开。实现见本条所在提交 `feat: 项目菜单接入已检测到的 Agent 桌面`。回归见 `agent_desktop_urls_encode_query_paths_and_keep_file_slashes`、`agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol`、`settings_missing_agent_desktops_use_presets_without_a_schema_bump` 及 `e2e/tool-detection.spec.ts` 的 AgentGUI 用例，覆盖三套主题。
+
 - [x] 侧栏可编辑远端 Fetch 和 Push refspec。历史可导出单提交或包含首尾的提交范围。仓库菜单可从文件或粘贴文本导入补丁，应用到工作区和索引，或按邮件补丁重建提交。推送可多选分支或标签，并为选定分支设置上游。实现见本条所在提交 `feat: 支持远端 refspec、补丁导入导出和批量推送`。回归见 `crates/git/tests/refspecs_and_patches.rs`、`e2e/refspecs-and-patches.spec.ts` 和 `e2e/patch-preview.spec.ts`。
 
 - [x] 等待 AI 生成时禁用生成入口，普通工作区刷新后仍会填入提交说明，暂存内容变化时提示重新生成。偏好设置支持低、中等、高推理强度，默认中等。修复见本条所在提交 `fix: 修复 AI 提交说明回填并配置推理强度`。回归见 `e2e/ai-commit-message.spec.ts`、`ai_reasoning_effort_defaults_to_medium_and_round_trips`、`suggestion_sends_selected_effort_to_the_responses_endpoint`、`suggestion_retries_if_the_endpoint_rejects_reasoning_effort` 和 `suggestion_rejects_a_diff_that_changed_while_the_model_was_replying`。

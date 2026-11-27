@@ -1262,6 +1262,16 @@ fn terminal_cli_presets() -> Vec<tools::TerminalCli> {
 }
 
 #[tauri::command]
+async fn detect_agent_desktops(apps: Vec<tools::AgentDesktop>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || tools::detected_agent_desktops(&apps)).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn agent_desktop_presets() -> Vec<tools::AgentDesktop> {
+    tools::default_agent_desktops()
+}
+
+#[tauri::command]
 fn editor_tools() -> Vec<tools::EditorTool> {
     tools::editor_tools()
 }
@@ -1895,6 +1905,13 @@ fn submodule_relative(checkouts: &[PathBuf], path: &Path) -> Option<String> {
         let relative = path_key.strip_prefix(checkout_key).ok()?;
         (!relative.as_os_str().is_empty()).then(|| relative.to_string_lossy().replace('\\', "/"))
     })
+}
+
+#[tauri::command]
+async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || tools::open_agent_desktop(&app, &repo_from(path)?, &found))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -3376,10 +3393,13 @@ pub fn run() {
             common_tools,
             detect_terminal_clis,
             terminal_cli_presets,
+            detect_agent_desktops,
+            agent_desktop_presets,
             editor_tools,
             program_exists,
             watch_repository,
             open_terminal,
+            open_agent_desktop,
             clipboard_text,
             pick_directory,
             pick_file,

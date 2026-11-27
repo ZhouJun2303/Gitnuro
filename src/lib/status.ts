@@ -241,6 +241,13 @@ export type TerminalCli = {
   path: string;
 };
 
+/** One agent desktop. `{path}` in `url` is the repository directory. */
+export type AgentDesktop = {
+  id: string;
+  name: string;
+  url: string;
+};
+
 export type Settings = {
   theme: string;
   pullRebase: boolean;
@@ -360,6 +367,10 @@ export type Settings = {
   terminalClis: TerminalCli[];
   /** CLI id to the executable found by the last scan. null means not scanned yet. */
   terminalCliFound: Record<string, string> | null;
+  /** Agent desktops, in menu order. */
+  agentDesktops: AgentDesktop[];
+  /** App id to the last scan. `url:` opens the template. A bare path is started with the directory. null means not scanned yet. */
+  agentDesktopFound: Record<string, string> | null;
   diffToolName: string;
   diffToolPath: string;
   diffToolArgs: string;

@@ -141,6 +141,102 @@ for (const theme of themes) {
 }
 
 for (const theme of themes) {
+  test(`${theme.name}: AgentGUI menu lists only detected desktops`, async ({ page }) => {
+    const configured = [
+      { id: "claude-desktop", name: "Claude Desktop", url: "claude://code/new?folder={path}" },
+      { id: "codex-desktop", name: "Codex Desktop", url: "codex://threads/new?path={path}" },
+      { id: "workbuddy", name: "WorkBuddy", url: "workbuddy://file/{path}" },
+      { id: "cursor", name: "Cursor", url: "cursor://file/{path}" },
+    ];
+    await pinLabSettings(page, { agentDesktops: configured, agentDesktopFound: null });
+    let scans = 0;
+    let finishDetection = () => {};
+    const initialDetection = new Promise<void>((resolve) => { finishDetection = resolve; });
+    let installed: Record<string, string> = {
+      "claude-desktop": "url:claude://",
+      cursor: "url:D:/MyExe/cursor/Cursor.exe",
+    };
+    let layout: { even: string } | undefined;
+    const launches: Array<{ path: string; app?: { id: string }; found?: string }> = [];
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd === "detect_agent_desktops") {
+        scans++;
+        if (scans === 1) await initialDetection;
+        return route.fulfill({ json: { ok: true, value: installed } });
+      }
+      if (cmd === "open_agent_desktop") {
+        launches.push({ path: args.path, app: args.app, found: args.found });
+        return route.fulfill({ json: args.app?.id === "cursor"
+          ? { ok: false, error: "agent-desktop-missing" }
+          : { ok: true, value: null } });
+      }
+      if (cmd === "lab_layout") {
+        const response = await route.fetch();
+        const payload = await response.json();
+        layout = payload.value;
+        return route.fulfill({ json: payload });
+      }
+      return route.fallback();
+    });
+
+    const tabScene = "tab-copy-path";
+    const otherTab = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
+    const menu = page.locator('[data-layer="menu"]');
+    const agent = menu.getByRole("menuitem", { name: /^AgentGUI( ›)?$/ });
+    const submenu = page.locator('[data-layer="submenu"]');
+    const openTabs = async () => {
+      await page.goto(`/?scene=${tabScene}&theme=${theme.name}&locale=${theme.locale}`);
+      await expect(page.locator(`[data-lab-scene="${tabScene}"]`)).toBeVisible();
+      await expect(otherTab).not.toHaveClass(/active/);
+    };
+
+    await openTabs();
+    await otherTab.click({ button: "right" });
+    await expect(menu.getByRole("menuitem", { name: /^(终端|Terminal)( ›)?$/ })).toBeVisible();
+    await expect(agent).toHaveCount(0);
+    expect(scans).toBe(0);
+    await page.keyboard.press("Escape");
+
+    await page.goto(`/?scene=prefs-integration&theme=${theme.name}&locale=${theme.locale}`);
+    await expect(page.locator('[data-lab-scene="prefs-integration"]')).toBeVisible();
+    const desktops = page.getByRole("region", { name: /Agent 桌面|Agent desktops/ });
+    const detect = desktops.getByRole("button", { name: /^(检测桌面端|Detect desktops)$/ });
+    await expect(desktops.locator('[data-agent="claude-desktop"]')).toContainText(/未检测|Unchecked/);
+    await expect(desktops.locator('[data-agent="codex-desktop"]')).toContainText(/未检测|Unchecked/);
+    expect(scans).toBe(0);
+    await detect.click();
+    try {
+      await expect(desktops.getByRole("button", { name: /正在检测桌面端|Detecting desktops/ })).toBeDisabled();
+    } finally {
+      finishDetection();
+    }
+    await expect(desktops.locator('[data-agent="claude-desktop"]')).toContainText(/已找到|Found/);
+    await expect(desktops.locator('[data-agent="cursor"]')).toContainText(/已找到|Found/);
+    await expect(desktops.locator('[data-agent="codex-desktop"]')).toContainText(/未找到|Missing/);
+    await expect(desktops.locator('[data-agent="workbuddy"]')).toContainText(/未找到|Missing/);
+    await expect(detect).toBeEnabled();
+    expect(scans).toBe(1);
+
+    await openTabs();
+    await otherTab.click({ button: "right" });
+    await agent.hover();
+    await expect(submenu.getByRole("menuitem")).toHaveText(["Claude Desktop", "Cursor"]);
+    await submenu.getByRole("menuitem", { name: "Claude Desktop" }).click();
+    await expect.poll(() => launches[0]).toEqual({ path: layout!.even, app: configured[0], found: "url:claude://" });
+    await otherTab.click({ button: "right" });
+    await agent.hover();
+    await submenu.getByRole("menuitem", { name: "Cursor" }).click();
+    await expect.poll(() => launches[1]).toEqual({ path: layout!.even, app: configured[3], found: "url:D:/MyExe/cursor/Cursor.exe" });
+    await expect(page.locator(".identity-branch")).toContainText(/找不到 Cursor|Cursor could not be found/);
+    await otherTab.click({ button: "right" });
+    await agent.hover();
+    await expect(submenu.getByRole("menuitem")).toHaveText(["Claude Desktop"]);
+    expect(scans).toBe(1);
+  });
+}
+
+for (const theme of themes) {
   test.describe(theme.name, () => {
     for (const kind of ["diff", "merge", "editor"] as const) {
       test(`tool detection imports only selected ${kind} tools and preserves existing configuration`, async ({ page }) => {

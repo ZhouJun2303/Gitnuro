@@ -281,6 +281,14 @@ pub struct Settings {
     /// CLI id to resolved executable path from the last scan. Missing means unchecked.
     #[serde(default)]
     pub terminal_cli_found: Option<BTreeMap<String, String>>,
+    /// Agent desktop apps. `{path}` in the URL is the repository directory.
+    /// A missing field loads the preset list; an explicit empty list stays empty.
+    #[serde(default = "crate::tools::default_agent_desktops")]
+    pub agent_desktops: Vec<crate::tools::AgentDesktop>,
+    /// App id to the last scan. `url:` opens the template. A bare path is started with the directory.
+    /// Missing means unchecked.
+    #[serde(default)]
+    pub agent_desktop_found: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub diff_tool_name: String,
     #[serde(default)]
@@ -747,6 +755,8 @@ impl Default for Settings {
             shell_args: String::new(),
             terminal_clis: crate::tools::default_terminal_clis(),
             terminal_cli_found: None,
+            agent_desktops: crate::tools::default_agent_desktops(),
+            agent_desktop_found: None,
             diff_tool_name: String::new(),
             diff_tool_path: String::new(),
             diff_tool_args: String::new(),
@@ -2237,6 +2247,30 @@ mod tests {
         let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dir.path).unwrap()).unwrap();
         assert_eq!(disk["schema"], SETTINGS_SCHEMA as u64);
         assert!(disk["terminalClis"][0].is_object(), "{disk}");
+    }
+
+    #[test]
+    fn settings_missing_agent_desktops_use_presets_without_a_schema_bump() {
+        let dir = TempSettings::new();
+        std::fs::write(&dir.path, r#"{"schema":2,"theme":"light"}"#).unwrap();
+        let loaded = load_at(&dir.path).unwrap();
+        assert_eq!(loaded.schema, SETTINGS_SCHEMA);
+        assert_eq!(loaded.theme, "light");
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "claude-desktop"));
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "cursor"));
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "workbuddy"));
+        assert!(loaded.agent_desktop_found.is_none());
+        save_at(&dir.path, &loaded).unwrap();
+        let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dir.path).unwrap()).unwrap();
+        assert_eq!(disk["schema"], SETTINGS_SCHEMA as u64);
+        assert!(disk["agentDesktops"].as_array().unwrap().iter().any(|app| app["id"] == "claude-desktop"));
+        let mut cleared = loaded;
+        cleared.agent_desktops.clear();
+        cleared.agent_desktop_found = Some(BTreeMap::from([("cursor".into(), "url:cursor://".into())]));
+        save_at(&dir.path, &cleared).unwrap();
+        let again = load_at(&dir.path).unwrap();
+        assert!(again.agent_desktops.is_empty());
+        assert_eq!(again.agent_desktop_found.as_ref().and_then(|found| found.get("cursor")).map(String::as_str), Some("url:cursor://"));
     }
 
     #[test]

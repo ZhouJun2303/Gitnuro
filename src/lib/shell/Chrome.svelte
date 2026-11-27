@@ -5,6 +5,7 @@
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
+  import { agentDesktopMenu } from "./agent-desktop";
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
@@ -43,6 +44,11 @@
         shell.actionError = message;
       }
     }
+  }
+
+  function tabAgentMenu(path: string): MenuItem[] {
+    const item = agentDesktopMenu(shell, path);
+    return item ? [item] : [];
   }
 
   function terminalMenu(path: string): MenuItem {
@@ -374,6 +380,7 @@
         <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("repoInfo.title"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
           terminalMenu(repo),
+          ...tabAgentMenu(repo),
           { label: shell.tr("chrome.explorer"), run: () => void shell.openLocal(repo) },
           { label: shell.tr("menu.copyProjectPath"), run: () => shell.copyText(repo) },
           shell.recentRepoPinItem(repo),

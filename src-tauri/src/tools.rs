@@ -3,7 +3,7 @@
 //! A built-in Fork type is kept only when the file on disk is that program.
 //! A path that is missing, or a Beyond Compare entry that points at another executable, is dropped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -246,6 +246,447 @@ pub fn open_terminal_cli(cli: &TerminalCli, repo: &Path) -> Result<(), String> {
     Command::new("x-terminal-emulator").arg("-e").arg(tool).current_dir(repo)
         .spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// One agent desktop app. `url` is a template; `{path}` is the repository directory.
+/// A `scheme://file/{path}` template keeps slashes and the drive colon.
+/// Any other template percent-encodes the native path for a query value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDesktop {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+}
+
+struct AgentProbe {
+    id: &'static str,
+    name: &'static str,
+    url: &'static str,
+    /// Extra protocol names. The template's own scheme is always checked.
+    schemes: &'static [&'static str],
+    appx: &'static [&'static str],
+    /// Root kind, then path parts. `abs` is one absolute path.
+    files: &'static [&'static [&'static str]],
+}
+
+const AGENT_DESKTOP_PROBES: &[AgentProbe] = &[
+    AgentProbe {
+        id: "claude-desktop", name: "Claude Desktop", url: "claude://code/new?folder={path}",
+        schemes: &["claude"], appx: &["Claude"],
+        files: &[&["local", "AnthropicClaude", "claude.exe"], &["abs", "/Applications/Claude.app"]],
+    },
+    AgentProbe {
+        id: "codex-desktop", name: "Codex Desktop", url: "codex://threads/new?path={path}",
+        schemes: &["codex"], appx: &["OpenAI.Codex"],
+        files: &[&["local", "Programs", "Codex", "Codex.exe"], &["programs", "Codex", "Codex.exe"], &["abs", "/Applications/Codex.app"]],
+    },
+    AgentProbe {
+        id: "workbuddy", name: "WorkBuddy", url: "workbuddy://file/{path}",
+        schemes: &["workbuddy"], appx: &[],
+        files: &[
+            &["local", "Programs", "WorkBuddy", "WorkBuddy.exe"],
+            &["local", "WorkBuddy", "WorkBuddy.exe"],
+            &["programs", "WorkBuddy", "WorkBuddy.exe"],
+            &["abs", "/Applications/WorkBuddy.app"],
+        ],
+    },
+    AgentProbe {
+        id: "workbuddy-ai", name: "WorkBuddy AI", url: "workbuddy-ai://file/{path}",
+        schemes: &["workbuddy-ai"], appx: &[],
+        files: &[
+            &["local", "Programs", "WorkBuddy AI", "WorkBuddyAI.exe"],
+            &["local", "Programs", "WorkBuddy", "WorkBuddyAI.exe"],
+            &["programs", "WorkBuddy AI", "WorkBuddyAI.exe"],
+            &["abs", "/Applications/WorkBuddy AI.app"],
+        ],
+    },
+    AgentProbe {
+        id: "cursor", name: "Cursor", url: "cursor://file/{path}",
+        schemes: &["cursor"], appx: &[],
+        files: &[
+            &["local", "Programs", "cursor", "Cursor.exe"],
+            &["local", "Programs", "Cursor", "Cursor.exe"],
+            &["programs", "Cursor", "Cursor.exe"],
+            &["abs", "/Applications/Cursor.app"],
+        ],
+    },
+    AgentProbe {
+        id: "trae", name: "Trae", url: "trae://file/{path}",
+        schemes: &["trae"], appx: &[],
+        files: &[&["local", "Programs", "Trae", "Trae.exe"], &["programs", "Trae", "Trae.exe"], &["abs", "/Applications/Trae.app"]],
+    },
+    AgentProbe {
+        id: "trae-cn", name: "Trae CN", url: "trae-cn://file/{path}",
+        schemes: &["trae-cn"], appx: &[],
+        files: &[&["local", "Programs", "Trae CN", "Trae CN.exe"], &["programs", "Trae CN", "Trae CN.exe"]],
+    },
+    AgentProbe {
+        id: "kiro", name: "Kiro", url: "kiro://file/{path}",
+        schemes: &["kiro"], appx: &[],
+        files: &[&["local", "Programs", "Kiro", "Kiro.exe"], &["programs", "Kiro", "Kiro.exe"], &["abs", "/Applications/Kiro.app"]],
+    },
+    AgentProbe {
+        id: "antigravity", name: "Antigravity", url: "antigravity://file/{path}",
+        schemes: &["antigravity"], appx: &[],
+        files: &[
+            &["local", "Programs", "antigravity", "Antigravity.exe"],
+            &["local", "Programs", "Antigravity", "Antigravity.exe"],
+            &["programs", "Antigravity", "Antigravity.exe"],
+            &["abs", "/Applications/Antigravity.app"],
+        ],
+    },
+    AgentProbe {
+        id: "qoder", name: "Qoder", url: "qoder://file/{path}",
+        schemes: &["qoder"], appx: &[],
+        files: &[
+            &["local", "Programs", "Qoder", "Qoder.exe"],
+            &["local", "Programs", "qoder", "Qoder.exe"],
+            &["programs", "Qoder", "Qoder.exe"],
+            &["abs", "/Applications/Qoder.app"],
+        ],
+    },
+    AgentProbe {
+        id: "windsurf", name: "Windsurf", url: "windsurf://file/{path}",
+        schemes: &["windsurf"], appx: &[],
+        files: &[
+            &["local", "Programs", "Windsurf", "Windsurf.exe"],
+            &["programs", "Windsurf", "Windsurf.exe"],
+            &["abs", "/Applications/Windsurf.app"],
+        ],
+    },
+    AgentProbe {
+        id: "zed", name: "Zed", url: "zed://file/{path}",
+        schemes: &["zed"], appx: &[],
+        files: &[&["local", "Programs", "Zed", "Zed.exe"], &["programs", "Zed", "Zed.exe"], &["abs", "/Applications/Zed.app"]],
+    },
+    AgentProbe {
+        id: "codebuddy", name: "CodeBuddy", url: "codebuddy://file/{path}",
+        schemes: &["codebuddy"], appx: &[],
+        files: &[&["local", "Programs", "CodeBuddy", "CodeBuddy.exe"], &["programs", "CodeBuddy", "CodeBuddy.exe"], &["abs", "/Applications/CodeBuddy.app"]],
+    },
+    AgentProbe {
+        id: "codebuddy-cn", name: "CodeBuddy CN", url: "codebuddycn://file/{path}",
+        schemes: &["codebuddycn"], appx: &[],
+        files: &[&["local", "Programs", "CodeBuddy CN", "CodeBuddy CN.exe"], &["programs", "CodeBuddy CN", "CodeBuddy CN.exe"]],
+    },
+    AgentProbe {
+        id: "lingma", name: "Lingma", url: "lingma://file/{path}",
+        schemes: &["lingma"], appx: &[],
+        files: &[&["local", "Programs", "Lingma", "Lingma.exe"], &["programs", "Lingma", "Lingma.exe"]],
+    },
+];
+
+pub fn default_agent_desktops() -> Vec<AgentDesktop> {
+    AGENT_DESKTOP_PROBES
+        .iter()
+        .map(|probe| AgentDesktop { id: probe.id.into(), name: probe.name.into(), url: probe.url.into() })
+        .collect()
+}
+
+fn probe_for(id: &str) -> Option<&'static AgentProbe> {
+    AGENT_DESKTOP_PROBES.iter().find(|probe| probe.id == id)
+}
+
+fn scheme_of(url: &str) -> Option<String> {
+    let (scheme, _) = url.trim().split_once("://")?;
+    if scheme.is_empty() || !scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'-' || byte == b'.') {
+        return None;
+    }
+    Some(scheme.to_ascii_lowercase())
+}
+
+fn encode_bytes(text: &str, keep: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') || keep.contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Build the launch URL. File-style templates keep `/` and `:`. Query templates encode the native path.
+pub fn agent_desktop_url(template: &str, folder: &Path) -> Result<String, String> {
+    if !template.contains("{path}") {
+        return Err("agent-desktop-url".into());
+    }
+    let native = folder.to_string_lossy();
+    let replacement = if template.contains("://file/{path}") || template.contains("://file{path}") {
+        encode_bytes(&native.replace('\\', "/"), b"/:")
+    } else {
+        encode_bytes(&native, b"")
+    };
+    Ok(template.replace("{path}", &replacement))
+}
+
+/// Protocol registration and install paths gathered once per scan.
+#[derive(Debug, Default)]
+pub struct AgentEvidence {
+    /// Scheme to the handler executable. An empty value means the protocol exists without a readable exe.
+    pub schemes: BTreeMap<String, String>,
+    pub appx: BTreeSet<String>,
+    pub files: BTreeSet<String>,
+}
+
+fn probe_file_path(parts: &[&str]) -> Option<PathBuf> {
+    let (kind, rest) = parts.split_first()?;
+    let mut path = match *kind {
+        "local" => std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?,
+        "programs" => std::env::var_os("ProgramFiles").map(PathBuf::from)?,
+        "programs86" => std::env::var_os("ProgramFiles(x86)").map(PathBuf::from)?,
+        "abs" => PathBuf::new(),
+        _ => return None,
+    };
+    for part in rest {
+        path.push(part);
+    }
+    Some(path)
+}
+
+fn probe_files(probe: &AgentProbe) -> Vec<String> {
+    probe.files.iter().filter_map(|parts| probe_file_path(parts).map(|path| path.display().to_string())).collect()
+}
+
+/// `url:` means open the template. A bare path means start that executable with the directory.
+pub fn classify_agent_desktop(app: &AgentDesktop, evidence: &AgentEvidence) -> Option<String> {
+    let probe = probe_for(&app.id);
+    let mut schemes = Vec::new();
+    if let Some(scheme) = scheme_of(&app.url) {
+        schemes.push(scheme);
+    }
+    if let Some(probe) = probe {
+        for scheme in probe.schemes {
+            if !schemes.iter().any(|item| item == scheme) {
+                schemes.push((*scheme).into());
+            }
+        }
+    }
+    let command_exe = schemes.iter().find_map(|scheme| {
+        let value = evidence.schemes.get(scheme)?;
+        (!value.is_empty()).then(|| value.clone())
+    });
+    let registered = schemes.iter().any(|scheme| evidence.schemes.contains_key(scheme));
+    let appx_hit = probe
+        .map(|probe| probe.appx.iter().any(|name| evidence.appx.iter().any(|installed| installed.eq_ignore_ascii_case(name))))
+        .unwrap_or(false);
+    let file = probe.and_then(|probe| {
+        probe_files(probe).into_iter().find(|path| evidence.files.iter().any(|found| found.eq_ignore_ascii_case(path)))
+    });
+    let useful_protocol = command_exe.is_some() || appx_hit;
+    if probe.is_some() {
+        if !useful_protocol && file.is_none() {
+            return None;
+        }
+        if useful_protocol || (registered && command_exe.is_some()) {
+            let shown = command_exe.or(file).unwrap_or_else(|| format!("{}://", schemes.first().map(String::as_str).unwrap_or("")));
+            return Some(format!("url:{shown}"));
+        }
+        return file;
+    }
+    if !registered {
+        return None;
+    }
+    let shown = command_exe.unwrap_or_else(|| format!("{}://", schemes.first().map(String::as_str).unwrap_or("")));
+    Some(format!("url:{shown}"))
+}
+
+pub fn classify_agent_desktops(apps: &[AgentDesktop], evidence: &AgentEvidence) -> BTreeMap<String, String> {
+    apps.iter().filter_map(|app| classify_agent_desktop(app, evidence).map(|found| (app.id.clone(), found))).collect()
+}
+
+fn executable_from_command(command: &str) -> String {
+    let command = command.trim();
+    if command.is_empty() {
+        return String::new();
+    }
+    let token = if let Some(rest) = command.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("").to_string()
+    } else {
+        command.split_whitespace().next().unwrap_or("").to_string()
+    };
+    if token.is_empty() || !Path::new(&token).is_file() {
+        String::new()
+    } else {
+        token
+    }
+}
+
+#[cfg(windows)]
+fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String> {
+    use std::os::windows::process::CommandExt;
+    let mut schemes = BTreeSet::<String>::new();
+    let mut appx = BTreeSet::<String>::new();
+    let mut files = BTreeSet::<String>::new();
+    for app in apps {
+        if let Some(scheme) = scheme_of(&app.url) {
+            schemes.insert(scheme);
+        }
+        if let Some(probe) = probe_for(&app.id) {
+            for scheme in probe.schemes {
+                schemes.insert((*scheme).into());
+            }
+            for name in probe.appx {
+                appx.insert((*name).into());
+            }
+            for file in probe_files(probe) {
+                files.insert(file);
+            }
+        }
+    }
+    let payload = serde_json::json!({
+        "schemes": schemes.into_iter().collect::<Vec<_>>(),
+        "appx": appx.into_iter().collect::<Vec<_>>(),
+        "files": files.iter().cloned().collect::<Vec<_>>(),
+    });
+    const SCRIPT: &str = r#"
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+        $payload = $env:AWEGIT_AGENT_SCAN | ConvertFrom-Json
+        $schemesOut = @{}
+        foreach ($scheme in @($payload.schemes)) {
+            if ([string]::IsNullOrWhiteSpace($scheme)) { continue }
+            $key = "Registry::HKEY_CLASSES_ROOT\$scheme"
+            if (-not (Test-Path -LiteralPath $key)) { continue }
+            $cmd = ''
+            $open = Join-Path $key 'shell\open\command'
+            if (Test-Path -LiteralPath $open) {
+                $item = Get-Item -LiteralPath $open
+                $value = $item.GetValue('')
+                if ($value) { $cmd = [string]$value }
+            }
+            $schemesOut[$scheme] = $cmd
+        }
+        $appxOut = New-Object System.Collections.Generic.List[string]
+        foreach ($name in @($payload.appx)) {
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $pkg = Get-AppxPackage -Name $name -ErrorAction SilentlyContinue
+            if ($pkg) { [void]$appxOut.Add([string]$pkg.Name) }
+        }
+        $filesOut = New-Object System.Collections.Generic.List[string]
+        foreach ($file in @($payload.files)) {
+            if ($file -and (Test-Path -LiteralPath $file)) { [void]$filesOut.Add([string]$file) }
+        }
+        [pscustomobject]@{ schemes = $schemesOut; appx = @($appxOut); files = @($filesOut) } | ConvertTo-Json -Compress -Depth 5
+    "#;
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("AWEGIT_AGENT_SCAN", payload.to_string())
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() { format!("powershell {}", output.status) } else { detail });
+    }
+    #[derive(Deserialize)]
+    struct Scan {
+        #[serde(default)]
+        schemes: BTreeMap<String, String>,
+        #[serde(default)]
+        appx: Vec<String>,
+        #[serde(default)]
+        files: Vec<String>,
+    }
+    let scan: Scan = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let mut evidence = AgentEvidence { appx: scan.appx.into_iter().collect(), files: files.into_iter().filter(|file| scan.files.iter().any(|found| found.eq_ignore_ascii_case(file))).collect(), schemes: BTreeMap::new() };
+    for (scheme, command) in scan.schemes {
+        evidence.schemes.insert(scheme, executable_from_command(&command));
+    }
+    Ok(evidence)
+}
+
+#[cfg(not(windows))]
+fn collect_agent_evidence(apps: &[AgentDesktop]) -> Result<AgentEvidence, String> {
+    let mut evidence = AgentEvidence::default();
+    for app in apps {
+        let Some(probe) = probe_for(&app.id) else { continue };
+        for file in probe_files(probe) {
+            let path = Path::new(&file);
+            if path.is_file() || path.is_dir() {
+                evidence.files.insert(file);
+            }
+        }
+    }
+    Ok(evidence)
+}
+
+pub fn detected_agent_desktops(apps: &[AgentDesktop]) -> Result<BTreeMap<String, String>, String> {
+    let evidence = collect_agent_evidence(apps)?;
+    Ok(classify_agent_desktops(apps, &evidence))
+}
+
+fn open_desktop_url(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Process -FilePath $env:AWEGIT_AGENT_URL"])
+            .env("AWEGIT_AGENT_URL", url)
+            .creation_flags(0x08000000)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if detail.is_empty() { "agent-desktop-missing".into() } else { detail });
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open").arg(url).status().map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("agent-desktop-missing".into());
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(url).spawn().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn spawn_agent_executable(exe: &Path, folder: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        let mut command = Command::new(exe);
+        command.arg(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        awegit_git::hide_console(&mut command);
+        command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open").arg("-a").arg(exe).arg(folder).status().map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("agent-desktop-missing".into());
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Command::new(exe).arg(folder).spawn().map_err(|_| "agent-desktop-missing".to_string())?;
+    }
+    Ok(())
+}
+
+/// Open one detected desktop on `folder`. `found` comes from the last scan.
+pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str) -> Result<(), String> {
+    if !folder.is_dir() {
+        return Err("agent-desktop-missing".into());
+    }
+    let found = found.trim();
+    if found.is_empty() {
+        return Err("agent-desktop-missing".into());
+    }
+    if let Some(_marker) = found.strip_prefix("url:") {
+        return open_desktop_url(&agent_desktop_url(&app.url, folder)?);
+    }
+    let exe = Path::new(found);
+    if !exe.is_file() && !exe.is_dir() {
+        return Err("agent-desktop-missing".into());
+    }
+    spawn_agent_executable(exe, folder)
 }
 
 #[derive(Clone, Copy)]
@@ -999,6 +1440,56 @@ mod tests {
             { "id": "mine", "name": "Mine", "path": "C:/tools/mine.exe" },
         ]));
         assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), path: "C:/tools/mine.exe".into() }]);
+    }
+
+    #[test]
+    fn agent_desktop_urls_encode_query_paths_and_keep_file_slashes() {
+        use super::agent_desktop_url;
+        let folder = std::path::Path::new(r"D:\My Git\Gitnuro");
+        assert_eq!(
+            agent_desktop_url("claude://code/new?folder={path}", folder).unwrap(),
+            "claude://code/new?folder=D%3A%5CMy%20Git%5CGitnuro"
+        );
+        assert_eq!(
+            agent_desktop_url("codex://threads/new?path={path}", folder).unwrap(),
+            "codex://threads/new?path=D%3A%5CMy%20Git%5CGitnuro"
+        );
+        assert_eq!(
+            agent_desktop_url("cursor://file/{path}", folder).unwrap(),
+            "cursor://file/D:/My%20Git/Gitnuro"
+        );
+        assert_eq!(agent_desktop_url("claude://code/new", folder), Err("agent-desktop-url".into()));
+    }
+
+    #[test]
+    fn agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol() {
+        use super::{classify_agent_desktop, probe_files, probe_for, AgentDesktop, AgentEvidence};
+        let app = |id: &str, url: &str| AgentDesktop { id: id.into(), name: id.into(), url: url.into() };
+        let mut evidence = AgentEvidence::default();
+        evidence.schemes.insert("claude".into(), String::new());
+        evidence.appx.insert("Claude".into());
+        assert_eq!(
+            classify_agent_desktop(&app("claude-desktop", "claude://code/new?folder={path}"), &evidence).as_deref(),
+            Some("url:claude://")
+        );
+        evidence.schemes.insert("codex".into(), String::new());
+        assert_eq!(classify_agent_desktop(&app("codex-desktop", "codex://threads/new?path={path}"), &evidence), None);
+        evidence.schemes.insert("cursor".into(), r"D:\MyExe\cursor\Cursor.exe".into());
+        assert_eq!(
+            classify_agent_desktop(&app("cursor", "cursor://file/{path}"), &evidence).as_deref(),
+            Some(r"url:D:\MyExe\cursor\Cursor.exe")
+        );
+        let custom = app("mine", "myscheme://open?path={path}");
+        assert_eq!(classify_agent_desktop(&custom, &evidence), None);
+        evidence.schemes.insert("myscheme".into(), r"C:\Apps\Mine.exe".into());
+        assert_eq!(classify_agent_desktop(&custom, &evidence).as_deref(), Some(r"url:C:\Apps\Mine.exe"));
+
+        let file = probe_files(probe_for("workbuddy").unwrap()).into_iter().next().unwrap();
+        let mut files = AgentEvidence::default();
+        files.files.insert(file.clone());
+        assert_eq!(classify_agent_desktop(&app("workbuddy", "workbuddy://file/{path}"), &files).as_deref(), Some(file.as_str()));
+        files.schemes.insert("workbuddy".into(), String::new());
+        assert_eq!(classify_agent_desktop(&app("workbuddy", "workbuddy://file/{path}"), &files).as_deref(), Some(file.as_str()));
     }
 
     #[cfg(windows)]

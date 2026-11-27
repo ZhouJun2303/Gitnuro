@@ -700,6 +700,36 @@
         {@const tools = shell.toolsOf(kind)}
         {@const picked = shell.selectedTool(kind)}
         {@const pickedAt = picked ? tools.findIndex((tool) => tool.id === picked.id) : -1}
+        <section class="pref-card" aria-labelledby="agent-desktops-title">
+          <h3 class="pref-card-title" id="agent-desktops-title">{shell.tr("dialog.agentDesktops")}</h3>
+          <div class="pref-card-body" aria-busy={shell.detectingAgentDesktops}>
+            <div class="cli-list">
+              {#each shell.settings.agentDesktops as app (app.id)}
+                {@const rawFound = shell.settings.agentDesktopFound?.[app.id]}
+                {@const foundPath = rawFound?.startsWith("url:") ? rawFound.slice(4) : rawFound}
+                <div class="cli-row" data-agent={app.id}>
+                  <input class="cli-name" value={app.name} placeholder={shell.tr("dialog.agentDesktopName")} aria-label={shell.tr("dialog.agentDesktopName")} onchange={(event) => shell.setAgentDesktopField(app.id, "name", event.currentTarget.value)} />
+                  <input class="cli-command" value={app.url} placeholder={shell.tr("dialog.agentDesktopUrl")} title={foundPath ?? ""} aria-label={shell.tr("dialog.agentDesktopUrl")} onchange={(event) => shell.setAgentDesktopField(app.id, "url", event.currentTarget.value)} />
+                  <span class="cli-status" class:found={!!rawFound} title={foundPath ?? ""}>
+                    {shell.tr(shell.settings.agentDesktopFound == null ? "dialog.agentDesktopUnchecked" : rawFound ? "dialog.agentDesktopFound" : "dialog.agentDesktopMissing")}
+                  </span>
+                  <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeAgentDesktop(app.id)}>×</button>
+                </div>
+              {:else}
+                <p class="empty">{shell.tr("dialog.agentDesktopEmpty")}</p>
+              {/each}
+            </div>
+            <div class="pref-card-actions">
+              <button class="text-button" type="button" onclick={() => shell.addAgentDesktop()}>{shell.tr("dialog.agentDesktopAdd")}</button>
+              <button class="text-button" type="button" onclick={() => void shell.restoreAgentDesktopPresets()}>{shell.tr("dialog.agentDesktopPresets")}</button>
+              <span class="grow"></span>
+              <button class="text-button" type="button" disabled={shell.detectingAgentDesktops} onclick={() => void shell.detectAgentDesktops()}>
+                {shell.tr(shell.detectingAgentDesktops ? "dialog.detectingAgentDesktops" : "dialog.detectAgentDesktops")}
+              </button>
+            </div>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentDesktopHint")}</p>
+          </div>
+        </section>
         <section class="pref-card" aria-labelledby="terminal-clis-title">
           <h3 class="pref-card-title" id="terminal-clis-title">{shell.tr("dialog.terminalClis")}</h3>
           <div class="pref-card-body" aria-busy={shell.detectingTerminalClis}>

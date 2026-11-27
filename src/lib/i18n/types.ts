@@ -513,6 +513,7 @@ export type Messages = {
     lineHistory: string;
     renameTab: string;
     copyProjectPath: string;
+    agentGui: string;
     tabColor: string;
     noColor: string;
     bareForce: string;
@@ -878,6 +879,19 @@ export type Messages = {
     terminalCliPresets: string;
     terminalCliEmpty: string;
     terminalCliHint: string;
+    agentDesktops: string;
+    detectAgentDesktops: string;
+    detectingAgentDesktops: string;
+    agentDesktopUnchecked: string;
+    agentDesktopFound: string;
+    agentDesktopMissing: string;
+    agentDesktopLaunchMissing: string;
+    agentDesktopName: string;
+    agentDesktopUrl: string;
+    agentDesktopAdd: string;
+    agentDesktopPresets: string;
+    agentDesktopEmpty: string;
+    agentDesktopHint: string;
     prefSecShell: string;
     prefSecProxy: string;
     prefSecCertificate: string;

@@ -41,6 +41,7 @@ import {
     type Suggestion,
     type GitRuntime,
     type RepoScan,
+    type AgentDesktop,
     type TerminalCli,
     type ToolRecord,
     type UpdateNotice,
@@ -71,7 +72,7 @@ import { sceneById } from "../lab/scenes";
 
 const initialErrors = readErrorLog();
 
-function withoutTerminalCli(found: Record<string, string> | null, id: string) {
+function withoutFound(found: Record<string, string> | null, id: string) {
   if (!found || !(id in found)) return found;
   const next = { ...found };
   delete next[id];
@@ -389,6 +390,8 @@ export class ShellState {
     shellArgs: "",
     terminalClis: [],
     terminalCliFound: null,
+    agentDesktops: [],
+    agentDesktopFound: null,
     diffToolName: "",
     diffToolPath: "",
     diffToolArgs: "",
@@ -6396,7 +6399,7 @@ export class ShellState {
 
   removeTerminalCli(id: string) {
     this.settings.terminalClis = this.settings.terminalClis.filter((cli) => cli.id !== id);
-    this.settings.terminalCliFound = withoutTerminalCli(this.settings.terminalCliFound, id);
+    this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
     void this.savePrefs(false);
   }
 
@@ -6404,7 +6407,7 @@ export class ShellState {
     const cli = this.settings.terminalClis.find((item) => item.id === id);
     if (!cli || cli[field] === value) return;
     this.settings.terminalClis = this.settings.terminalClis.map((item) => (item.id === id ? { ...item, [field]: value } : item));
-    this.settings.terminalCliFound = withoutTerminalCli(this.settings.terminalCliFound, id);
+    this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
     void this.savePrefs(false);
   }
 
@@ -6416,6 +6419,56 @@ export class ShellState {
       const missing = presets.filter((cli) => !existing.has(cli.id));
       if (missing.length === 0) return;
       this.settings.terminalClis = [...this.settings.terminalClis, ...missing];
+      void this.savePrefs(false);
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
+  }
+
+  detectingAgentDesktops = $state(false);
+
+  async detectAgentDesktops(silent = false) {
+    if (this.detectingAgentDesktops) return;
+    this.detectingAgentDesktops = true;
+    if (!silent) this.actionError = null;
+    try {
+      this.settings.agentDesktopFound = await invoke<Record<string, string>>("detect_agent_desktops", { apps: this.settings.agentDesktops });
+      await this.savePrefs(false);
+    } catch (error) {
+      if (!silent) this.actionError = this.message(error);
+    } finally {
+      this.detectingAgentDesktops = false;
+    }
+  }
+
+  addAgentDesktop() {
+    const app: AgentDesktop = { id: `agent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: "", url: "" };
+    this.settings.agentDesktops = [...this.settings.agentDesktops, app];
+    void this.savePrefs(false);
+  }
+
+  removeAgentDesktop(id: string) {
+    this.settings.agentDesktops = this.settings.agentDesktops.filter((app) => app.id !== id);
+    this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
+    void this.savePrefs(false);
+  }
+
+  setAgentDesktopField(id: string, field: "name" | "url", value: string) {
+    const app = this.settings.agentDesktops.find((item) => item.id === id);
+    if (!app || app[field] === value) return;
+    this.settings.agentDesktops = this.settings.agentDesktops.map((item) => (item.id === id ? { ...item, [field]: value } : item));
+    this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
+    void this.savePrefs(false);
+  }
+
+  /** Adds the preset desktops that are missing, keeping custom entries and their order. */
+  async restoreAgentDesktopPresets() {
+    try {
+      const presets = await invoke<AgentDesktop[]>("agent_desktop_presets");
+      const existing = new Set(this.settings.agentDesktops.map((app) => app.id));
+      const missing = presets.filter((app) => !existing.has(app.id));
+      if (missing.length === 0) return;
+      this.settings.agentDesktops = [...this.settings.agentDesktops, ...missing];
       void this.savePrefs(false);
     } catch (error) {
       this.actionError = this.message(error);
@@ -8736,6 +8789,7 @@ export class ShellState {
     if (!stopped) {
       void this.loadExternalTools();
       if (this.settings.terminalCliFound == null && this.settings.terminalClis.length > 0) void this.detectTerminalClis(true);
+      if (this.settings.agentDesktopFound == null && this.settings.agentDesktops.length > 0) void this.detectAgentDesktops(true);
     }
     if (!stopped && !targeted && introduce) this.dialog = "features";
     if (!stopped && onboard) firstRunTimer = window.setTimeout(() => { if (!stopped) void this.runFirstRunSetup(); }, 2500);
