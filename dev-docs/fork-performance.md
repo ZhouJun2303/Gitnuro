@@ -2,6 +2,8 @@
 
 对照 AweGit `6971d2a4`。Fork 样本是 `D:\MyGit\REA_Test\Fork` 中的 Windows 2.19.0 反编译工程，使用 WPF、.NET Framework 4.7.2、Biturbo 和 PortableGit 2.50.1。安装版 `Fork.exe` 的 SHA-256 与 `rea-evidence/artifact.json` 一致，证据 ID 为 `ev_5b5d5fc62538a28f13db60919ae637093cadc1bf1221c4b3c20cfe939eeac2fe`。下文 Fork 路径相对于该目录，Biturbo 的结论来自托管调用和返回的数据。
 
+窗口、标签、任务进度和逐功能分析见 [Fork 与 AweGit 功能及响应对照](fork-client-comparison.md)。
+
 ## Fork 的处理方式
 
 ### 打开、引用与历史
@@ -13,7 +15,7 @@
 ### 工作区、暂存与远程操作
 
 - **按数据范围刷新状态。** 普通工作区状态走 `git status --porcelain -z`。只失效已跟踪状态时用 `--untracked-files=no`，再与旧未跟踪列表合并。请求刷新后台标签脏标记时，默认检查距上次更新是否超过 60 秒，经 3 秒合并延迟后在一个任务内逐仓读取精简状态。Quick Fetch 完成后只失效引用和历史，普通提交会请求全量刷新。`Fork/Git/Commands/GetRepositoryStatusGitCommand.cs:12`、`Fork/UI/RepositoryStatusManager.cs:23`、`Fork/UI/Commands/QuickFetchCommand.cs:41`、`Fork/UI/Commands/CommitCommand.cs:132`。
-- **写入和核验留在后台。** 普通暂存一次 `git add` 批量喂入 NUL 分隔路径，取消暂存按文件状态走一到两条写命令。小批量再做一次按路径的 `git status`，与旧列表合并后才发布。累计参数长度超过 32,000 或局部读取失败时回到整仓刷新。`StageJob` 阻挡同视图重复暂存操作。通用 `JobQueue` 使用默认任务调度器启动作业，写入互斥取决于各具体入口。`Fork/Git/Commands/StageFileGitCommand.cs:21`、`Fork/Git/Commands/UnstageGitCommand.cs:35`、`Fork/UI/Commands/ToggleFileStageCommand.cs:56`、`:209`、`Fork/Jobs/JobQueue.cs:92`。
+- **写入和核验留在后台。** 普通暂存一次 `git add` 批量喂入 NUL 分隔路径，取消暂存按文件状态走一到两条写命令。符合条件的小批量用一次按路径的 `git status`，与旧列表合并后才发布。暂存新增、删除或未合并路径、累计参数长度超过 32,000 或局部读取失败时回到整仓刷新。`StageJob` 阻挡同视图重复暂存操作。通用 `JobQueue` 使用默认任务调度器启动作业，写入互斥取决于各具体入口。`Fork/Git/Commands/StageFileGitCommand.cs:21`、`Fork/Git/Commands/UnstageGitCommand.cs:35`、`Fork/UI/Commands/ToggleFileStageCommand.cs:56`、`:78`、`:209`、`Fork/Jobs/JobQueue.cs:92`。
 - **检出先尝试直接执行。** 干净工作区走快速检出。检出对话框的可选贮藏模式先执行检出，Git 报本地修改将被覆盖时，再保存、重试并恢复。Quick Pull 开启自动贮藏且工作区判为脏时，顺序执行 `stash save`、`pull`、`stash pop --index`，然后按需更新子模块。这条保存路径未开启未跟踪文件纳入选项，和 AweGit 的 `--include-untracked` 属于不同工作量。恢复遇到特定索引冲突会再试一次不带 `--index`。`Fork/UI/Commands/ShowCheckoutBranchWindowCommand.cs:131`、`Fork/UI/Dialogs/CheckoutBranchWindow.xaml.cs:185`、`Fork/UI/Commands/QuickPullCommand.cs:80`、`Fork/Git/Commands/SaveStashGitCommand.cs:26`、`Fork/Git/Commands/ApplyStashGitCommand.cs:8`。
 
 ### 文件差异
@@ -36,7 +38,7 @@
 
 `Benchmarker` 的命令耗时通常受 `LogElapsedTime` 开关控制，默认关闭。现有日志缺少逐批暂存、差异、拉取的完整计时。日志文件在每次启动时覆盖。`Fork/Benchmarker.cs:36`、`Fork/Settings/ForkSettings.cs:2193`、`Fork/ProductionLoggingConfiguration.cs:17`。
 
-源码还给出了写入长尾的一种来源。遇到索引锁时，普通暂存最多额外等待 2.5 秒再试，提交最多额外等待 4.5 秒再试。两者都是重试间隔之和。普通工具栏任务开始执行超过 500 ms 才显示进度，部分任务例外，测量点击反馈时需要单独记录这个门槛。`Fork/Git/Interaction/GitRequest.cs:108`、`:506`、`Fork/Git/Commands/CommitGitCommand.cs:37`、`Fork/Jobs/JobQueue.cs:59`。
+遇到索引锁时，普通暂存最多额外等待 2.5 秒再试，提交最多额外等待 4.5 秒再试。两者都是重试间隔之和。暂存、取消暂存和自动 Fetch 的详细反馈受 500 ms 执行门槛影响，手动 Fetch、Pull、Push、Commit 等任务在工具栏下一次采样即可显示。`Fork/Git/Interaction/GitRequest.cs:108`、`:506`、`Fork/Git/Commands/CommitGitCommand.cs:37`、`Fork/Jobs/JobFlags.cs:14`、`Fork/Jobs/JobQueue.cs:36`。
 
 ## 同机只读命令耗时
 
@@ -65,7 +67,7 @@ AweGit 安装包的 Git 2.56.0.windows.1 也用同样的两组字段复测日期
 
 在独立试验仓库中，分支和标签同名且指向不同对象时，`:short` 返回 `tags/same-name`，`:lstrip=2` 返回 `same-name`，用裸名解析出现歧义提示。嵌套标签 `nest/v1` 在两种格式下都保留。AweGit 侧栏用 `tag.name` 调用检出、定位和删除，性能改造需要确保操作绑定实际标签引用。 [侧栏标签入口](../src/lib/shell/Sidebar.svelte#L509)。
 
-原始样本、参数和输出大小保存在 `.lab/fork-performance/` 下的 `git-cli-baseline.json`、`tag-attributes.json`、`tag-name-format.json`、`awegit-tag-name-format.json`。这些测量只覆盖 Git 命令。本次两款客户端的同条件端到端时间仍缺少配对样本。
+原始样本、参数和输出大小保存在 `.lab/fork-performance/` 下的 `git-cli-baseline.json`、`tag-attributes.json`、`tag-name-format.json`、`awegit-tag-name-format.json`。端到端导航与任务反馈另见 [桌面实测](fork-client-comparison.md#桌面实测)。
 
 ## AweGit 耗时问题
 
