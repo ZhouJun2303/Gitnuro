@@ -1007,7 +1007,7 @@
             {/if}
           </div>
           <p class="empty" data-ai-merge-note>{desktopOn ? shell.tr("dialog.aiMergeDesktopNote") : cliOn ? shell.tr("dialog.aiMergeCliNote") : shell.tr("dialog.aiMergeNoneHint")}</p>
-          <label>{shell.tr("dialog.aiMergePrompt")}
+          <label class="ai-merge-prompt-label">{shell.tr("dialog.aiMergePrompt")}
             <textarea class="ai-merge-prompt" data-ai-merge-prompt rows="12" value={state.prompt} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; touchAiMergePrompt(shell, target.value); }}></textarea>
           </label>
           <div class="composer-row actions">

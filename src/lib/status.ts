@@ -316,6 +316,8 @@ export type Settings = {
   aiLanguage: string;
   aiMaxChars: number;
   aiPrompt: string;
+  aiMergePrompt: string;
+  conflictPrompt: string;
   aiPromptStyle: string;
   aiReasoningEffort: "low" | "medium" | "high";
   aiTemperature: number;

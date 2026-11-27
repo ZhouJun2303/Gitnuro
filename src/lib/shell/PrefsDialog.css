@@ -332,6 +332,31 @@
 
 .dialog .pref-row.wide .pref-control > :is(input, select, textarea) { width: 100%; }
 
+.dialog .pref-row.agent-prompt-row {
+  align-items: flex-start;
+}
+
+.dialog .pref-row.agent-prompt-row .pref-control {
+  flex: 1;
+  max-width: none;
+}
+
+.dialog .pref-row.agent-prompt-row .pref-control > textarea.agent-prompt {
+  width: 100%;
+  min-height: 170px;
+  max-height: 40vh;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.agent-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0 10px;
+}
+
 .dialog .pref-row.pref-toggle {
   justify-content: flex-start;
   gap: 10px;

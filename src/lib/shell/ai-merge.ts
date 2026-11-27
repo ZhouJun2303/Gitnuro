@@ -46,18 +46,55 @@ function promptText(shell: ShellState, state: AiMergeState): string {
       ? shell.tr("dialog.aiMergeSituationCheckedOut")
       : shell.tr("dialog.aiMergeSituationCheckout");
   const remoteNote = state.remoteSource ? shell.tr("dialog.aiMergeRemoteSource") : "";
-  return shell.tr("dialog.aiMergePromptBody", {
+  const template = shell.settings.aiMergePrompt.trim() || shell.tr("dialog.aiMergePromptBody");
+  const values: Record<string, string> = {
     source: state.source,
     target: state.target,
     directory: state.directory,
     situation,
     remoteNote,
-  });
+    fakeignore: fakeSectionFor(shell, state.directory),
+  };
+  let text = template;
+  for (const [key, value] of Object.entries(values)) text = text.split(`{${key}}`).join(value);
+  const fake = values.fakeignore.trim();
+  if (fake && !template.includes("{fakeignore}")) text = `${text.trimEnd()}\n\n${fake}`;
+  return text;
+}
+
+/** `.fakeignore` rules are read once per directory and locale. */
+let fakeFor = "";
+let fakeText = "";
+
+function fakeKey(shell: ShellState, directory: string): string {
+  return `${directory}\u0000${shell.activeLocale}`;
+}
+
+function fakeSectionFor(shell: ShellState, directory: string): string {
+  return directory && fakeFor === fakeKey(shell, directory) ? fakeText : "";
+}
+
+function ensureFakeRules(shell: ShellState, directory: string): void {
+  if (!directory) return;
+  const key = fakeKey(shell, directory);
+  if (key === fakeFor) return;
+  fakeFor = key;
+  fakeText = "";
+  if (shell.settings.fakeIgnore === false) return;
+  void invoke<string>("fakeignore_prompt", { path: directory, locale: shell.activeLocale, purpose: "merge" })
+    .then((text) => {
+      if (fakeFor !== key) return;
+      fakeText = (text ?? "").trimEnd();
+      if (!fakeText || !shell.aiMerge || shell.aiMerge.promptTouched || shell.aiMerge.directory !== directory) return;
+      shell.aiMerge = withPlace(shell, { ...shell.aiMerge, promptTouched: false });
+    })
+    .catch(() => {});
 }
 
 function withPlace(shell: ShellState, state: AiMergeState): AiMergeState {
   const place = directoryFor(shell, state.target);
   const next: AiMergeState = { ...state, directory: place.directory, checkedOut: place.checkedOut, remoteSource: isRemoteSource(shell, state.source) };
+  ensureFakeRules(shell, next.directory);
   return next.promptTouched ? next : { ...next, prompt: promptText(shell, next) };
 }
 

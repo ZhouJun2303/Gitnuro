@@ -1945,13 +1945,48 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, pr
 }
 
 #[tauri::command]
-async fn conflict_agent_plan(path: Option<String>, locale: Option<String>) -> Result<awegit_git::ConflictAgentPlan, String> {
+async fn conflict_agent_plan(
+    path: Option<String>,
+    locale: Option<String>,
+    template: Option<String>,
+    fakeignore: Option<bool>,
+) -> Result<awegit_git::ConflictAgentPlan, String> {
     let read = move || {
         let repo = repo_from(path)?;
         let locale = locale.unwrap_or_default();
-        awegit_git::conflict_agent_plan(&repo, &locale).map_err(|error| error.to_string())
+        let template = template.unwrap_or_default();
+        let use_fakeignore = fakeignore.unwrap_or(true);
+        awegit_git::conflict_agent_plan(&repo, &locale, &template, use_fakeignore)
+            .map_err(|error| error.to_string())
     };
     // The lab guard is thread-local. Running the read here keeps the path check on the lab thread.
+    if lab::lab_guarded() {
+        return read();
+    }
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|error| error.to_string())?
+}
+
+/// Default skeleton for the conflict prompt, with its placeholders intact.
+#[tauri::command]
+fn conflict_prompt_default(locale: Option<String>) -> String {
+    awegit_git::prompt_template(&locale.unwrap_or_default())
+}
+
+/// `.fakeignore` rules worded for an agent prompt. Empty when the file has none.
+#[tauri::command]
+async fn fakeignore_prompt(
+    path: Option<String>,
+    locale: Option<String>,
+    purpose: Option<String>,
+) -> Result<String, String> {
+    let read = move || {
+        let repo = repo_from(path)?;
+        Ok(awegit_git::fakeignore_prompt(
+            &repo,
+            &locale.unwrap_or_default(),
+            &purpose.unwrap_or_default(),
+        ))
+    };
     if lab::lab_guarded() {
         return read();
     }
@@ -3430,6 +3465,8 @@ pub fn run() {
             watch_repository,
             open_terminal,
             conflict_agent_plan,
+            conflict_prompt_default,
+            fakeignore_prompt,
             launch_conflict_agent,
             open_agent_desktop,
             clipboard_text,

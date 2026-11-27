@@ -341,6 +341,8 @@ export class ShellState {
     aiLanguage: "zh",
     aiMaxChars: 12000,
     aiPrompt: "",
+    aiMergePrompt: "",
+    conflictPrompt: "",
     aiPromptStyle: "short",
     aiReasoningEffort: "medium",
     aiTemperature: 0,

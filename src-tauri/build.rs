@@ -103,6 +103,8 @@ fn main() {
             "watch_repository",
             "open_terminal",
             "conflict_agent_plan",
+            "conflict_prompt_default",
+            "fakeignore_prompt",
             "launch_conflict_agent",
             "open_agent_desktop",
             "clipboard_text",

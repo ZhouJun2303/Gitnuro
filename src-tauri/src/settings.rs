@@ -170,6 +170,12 @@ pub struct Settings {
     pub ai_max_chars: u32,
     #[serde(default)]
     pub ai_prompt: String,
+    /// Custom AI merge prompt. Empty uses the built-in template.
+    #[serde(default)]
+    pub ai_merge_prompt: String,
+    /// Custom conflict agent prompt. Empty uses the built-in template.
+    #[serde(default)]
+    pub conflict_prompt: String,
     /// `short` or `long`. Empty and anything else mean the short prompt.
     #[serde(default = "prompt_style")]
     pub ai_prompt_style: String,
@@ -707,6 +713,8 @@ impl Default for Settings {
             ai_language: ai_language_default(),
             ai_max_chars: ai_max(),
             ai_prompt: String::new(),
+            ai_merge_prompt: String::new(),
+            conflict_prompt: String::new(),
             ai_prompt_style: prompt_style(),
             ai_reasoning_effort: ReasoningEffort::default(),
             ai_temperature: 0.0,

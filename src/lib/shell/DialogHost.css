@@ -492,7 +492,7 @@
   }
 
 .ai-merge-agents {
-    max-height: 148px;
+    max-height: min(240px, 26vh);
     overflow: auto;
     display: flex;
     flex-direction: column;
@@ -500,7 +500,77 @@
   }
 
 textarea.ai-merge-prompt {
-    max-height: 220px;
+    max-height: none;
+  }
+
+/* Both agent dialogs show a fixed header and actions with one flexible prompt
+   area, so no section is cut in half when the window is short. */
+.dialog.lg[data-dialog="aiMerge"],
+.dialog.lg[data-dialog="conflictAgent"] {
+    width: min(900px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+  }
+
+.dialog[data-dialog="aiMerge"] form {
+    overflow: auto;
+  }
+
+.dialog[data-dialog="aiMerge"] form > * {
+    flex: none;
+  }
+
+.dialog[data-dialog="aiMerge"] .ai-merge-prompt-label {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+.dialog[data-dialog="aiMerge"] textarea.ai-merge-prompt {
+    flex: 1 1 auto;
+    min-height: 140px;
+    resize: none;
+  }
+
+.dialog[data-dialog="conflictAgent"] .conflict-agent {
+    overflow: hidden;
+  }
+
+.conflict-agent-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding-right: 2px;
+  }
+
+/* Let the body scroll instead of squeezing rows to a few pixels. */
+.conflict-agent-body > * {
+    flex: none;
+  }
+
+.conflict-agent-body > .conflict-agent-prompt {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+/* On short windows the file list gives up rows before the prompt does. */
+.conflict-agent-body > .conflict-agent-tasks {
+    flex: 0 1 auto;
+    min-height: 84px;
+  }
+
+.conflict-agent-prompt > textarea {
+    flex: 1 1 auto;
+  }
+
+.conflict-agent .composer-row.actions {
+    flex: none;
   }
 
 .workspace-list {
@@ -771,7 +841,7 @@ textarea.ai-merge-prompt {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-height: 168px;
+    max-height: 150px;
     overflow: auto;
     margin: 0;
     padding: 4px;
@@ -827,14 +897,15 @@ textarea.ai-merge-prompt {
   }
 
 .conflict-agent textarea {
-    min-height: 140px;
-    max-height: 240px;
+    min-height: 90px;
+    max-height: none;
     background: var(--field);
     color: var(--text);
     border: 1px solid var(--line);
   }
 
 .conflict-agent-accept {
+    flex: none;
     align-items: flex-start;
     line-height: 1.45;
   }

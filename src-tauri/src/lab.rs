@@ -406,9 +406,17 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
         "open_agent_desktop" => Ok(Value::Null),
-        "conflict_agent_plan" => done_result(tauri::async_runtime::block_on(super::conflict_agent_plan(
+        "conflict_agent_plan" => done_result(tauri::async_runtime::block_on({
+            let template = args.get("template").and_then(|value| value.as_str()).map(str::to_string);
+            super::conflict_agent_plan(req(args, "path")?, req(args, "locale")?, template, args.get("fakeignore").and_then(|value| value.as_bool()))
+        })),
+        "conflict_prompt_default" => done(awegit_git::prompt_template(
+            &req::<Option<String>>(args, "locale")?.unwrap_or_default(),
+        )),
+        "fakeignore_prompt" => done_result(tauri::async_runtime::block_on(super::fakeignore_prompt(
             req(args, "path")?,
             req(args, "locale")?,
+            req(args, "purpose")?,
         ))),
         "launch_conflict_agent" => {
             let repo = super::repo_from(req(args, "path")?)?;

@@ -58,7 +58,7 @@ fn conflict_agent_plan_sorts_content_delete_add_and_binary() {
         String::from_utf8_lossy(&merged.stderr)
     );
 
-    let plan = conflict_agent_plan(&repo.path, "zh").unwrap_or_else(|error| panic!("{error}"));
+    let plan = conflict_agent_plan(&repo.path, "zh", "", true).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(plan.operation, "merge");
     assert_eq!(plan.branch, "main");
     assert_eq!(
@@ -136,7 +136,7 @@ fn conflict_agent_plan_sorts_content_delete_add_and_binary() {
         plan.prompt
     );
 
-    let english = conflict_agent_plan(&repo.path, "en").unwrap();
+    let english = conflict_agent_plan(&repo.path, "en", "", true).unwrap();
     assert_eq!(english.operation, "merge");
     assert_eq!(english.tasks, plan.tasks);
     for phrase in [

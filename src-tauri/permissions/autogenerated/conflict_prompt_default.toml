@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conflict-prompt-default"
+description = "Enables the conflict_prompt_default command without any pre-configured scope."
+commands.allow = ["conflict_prompt_default"]
+
+[[permission]]
+identifier = "deny-conflict-prompt-default"
+description = "Denies the conflict_prompt_default command without any pre-configured scope."
+commands.deny = ["conflict_prompt_default"]

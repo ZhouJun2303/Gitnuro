@@ -70,6 +70,8 @@
     "allow-watch-repository",
     "allow-open-terminal",
     "allow-conflict-agent-plan",
+    "allow-conflict-prompt-default",
+    "allow-fakeignore-prompt",
     "allow-launch-conflict-agent",
     "allow-open-agent-desktop",
     "allow-clipboard-text",

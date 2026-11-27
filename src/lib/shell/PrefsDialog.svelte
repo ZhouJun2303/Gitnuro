@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getShell } from "./context";
   import "./PrefsDialog.css";
+  import { invoke } from "../perf";
   import AccountsPage from "./AccountsPage.svelte";
   import ShortcutPage from "./ShortcutPage.svelte";
   import RevisionPreviewFormats from "./RevisionPreviewFormats.svelte";
@@ -8,6 +9,59 @@
   import type { MenuItem, PrefTab } from "./types";
 
   const shell = getShell();
+
+  // The conflict template lives in the backend; load it for the editor's default.
+  let conflictPromptDefault = $state("");
+  let conflictPromptLocale = "";
+  $effect(() => {
+    if (shell.prefTab !== "ai" || conflictPromptLocale === shell.activeLocale) return;
+    const locale = shell.activeLocale;
+    conflictPromptLocale = locale;
+    void invoke<string>("conflict_prompt_default", { locale }).then((text) => {
+      if (conflictPromptLocale === locale) conflictPromptDefault = text ?? "";
+    }).catch(() => {});
+  });
+
+  // A custom prompt of "" means "use the built-in one". The boxes show that
+  // built-in text until the user edits, so Reset is visible and reversible.
+  let mergePromptBox = $state("");
+  let mergePromptEdited = false;
+  let conflictPromptBox = $state("");
+  let conflictPromptEdited = false;
+  $effect(() => {
+    if (!mergePromptEdited) mergePromptBox = shell.settings.aiMergePrompt || aiMergePromptDefault();
+  });
+  $effect(() => {
+    if (!conflictPromptEdited) conflictPromptBox = shell.settings.conflictPrompt || conflictPromptDefault;
+  });
+
+  function aiMergePromptDefault() {
+    return shell.tr("dialog.aiMergePromptBody");
+  }
+
+  function editMergePrompt(value: string) {
+    mergePromptEdited = true;
+    mergePromptBox = value;
+    shell.settings.aiMergePrompt = value;
+  }
+
+  function editConflictPrompt(value: string) {
+    conflictPromptEdited = true;
+    conflictPromptBox = value;
+    shell.settings.conflictPrompt = value;
+  }
+
+  function resetMergePrompt() {
+    mergePromptEdited = false;
+    shell.settings.aiMergePrompt = "";
+    void shell.savePrefs(false);
+  }
+
+  function resetConflictPrompt() {
+    conflictPromptEdited = false;
+    shell.settings.conflictPrompt = "";
+    void shell.savePrefs(false);
+  }
 
   type ToolKind = "diff" | "merge" | "editor";
 
@@ -527,6 +581,33 @@
               <span class="pref-label">{shell.tr("dialog.promptExtra")}</span>
               <span class="pref-control"><input bind:value={shell.settings.aiPrompt} placeholder={shell.tr("dialog.promptExtra")} /></span>
             </label>
+          </div>
+        </section>
+
+        <section class="pref-card">
+          <h3 class="pref-card-title">{shell.tr("dialog.prefSecAgentPrompts")}</h3>
+          <div class="pref-card-body">
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptHint")}</p>
+            <label class="pref-row agent-prompt-row">
+              <span class="pref-label">{shell.tr("dialog.agentPromptMerge")}</span>
+              <span class="pref-control">
+                <textarea class="agent-prompt" rows="8" spellcheck="false" data-agent-prompt="merge" value={mergePromptBox} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; editMergePrompt(target.value); }}></textarea>
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptMergePlaceholders")}</p>
+            <div class="agent-prompt-actions">
+              <button class="text-button" type="button" data-agent-prompt-reset="merge" onclick={resetMergePrompt}>{shell.tr("dialog.agentPromptReset")}</button>
+            </div>
+            <label class="pref-row agent-prompt-row">
+              <span class="pref-label">{shell.tr("dialog.agentPromptConflict")}</span>
+              <span class="pref-control">
+                <textarea class="agent-prompt" rows="8" spellcheck="false" data-agent-prompt="conflict" value={conflictPromptBox} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; editConflictPrompt(target.value); }}></textarea>
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptConflictPlaceholders")}</p>
+            <div class="agent-prompt-actions">
+              <button class="text-button" type="button" data-agent-prompt-reset="conflict" onclick={resetConflictPrompt}>{shell.tr("dialog.agentPromptReset")}</button>
+            </div>
           </div>
         </section>
 

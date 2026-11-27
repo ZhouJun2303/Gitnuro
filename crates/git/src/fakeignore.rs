@@ -218,3 +218,45 @@ fn excluded_dir(search: &gix::ignore::Search, dir: &[u8], case: Case) -> bool {
         .pattern_matching_relative_path(dir.as_bstr(), Some(true), case)
         .is_some_and(|hit| !hit.pattern.is_negative())
 }
+
+/// Patterns are capped so an agent prompt stays readable.
+const MAX_PROMPT_PATTERNS: usize = 60;
+
+/// Trimmed, non-comment lines of `.fakeignore`, in file order.
+///
+/// Empty when the file is missing, unreadable, or larger than [`MAX_BYTES`].
+pub(crate) fn patterns(root: &Path) -> Vec<String> {
+    let path = root.join(".fakeignore");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Vec::new();
+    };
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return Vec::new();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .take(MAX_PROMPT_PATTERNS)
+        .map(str::to_string)
+        .collect()
+}
+
+/// For each path, whether `.fakeignore` hides it. Paths are relative to `root`.
+pub(crate) fn hides_paths(root: &Path, paths: &[&str]) -> Vec<bool> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let case = gix::open(root)
+        .map(|repo| ignore_case(&repo))
+        .unwrap_or(Case::Sensitive);
+    with_rules(root, case, |rules| {
+        if rules.is_empty() {
+            return vec![false; paths.len()];
+        }
+        paths.iter().map(|path| rules.hides(path)).collect()
+    })
+}

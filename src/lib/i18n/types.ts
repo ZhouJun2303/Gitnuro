@@ -893,6 +893,13 @@ export type Messages = {
     prefSecCommitMessage: string;
     prefSecAiEndpoint: string;
     prefSecAiGenerate: string;
+    prefSecAgentPrompts: string;
+    agentPromptHint: string;
+    agentPromptMerge: string;
+    agentPromptMergePlaceholders: string;
+    agentPromptConflict: string;
+    agentPromptConflictPlaceholders: string;
+    agentPromptReset: string;
     prefSecGitFetch: string;
     prefSecGitPush: string;
     prefSecGitBranch: string;
@@ -1197,6 +1204,8 @@ export type Messages = {
     conflictAgentCli: string;
     conflictAgentDesktop: string;
     conflictAgentBinary: string;
+    conflictAgentFakeignore: string;
+    conflictAgentFakeignoreHint: string;
     conflictAgentKindContent: string;
     conflictAgentKindAddAdd: string;
     conflictAgentKindModifyDelete: string;

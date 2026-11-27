@@ -12,6 +12,7 @@
     theirs?: boolean;
     base?: boolean;
     previousPath?: string | null;
+    fakeignore?: boolean;
   };
 
   type ConflictPlan = {
@@ -156,9 +157,11 @@
 
   onMount(() => {
     const path = shell.repoPath() ?? "";
-    const locale = shell.settings.locale;
+    const locale = shell.activeLocale;
+    const template = shell.settings.conflictPrompt;
+    const fakeignore = shell.settings.fakeIgnore !== false;
     let alive = true;
-    void invoke<ConflictPlan>("conflict_agent_plan", { path, locale }).then((plan) => {
+    void invoke<ConflictPlan>("conflict_agent_plan", { path, locale, template, fakeignore }).then((plan) => {
       if (!alive || shell.dialog !== "conflictAgent") return;
       operation = plan.operation ?? "";
       branch = plan.branch ?? "";
@@ -176,54 +179,57 @@
 
 <div class="conflict-agent">
   <h2>{shell.tr("dialog.conflictAgentTitle")}</h2>
-  <p class="empty">{shell.tr("dialog.conflictAgentBody")}</p>
-  {#if context}<p class="conflict-agent-context">{context}</p>{/if}
+  <div class="conflict-agent-body">
+    <p class="empty">{shell.tr("dialog.conflictAgentBody")}</p>
+    {#if context}<p class="conflict-agent-context">{context}</p>{/if}
 
-  <p class="conflict-agent-label" id="conflict-agent-agents">{shell.tr("dialog.conflictAgentAgents")}</p>
-  {#if agents.length === 0}
-    <p class="empty">{shell.tr("dialog.conflictAgentNone")}</p>
-  {:else}
-    <div class="conflict-agent-list" role="radiogroup" aria-labelledby="conflict-agent-agents">
-      {#each agents as agent (agentKey(agent))}
-        <label class="check conflict-agent-option" data-conflict-agent data-agent-kind={agent.kind} data-agent-id={agent.id}>
-          <input type="radio" name="conflict-agent" value={agentKey(agent)} checked={selectedKey === agentKey(agent)} onchange={() => choose(agent)} />
-          <span class="conflict-agent-name">{agent.name}</span>
-          <span class="meta">{shell.tr(agent.kind === "cli" ? "dialog.conflictAgentCli" : "dialog.conflictAgentDesktop")}</span>
-        </label>
-      {/each}
-    </div>
-  {/if}
+    <p class="conflict-agent-label" id="conflict-agent-agents">{shell.tr("dialog.conflictAgentAgents")}</p>
+    {#if agents.length === 0}
+      <p class="empty">{shell.tr("dialog.conflictAgentNone")}</p>
+    {:else}
+      <div class="conflict-agent-list" role="radiogroup" aria-labelledby="conflict-agent-agents">
+        {#each agents as agent (agentKey(agent))}
+          <label class="check conflict-agent-option" data-conflict-agent data-agent-kind={agent.kind} data-agent-id={agent.id}>
+            <input type="radio" name="conflict-agent" value={agentKey(agent)} checked={selectedKey === agentKey(agent)} onchange={() => choose(agent)} />
+            <span class="conflict-agent-name">{agent.name}</span>
+            <span class="meta">{shell.tr(agent.kind === "cli" ? "dialog.conflictAgentCli" : "dialog.conflictAgentDesktop")}</span>
+          </label>
+        {/each}
+      </div>
+    {/if}
 
-  <p class="conflict-agent-label">{shell.tr("dialog.conflictAgentTasks")}</p>
-  {#if loading}
-    <p class="empty" role="status">{shell.tr("dialog.conflictAgentLoading")}</p>
-  {:else if tasks.length > 0}
-    <div class="conflict-agent-tasks">
-      {#each tasks as task, index (`${task.path}:${index}`)}
-        <div class="conflict-agent-task" data-conflict-task>
-          <span class="conflict-agent-path">{task.path}</span>
-          <span class="conflict-agent-kind">{kindLabel(task.kind)}</span>
-          {#if task.binary}<span class="conflict-agent-binary">{shell.tr("dialog.conflictAgentBinary")}</span>{/if}
-        </div>
-      {/each}
-    </div>
-  {:else}
-    <p class="empty">{shell.tr("dialog.conflictAgentEmpty")}</p>
-  {/if}
+    <p class="conflict-agent-label">{shell.tr("dialog.conflictAgentTasks")}</p>
+    {#if loading}
+      <p class="empty" role="status">{shell.tr("dialog.conflictAgentLoading")}</p>
+    {:else if tasks.length > 0}
+      <div class="conflict-agent-tasks">
+        {#each tasks as task, index (`${task.path}:${index}`)}
+          <div class="conflict-agent-task" data-conflict-task>
+            <span class="conflict-agent-path">{task.path}</span>
+            <span class="conflict-agent-kind">{kindLabel(task.kind)}</span>
+            {#if task.binary}<span class="conflict-agent-binary">{shell.tr("dialog.conflictAgentBinary")}</span>{/if}
+            {#if task.fakeignore}<span class="conflict-agent-binary" title={shell.tr("dialog.conflictAgentFakeignoreHint")}>{shell.tr("dialog.conflictAgentFakeignore")}</span>{/if}
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <p class="empty">{shell.tr("dialog.conflictAgentEmpty")}</p>
+    {/if}
 
-  {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
-  {#if launched}
-    <div class="conflict-agent-launched" role="status">
-      <p>{shell.tr("dialog.conflictAgentHanded", { name: launched.name })}</p>
-      <p class="conflict-agent-brief">{shell.tr("dialog.conflictAgentBrief", { path: launched.briefPath })}</p>
-      <p class="empty">{shell.tr("dialog.conflictAgentLaunched")}</p>
-    </div>
-  {/if}
+    {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
+    {#if launched}
+      <div class="conflict-agent-launched" role="status">
+        <p>{shell.tr("dialog.conflictAgentHanded", { name: launched.name })}</p>
+        <p class="conflict-agent-brief">{shell.tr("dialog.conflictAgentBrief", { path: launched.briefPath })}</p>
+        <p class="empty">{shell.tr("dialog.conflictAgentLaunched")}</p>
+      </div>
+    {/if}
 
-  <label>
-    {shell.tr("dialog.conflictAgentPrompt")}
-    <textarea data-conflict-prompt rows="8" spellcheck="false" value={prompt} oninput={(event) => { promptTouched = true; prompt = event.currentTarget.value; }}></textarea>
-  </label>
+    <label class="conflict-agent-prompt">
+      {shell.tr("dialog.conflictAgentPrompt")}
+      <textarea data-conflict-prompt rows="8" spellcheck="false" value={prompt} oninput={(event) => { promptTouched = true; prompt = event.currentTarget.value; }}></textarea>
+    </label>
+  </div>
   <label class="check conflict-agent-accept">
     <input type="checkbox" data-conflict-accept bind:checked={accepted} />
     {shell.tr("dialog.conflictAgentAccept")}

@@ -22,6 +22,8 @@ pub struct ConflictAgentTask {
     pub theirs: bool,
     pub base: bool,
     pub previous_path: Option<String>,
+    /// The path matches `.fakeignore`, so AweGit treats it as local-only.
+    pub fakeignore: bool,
 }
 
 /// The in-progress operation, its conflicts, and the prompt that describes them.
@@ -37,7 +39,13 @@ pub struct ConflictAgentPlan {
 /// Read unmerged paths once and build an agent prompt.
 ///
 /// `locale` is `"en"` for English. Every other value is Chinese.
-pub fn conflict_agent_plan(repo: &Path, locale: &str) -> Result<ConflictAgentPlan, Error> {
+/// `template` is a user template; empty means [`prompt_template`].
+pub fn conflict_agent_plan(
+    repo: &Path,
+    locale: &str,
+    template: &str,
+    use_fakeignore: bool,
+) -> Result<ConflictAgentPlan, Error> {
     let status = crate::cli::run(repo, &["status", "--porcelain", "-z"])?;
     let records = parse_unmerged_status(&status.stdout)?;
     let (stages, binary, renames) = if records.is_empty() {
@@ -49,16 +57,43 @@ pub fn conflict_agent_plan(repo: &Path, locale: &str) -> Result<ConflictAgentPla
         let renames = rename_pairs(repo);
         (stages, binary, renames)
     };
-    let tasks = classify(&records, &stages, &binary, &renames);
+    let root = crate::discover(repo).unwrap_or_else(|| repo.to_path_buf());
+    let hidden = if use_fakeignore { hidden_paths(&root, &records) } else { HashSet::new() };
+    let tasks = classify(&records, &stages, &binary, &renames, &hidden);
     let operation = operation_name(repo)?;
     let branch = current_branch(repo)?.unwrap_or_else(|| "HEAD".into());
-    let prompt = render_prompt(locale, &operation, &branch, &tasks);
+    let section = if use_fakeignore { fakeignore_section(&root, locale, true) } else { String::new() };
+    let prompt = render_prompt(locale, &operation, &branch, &tasks, template, &section);
     Ok(ConflictAgentPlan {
         operation,
         branch,
         tasks,
         prompt,
     })
+}
+
+fn hidden_paths(root: &Path, records: &[UnmergedRecord]) -> HashSet<String> {
+    let paths: Vec<&str> = records.iter().map(|record| record.path.as_str()).collect();
+    let flags = crate::fakeignore::hides_paths(root, &paths);
+    paths
+        .into_iter()
+        .zip(flags)
+        .filter(|(_, hidden)| *hidden)
+        .map(|(path, _)| path.to_string())
+        .collect()
+}
+
+/// The prompt skeleton for `locale`, with its placeholders left in place.
+pub fn prompt_template(locale: &str) -> String {
+    default_template(locale == "en").to_string()
+}
+
+/// A `.fakeignore` block for an agent prompt, or an empty string when the file
+/// is missing or has no patterns. `purpose` is `"conflict"` for conflict work;
+/// anything else describes a merge.
+pub fn fakeignore_prompt(repo: &Path, locale: &str, purpose: &str) -> String {
+    let root = crate::discover(repo).unwrap_or_else(|| repo.to_path_buf());
+    fakeignore_section(&root, locale, purpose == "conflict")
 }
 
 /// Write `prompt` as UTF-8 to `<git-dir>/awegit/conflict-agent.md`.
@@ -347,6 +382,7 @@ fn classify(
     stages: &[StageMode],
     binary: &HashSet<String>,
     renames: &[(String, String)],
+    hidden: &HashSet<String>,
 ) -> Vec<ConflictAgentTask> {
     let mut tasks = Vec::new();
     let mut seen = HashSet::new();
@@ -367,6 +403,7 @@ fn classify(
             theirs: present.iter().any(|stage| stage.stage == 3),
             base: present.iter().any(|stage| stage.stage == 1),
             previous_path,
+            fakeignore: hidden.contains(&record.path),
         });
     }
     tasks.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
@@ -412,84 +449,182 @@ fn kind_of(
     (kind.into(), None)
 }
 
+const REBASE_NOTE_EN: &str = "This is a rebase. Do not swap the two sides. Stage 2 stays the branch you are rebasing onto, and stage 3 stays the commit being replayed.";
+const REBASE_NOTE_ZH: &str =
+    "这是变基。不要把两侧对调。阶段 2 仍是正在变基到的当前分支，阶段 3 仍是正在重放的传入提交。";
+
+const DEFAULT_TEMPLATE_EN: &str = "Conflict tasks for a coding agent.
+
+Operation: {operation}
+Branch: {branch}
+
+Ours is stage 2 (the current branch). Theirs is stage 3 (the incoming side).
+{rebaseNote}
+
+Rules:
+- Only change the listed paths.
+- Do not commit.
+- Do not push.
+- Do not reset.
+- Do not abort.
+- Do not skip.
+- Do not leave conflict markers <<<<<<< ======= >>>>>>>.
+- After each task, stage only that path.
+- If a step is unsafe, leave the path unmerged and continue with the next task.
+
+{tasks}
+{fakeignore}";
+
+const DEFAULT_TEMPLATE_ZH: &str = "给编码 Agent 的冲突处理任务。
+
+操作：{operation}
+分支：{branch}
+
+我们的版本是阶段 2（当前分支）。对方是阶段 3（传入侧）。
+{rebaseNote}
+
+规则：
+- 只处理列出的路径。
+- 不要提交。
+- 不要推送。
+- 不要 reset。
+- 不要中止。
+- 不要 skip。
+- 解决后不能留下冲突标记 <<<<<<< ======= >>>>>>>。
+- 每个任务完成后只暂存该路径。
+- 不安全就留着未合并并继续下一项。
+
+{tasks}
+{fakeignore}";
+
+fn default_template(english: bool) -> &'static str {
+    if english {
+        DEFAULT_TEMPLATE_EN
+    } else {
+        DEFAULT_TEMPLATE_ZH
+    }
+}
+
+/// Rules from `.fakeignore`, worded for an agent. Empty when there are none.
+fn fakeignore_section(root: &Path, locale: &str, conflict: bool) -> String {
+    let patterns = crate::fakeignore::patterns(root);
+    if patterns.is_empty() {
+        return String::new();
+    }
+    let english = locale == "en";
+    let mut out = String::new();
+    if english {
+        push(&mut out, "Local-only files (.fakeignore):");
+        push(
+            &mut out,
+            "AweGit hides these paths from its change lists. Patterns:",
+        );
+        for pattern in &patterns {
+            push(&mut out, &format!("  {pattern}"));
+        }
+        push(
+            &mut out,
+            "- These paths exist on this machine only. Do not commit or push them, and never bypass with git add -f.",
+        );
+        if conflict {
+            push(&mut out, "- Path without a conflict: leave it untouched.");
+            push(&mut out, "- Path that is a conflict: resolve and stage it so the operation can finish. Keep our local test content unless the incoming change clearly has to stay. Never make a separate commit for it.");
+        } else {
+            push(
+                &mut out,
+                "- Path without a conflict: keep it as it is. Do not rewrite, rename, or delete it.",
+            );
+            push(&mut out, "- Path that is a conflict: resolve and stage it so the merge can finish. Keep our local test content unless the incoming change clearly has to stay. Never make a separate commit for it.");
+            push(
+                &mut out,
+                "- Stash these paths only to make room for the merge, and restore them afterwards.",
+            );
+        }
+        push(&mut out, "- Do not edit .fakeignore itself.");
+    } else {
+        push(&mut out, "本地测试文件（.fakeignore）：");
+        push(&mut out, "AweGit 的改动列表会隐藏这些路径。规则：");
+        for pattern in &patterns {
+            push(&mut out, &format!("  {pattern}"));
+        }
+        push(
+            &mut out,
+            "- 这些路径只属于本机：不要提交、不要推送，也不要用 git add -f 绕过。",
+        );
+        if conflict {
+            push(
+                &mut out,
+                "- 没有冲突的路径：不要动它们，也不要算进这次冲突处理。",
+            );
+            push(&mut out, "- 有冲突的路径：照常解决并暂存，让操作能继续。优先保留本地测试内容，除非传入改动明显必须保留；不要为它单独提交。");
+        } else {
+            push(
+                &mut out,
+                "- 没有冲突的路径：保持原样，不要改写、重命名或删除。",
+            );
+            push(&mut out, "- 有冲突的路径：照常解决并暂存，让合并能完成。优先保留本地测试内容，除非传入改动明显必须保留；不要为它单独提交。");
+            push(
+                &mut out,
+                "- 只有为了给合并腾出空间才贮藏这些路径，合并完恢复回来。",
+            );
+        }
+        push(&mut out, "- 不要修改 .fakeignore 本身。");
+    }
+    out
+}
+
 fn render_prompt(
     locale: &str,
     operation: &str,
     branch: &str,
     tasks: &[ConflictAgentTask],
+    template: &str,
+    fakeignore: &str,
 ) -> String {
     let english = locale == "en";
-    let mut out = String::new();
-    if english {
-        push(&mut out, "Conflict tasks for a coding agent.");
-        push(&mut out, "");
-        push(&mut out, &format!("Operation: {operation}"));
-        push(&mut out, &format!("Branch: {branch}"));
-        push(&mut out, "");
-        push(
-            &mut out,
-            "Ours is stage 2 (the current branch). Theirs is stage 3 (the incoming side).",
-        );
-        if operation == "rebase" {
-            push(&mut out, "This is a rebase. Do not swap the two sides. Stage 2 stays the branch you are rebasing onto, and stage 3 stays the commit being replayed.");
+    let rebase = if operation == "rebase" {
+        if english {
+            REBASE_NOTE_EN
+        } else {
+            REBASE_NOTE_ZH
         }
-        push(&mut out, "");
-        push(&mut out, "Rules:");
-        push(&mut out, "- Only change the listed paths.");
-        push(&mut out, "- Do not commit.");
-        push(&mut out, "- Do not push.");
-        push(&mut out, "- Do not reset.");
-        push(&mut out, "- Do not abort.");
-        push(&mut out, "- Do not skip.");
-        push(
-            &mut out,
-            "- Do not leave conflict markers <<<<<<< ======= >>>>>>>.",
-        );
-        push(&mut out, "- After each task, stage only that path.");
-        push(
-            &mut out,
-            "- If a step is unsafe, leave the path unmerged and continue with the next task.",
-        );
     } else {
-        push(&mut out, "给编码 Agent 的冲突处理任务。");
-        push(&mut out, "");
-        push(&mut out, &format!("操作：{operation}"));
-        push(&mut out, &format!("分支：{branch}"));
-        push(&mut out, "");
-        push(
-            &mut out,
-            "我们的版本是阶段 2（当前分支）。对方是阶段 3（传入侧）。",
-        );
-        if operation == "rebase" {
-            push(&mut out, "这是变基。不要把两侧对调。阶段 2 仍是正在变基到的当前分支，阶段 3 仍是正在重放的传入提交。");
-        }
-        push(&mut out, "");
-        push(&mut out, "规则：");
-        push(&mut out, "- 只处理列出的路径。");
-        push(&mut out, "- 不要提交。");
-        push(&mut out, "- 不要推送。");
-        push(&mut out, "- 不要 reset。");
-        push(&mut out, "- 不要中止。");
-        push(&mut out, "- 不要 skip。");
-        push(
-            &mut out,
-            "- 解决后不能留下冲突标记 <<<<<<< ======= >>>>>>>。",
-        );
-        push(&mut out, "- 每个任务完成后只暂存该路径。");
-        push(&mut out, "- 不安全就留着未合并并继续下一项。");
-    }
-    push(&mut out, "");
+        ""
+    };
+    let base = if template.trim().is_empty() {
+        default_template(english).to_string()
+    } else {
+        template.to_string()
+    };
+    let base = base
+        .replace("{operation}", operation)
+        .replace("{branch}", branch)
+        .replace("{rebaseNote}", rebase);
+    let tasks_text = task_list(tasks, english);
+    let body = if base.contains("{tasks}") {
+        base.replace("{tasks}", tasks_text.trim_end())
+    } else {
+        format!("{}\n\n{}", base.trim_end(), tasks_text.trim_end())
+    };
+    let with_fake = if base.contains("{fakeignore}") {
+        body.replace("{fakeignore}", fakeignore.trim_end())
+    } else if fakeignore.trim().is_empty() {
+        body
+    } else {
+        format!("{}\n\n{}", body.trim_end(), fakeignore.trim_end())
+    };
+    tidy(with_fake)
+}
+
+fn task_list(tasks: &[ConflictAgentTask], english: bool) -> String {
     if tasks.is_empty() {
-        push(
-            &mut out,
-            if english {
-                "There are no unmerged paths."
-            } else {
-                "没有未合并路径。"
-            },
-        );
-        return out;
+        return if english {
+            "There are no unmerged paths.".into()
+        } else {
+            "没有未合并路径。".into()
+        };
     }
+    let mut out = String::new();
     for (index, task) in tasks.iter().enumerate() {
         push(
             &mut out,
@@ -500,6 +635,26 @@ fn render_prompt(
         push(&mut out, "");
     }
     out
+}
+
+/// Collapse repeated blank lines and end with exactly one newline.
+fn tidy(text: String) -> String {
+    let mut out = String::new();
+    let mut blanks = 0;
+    for line in text.replace("\r\n", "\n").lines() {
+        if line.trim().is_empty() {
+            blanks += 1;
+            if blanks > 1 {
+                continue;
+            }
+            out.push('\n');
+        } else {
+            blanks = 0;
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string() + "\n"
 }
 
 fn push(out: &mut String, line: &str) {
@@ -523,17 +678,27 @@ fn stage_line(task: &ConflictAgentTask, english: bool) -> String {
     };
     if english {
         format!(
-            "Present stages: base {}, stage 2 {}, stage 3 {}.",
+            "Present stages: base {}, stage 2 {}, stage 3 {}.{}",
             mark(task.base),
             mark(task.ours),
-            mark(task.theirs)
+            mark(task.theirs),
+            if task.fakeignore {
+                " This path matches .fakeignore and is hidden locally."
+            } else {
+                ""
+            },
         )
     } else {
         format!(
-            "已有阶段：base {}，阶段 2 {}，阶段 3 {}。",
+            "已有阶段：base {}，阶段 2 {}，阶段 3 {}。{}",
             mark(task.base),
             mark(task.ours),
-            mark(task.theirs)
+            mark(task.theirs),
+            if task.fakeignore {
+                "该路径匹配 .fakeignore，只在本机隐藏。"
+            } else {
+                ""
+            },
         )
     }
 }
@@ -794,7 +959,7 @@ mod tests {
             ("other.txt".into(), "also-renamed".into()),
             ("before".into(), "vendor".into()),
         ];
-        let tasks = classify(&records, &stages, &binary, &renames);
+        let tasks = classify(&records, &stages, &binary, &renames, &HashSet::new());
         assert_eq!(
             tasks
                 .iter()
@@ -854,7 +1019,7 @@ mod tests {
     #[test]
     fn classify_sorts_paths_by_bytes() {
         let records = vec![record("UU", "b"), record("UU", "a"), record("UU", "Z")];
-        let tasks = classify(&records, &[], &HashSet::new(), &[]);
+        let tasks = classify(&records, &[], &HashSet::new(), &[], &HashSet::new());
         assert_eq!(
             tasks
                 .iter()
@@ -936,10 +1101,10 @@ mod tests {
         stages.extend(modes("blob.bin"));
         let binary = HashSet::from(["blob.bin".into(), "mod-del.txt".into()]);
         let renames = vec![("old.txt".into(), "renamed.txt".into())];
-        let tasks = classify(&records, &stages, &binary, &renames);
-        let chinese = render_prompt("zh", "merge", "main", &tasks);
-        let english = render_prompt("en", "rebase", "feature", &tasks);
-        let also_chinese = render_prompt("EN", "merge", "main", &tasks);
+        let tasks = classify(&records, &stages, &binary, &renames, &HashSet::new());
+        let chinese = render_prompt("zh", "merge", "main", &tasks, "", "");
+        let english = render_prompt("en", "rebase", "feature", &tasks, "", "");
+        let also_chinese = render_prompt("EN", "merge", "main", &tasks, "", "");
         assert!(also_chinese.contains("不要提交"));
         for phrase in [
             "不要提交",
@@ -981,5 +1146,72 @@ mod tests {
         assert_eq!(brief_rejected("a\0b"), Some("conflict brief contains NUL"));
         assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT)).is_none());
         assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT + 1)).is_some());
+    }
+
+    #[test]
+    fn fakeignore_patterns_reach_the_prompt_and_mark_hidden_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".fakeignore"),
+            "# local tests\nscratch/\n*.local.txt\n",
+        )
+        .unwrap();
+        let section = fakeignore_section(dir.path(), "zh", true);
+        assert!(section.contains("scratch/"));
+        assert!(section.contains("*.local.txt"));
+        assert!(!section.contains("# local tests"));
+
+        let records = vec![record("UU", "notes.local.txt"), record("UU", "src/real.ts")];
+        let hidden = hidden_paths(dir.path(), &records);
+        assert!(hidden.contains("notes.local.txt"));
+        assert!(!hidden.contains("src/real.ts"));
+        let mut stages = modes("notes.local.txt");
+        stages.extend(modes("src/real.ts"));
+        let tasks = classify(&records, &stages, &HashSet::new(), &[], &hidden);
+        assert!(task(&tasks, "notes.local.txt").fakeignore);
+        assert!(!task(&tasks, "src/real.ts").fakeignore);
+
+        let prompt = render_prompt("zh", "merge", "main", &tasks, "", &section);
+        assert!(prompt.contains("本地测试文件"));
+        assert!(prompt.contains("该路径匹配 .fakeignore"));
+        assert!(prompt.contains("不要提交"));
+    }
+
+    #[test]
+    fn custom_template_gets_tasks_and_fakeignore_when_its_placeholders_are_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".fakeignore"), "*.tmp\n").unwrap();
+        let section = fakeignore_section(dir.path(), "en", false);
+        let records = vec![record("UU", "a.txt")];
+        let stages = modes("a.txt");
+        let tasks = classify(&records, &stages, &HashSet::new(), &[], &HashSet::new());
+
+        let custom = render_prompt("en", "merge", "main", &tasks, "My own rules.", &section);
+        assert!(custom.starts_with("My own rules."));
+        assert!(custom.contains("## 1. content a.txt"));
+        assert!(custom.contains("Local-only files (.fakeignore):"));
+
+        let templated = render_prompt(
+            "en",
+            "merge",
+            "main",
+            &tasks,
+            "Do {operation} for {branch}.\n{tasks}\n{fakeignore}",
+            &section,
+        );
+        assert!(templated.starts_with("Do merge for main."));
+        assert!(templated.contains("## 1. content a.txt"));
+        assert!(templated.contains("*.tmp"));
+    }
+
+    #[test]
+    fn prompt_template_round_trips_through_render() {
+        for locale in ["zh", "en"] {
+            let template = prompt_template(locale);
+            assert!(template.contains("{tasks}"));
+            assert!(template.contains("{fakeignore}"));
+            let prompt = render_prompt(locale, "rebase", "main", &[], &template, "");
+            assert!(prompt.contains("main"));
+        }
     }
 }
