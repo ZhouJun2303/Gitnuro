@@ -139,9 +139,11 @@ for (const theme of ["apple", "light", "dark"] as const) {
       });
       const tab = (name: string) => page.locator(`.tab[data-repo$="${name}"] .file-select`);
       const row = (name: string) => page.locator(`.unstaged-pane .file-select[title="${basename(folder)}/${name}"]`);
+      const preview = page.locator("section.diff .diff-body").getByText(/^\+?cached content$/).first();
       await tab("even").click();
       await expect(row("cached.txt")).toBeVisible();
       await row("cached.txt").click();
+      await expect(preview).toBeVisible();
       await tab("full").click();
       await expect(page.locator(".tab.active[data-repo$='full']")).toBeVisible();
       for (let index = 0; index < 700; index++) {
@@ -155,12 +157,13 @@ for (const theme of ["apple", "light", "dark"] as const) {
       await expect(row("cached.txt")).toBeVisible();
       await expect(row("new-000.txt")).toHaveCount(0);
       await row("cached.txt").click();
-      await expect(page.getByText("cached content", { exact: true }).first()).toBeVisible();
+      await expect(preview).toBeVisible();
       unblock();
       await expect(row("new-000.txt")).toBeVisible();
       expect(partial).toBe(0);
     } finally {
       unblock();
+      await page.unrouteAll({ behavior: "wait" });
       for (const path of added) unlinkSync(path);
       unlinkSync(cached);
       rmdirSync(folder);

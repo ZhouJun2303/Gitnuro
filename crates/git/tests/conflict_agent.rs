@@ -1,7 +1,6 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
 
 use awegit_git::{conflict_agent_plan, status, write_conflict_brief};
 
@@ -162,17 +161,16 @@ fn write_conflict_brief_stays_out_of_the_worktree() {
 
     assert!(write_conflict_brief(&repo.path, "").is_err());
     assert!(write_conflict_brief(&repo.path, "has\0nul").is_err());
-    let brief = repo
-        .path
-        .join(".git")
-        .join("awegit")
-        .join("conflict-agent.md");
-    assert!(!brief.exists());
+    let directory = repo.path.join(".git").join("awegit");
+    assert!(!directory.exists());
 
     let prompt = "保留这段说明\n不要提交\n";
     let path = write_conflict_brief(&repo.path, prompt).unwrap_or_else(|error| panic!("{error}"));
     assert!(path.is_absolute());
-    assert!(path.ends_with(Path::new("awegit").join("conflict-agent.md")));
+    assert_eq!(path.parent(), Some(directory.as_path()));
+    assert_eq!(fs::read_to_string(&path).unwrap(), prompt);
+    let other = write_conflict_brief(&repo.path, "second launch\n").unwrap();
+    assert_ne!(other, path);
     assert_eq!(fs::read_to_string(&path).unwrap(), prompt);
     assert!(!repo.path.join("conflict-agent.md").exists());
     assert!(!repo.path.join("awegit").join("conflict-agent.md").exists());
@@ -185,4 +183,19 @@ fn write_conflict_brief_stays_out_of_the_worktree() {
         .all(|change| change.path != "conflict-agent.md"));
     let porcelain = repo.output(&["status", "--porcelain", "-uall"]);
     assert!(!porcelain.contains("conflict-agent"), "{porcelain}");
+}
+
+#[test]
+fn write_conflict_brief_works_when_awegit_is_a_file() {
+    let repo = repo();
+    let git_dir = repo.path.join(".git");
+    let existing = git_dir.join("awegit");
+    fs::write(&existing, b"existing data").unwrap();
+    let prompt = "合并 fixbug\r\n\r\n最后一行\n".repeat(70_000);
+    assert!(prompt.len() > 1_500_000);
+    let path = write_conflict_brief(&repo.path, &prompt).unwrap();
+    assert_eq!(path.parent(), Some(git_dir.as_path()));
+    assert_eq!(fs::read(path).unwrap(), prompt.as_bytes());
+    assert_eq!(fs::read(existing).unwrap(), b"existing data");
+    assert!(repo.output(&["status", "--porcelain", "-uall"]).is_empty());
 }

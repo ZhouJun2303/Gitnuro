@@ -1,6 +1,7 @@
 <script lang="ts">
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ConflictAgentDialog from "./ConflictAgentDialog.svelte";
+  import AiMergeBranchField from "./AiMergeBranchField.svelte";
   import { getShell } from "./context";
   import "./DialogHost.css";
   import PrefsDialog from "./PrefsDialog.svelte";
@@ -17,7 +18,8 @@
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
   import { patchFiles } from "../patch-preview";
-  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergeSource, setAiMergeTarget, touchAiMergePrompt } from "./ai-merge";
+  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
+  import AgentPromptEditor from "./AgentPromptEditor.svelte";
 
   const shell = getShell();
   const rebaseEntries = $derived(shell.rebaseSteps.map((step) => ({ text: "", step })));
@@ -946,33 +948,22 @@
           </div>
         {:else if shell.dialog === "aiMerge" && shell.aiMerge}
           {@const state = shell.aiMerge}
-          {@const options = aiMergeBranchOptions(shell)}
+          {@const options = aiMergeBranchOptions(shell.refs)}
           {@const desktops = shell.settings.agentDesktops.filter((app) => !!shell.settings.agentDesktopFound?.[app.id])}
           {@const clis = shell.settings.terminalClis.filter((cli) => !!shell.settings.terminalCliFound?.[cli.id])}
           {@const sourceName = state.source.trim()}
           {@const targetName = state.target.trim()}
-          {@const targetLocal = !!targetName && (!!shell.refs?.branches.some((branch) => branch.name === targetName) || shell.snapshot?.branch === targetName)}
+          {@const targetLocal = targetIsLocal(shell, targetName)}
           {@const repo = shell.repoPath() ?? ""}
           {@const dirty = !!repo && shell.pathsMatch(state.directory, repo) && ((shell.snapshot?.staged.length ?? 0) > 0 || !!shell.snapshot?.unstaged.some((file) => file.kind !== "untracked"))}
           {@const desktopOn = state.agentKind === "desktop" && desktops.some((app) => app.id === state.agentId)}
           {@const cliOn = state.agentKind === "cli" && clis.some((cli) => cli.id === state.agentId)}
           <h2>{shell.tr("dialog.aiMergeTitle")}</h2>
+          <div class="agent-dialog-body">
           <div class="ai-merge-route">
-            <label>{shell.tr("dialog.aiMergeFrom")}
-              <select data-ai-merge-source value={state.source} onchange={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLSelectElement)) return; setAiMergeSource(shell, target.value); }}>
-                {#each options as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-            </label>
+            <AiMergeBranchField side="source" label={shell.tr("dialog.aiMergeFrom")} branches={options.sources} value={state.source} disabled={loading} onchange={(branch) => setAiMergeSource(shell, branch)} />
             <span aria-hidden="true">→</span>
-            <label>{shell.tr("dialog.aiMergeTo")}
-              <select data-ai-merge-target value={state.target} onchange={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLSelectElement)) return; setAiMergeTarget(shell, target.value); }}>
-                {#each options as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-            </label>
+            <AiMergeBranchField side="target" label={shell.tr("dialog.aiMergeTo")} branches={options.targets} value={state.target} disabled={loading} onchange={(branch) => setAiMergeTarget(shell, branch)} />
           </div>
           <p data-ai-merge-directory>{shell.tr("dialog.aiMergeDirectory", { path: state.directory })}</p>
           {#if sourceName !== "" && sourceName === targetName}<p class="empty" role="status">{shell.tr("dialog.aiMergeSameBranch")}</p>{/if}
@@ -987,8 +978,8 @@
             {:else}
               {#each desktops as app (app.id)}
                 <label class="check">
-                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="desktop" data-agent-id={app.id} checked={state.agentKind === "desktop" && state.agentId === app.id} onchange={() => setAiMergeAgent(shell, "desktop", app.id)} />
-                  {app.name.trim() || app.url.trim() || app.id}
+                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="desktop" data-agent-id={app.id} checked={state.agentKind === "desktop" && state.agentId === app.id} disabled={loading} onchange={() => setAiMergeAgent(shell, "desktop", app.id)} />
+                  <span>{app.name.trim() || app.url.trim() || app.id}</span>
                 </label>
               {/each}
             {/if}
@@ -1000,19 +991,29 @@
             {:else}
               {#each clis as cli (cli.id)}
                 <label class="check">
-                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="cli" data-agent-id={cli.id} checked={state.agentKind === "cli" && state.agentId === cli.id} onchange={() => setAiMergeAgent(shell, "cli", cli.id)} />
-                  {cli.name.trim() || cli.path.trim() || cli.id}
+                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="cli" data-agent-id={cli.id} checked={state.agentKind === "cli" && state.agentId === cli.id} disabled={loading} onchange={() => setAiMergeAgent(shell, "cli", cli.id)} />
+                  <span>{cli.name.trim() || cli.path.trim() || cli.id}</span>
                 </label>
               {/each}
             {/if}
           </div>
           <p class="empty" data-ai-merge-note>{desktopOn ? shell.tr("dialog.aiMergeDesktopNote") : cliOn ? shell.tr("dialog.aiMergeCliNote") : shell.tr("dialog.aiMergeNoneHint")}</p>
-          <label class="ai-merge-prompt-label">{shell.tr("dialog.aiMergePrompt")}
-            <textarea class="ai-merge-prompt" data-ai-merge-prompt rows="12" value={state.prompt} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; touchAiMergePrompt(shell, target.value); }}></textarea>
-          </label>
+          {#key state.promptRevision}
+            <AgentPromptEditor id="ai-merge-prompt" label={shell.tr("dialog.aiMergePrompt")} pages={state.promptPages} disabled={loading} onedit={(page, text) => touchAiMergePrompt(shell, page, text)} />
+          {/key}
+          {#if state.promptFile}
+            <div class="conflict-agent-launched" role="status">
+              <p>{shell.tr("dialog.agentPastePromptFile")}</p>
+              <p class="conflict-agent-brief" data-ai-merge-prompt-file>{state.promptFile}</p>
+              <button class="text-button" type="button" data-agent-copy-file onclick={() => shell.copyText(state.promptFile)}>{shell.tr("dialog.agentCopyPromptFile")}</button>
+            </div>
+          {/if}
+          </div>
+          {#if state.rulesPending}<p class="empty" role="status">{shell.tr("dialog.aiMergeLoadingRules")}</p>{/if}
+          {#if state.rulesError}<p class="dialog-error" role="alert">{state.rulesError}</p>{/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="text-button" type="button" onclick={() => regenerateAiMergePrompt(shell)}>{shell.tr("dialog.aiMergeRegenerate")}</button>
+            <button class="text-button" type="button" disabled={loading || state.rulesPending} onclick={() => regenerateAiMergePrompt(shell)}>{shell.tr("dialog.aiMergeRegenerate")}</button>
             <button class="commit" type="submit" data-ai-merge-launch disabled={loading || !aiMergeCanLaunch(shell)}>{shell.tr("dialog.aiMergeLaunch")}</button>
           </div>
         {:else if shell.dialog === "repo"}

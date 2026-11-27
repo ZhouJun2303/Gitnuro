@@ -1,7 +1,8 @@
 import { invoke } from "../perf";
-import type { AgentDesktop, TerminalCli } from "../status";
+import type { AgentDesktop, RefSnapshot, TerminalCli } from "../status";
 import type { ShellState } from "./state.svelte";
 import type { AiMergeKind, AiMergeState } from "./types";
+import { agentPromptUsesFile, splitAgentPrompt } from "./agent-prompt";
 
 function detectedClis(shell: ShellState): TerminalCli[] {
   const found = shell.settings.terminalCliFound;
@@ -34,9 +35,10 @@ function directoryFor(shell: ShellState, target: string): { directory: string; c
 }
 
 function isRemoteSource(shell: ShellState, source: string): boolean {
+  if (source.startsWith("refs/remotes/")) return true;
   if (shell.refs?.branches.some((branch) => branch.name === source)) return false;
-  const head = source.split("/")[0] ?? "";
-  return !!head && (shell.refs?.remotes.some((remote) => remote.name === head) ?? false);
+  return shell.refs?.remotes.some((remote) =>
+    source.startsWith(remote.name + "/") && remote.branches.includes(source.slice(remote.name.length + 1))) ?? false;
 }
 
 function promptText(shell: ShellState, state: AiMergeState): string {
@@ -53,119 +55,124 @@ function promptText(shell: ShellState, state: AiMergeState): string {
     directory: state.directory,
     situation,
     remoteNote,
-    fakeignore: fakeSectionFor(shell, state.directory),
+    fakeignore: state.fakeRules,
   };
-  let text = template;
-  for (const [key, value] of Object.entries(values)) text = text.split(`{${key}}`).join(value);
+  let text = template.replace(/\{(source|target|directory|situation|remoteNote|fakeignore)\}/g, (_, key: string) => values[key]);
   const fake = values.fakeignore.trim();
   if (fake && !template.includes("{fakeignore}")) text = `${text.trimEnd()}\n\n${fake}`;
   return text;
 }
 
-/** `.fakeignore` rules are read once per directory and locale. */
-let fakeFor = "";
-let fakeText = "";
-
-function fakeKey(shell: ShellState, directory: string): string {
-  return `${directory}\u0000${shell.activeLocale}`;
+function updatePrompt(shell: ShellState, state: AiMergeState) {
+  if (state.promptTouched) return;
+  state.promptFile = "";
+  state.promptPages = splitAgentPrompt(promptText(shell, state).replace(/\r\n?/g, "\n"));
+  state.promptRevision++;
 }
 
-function fakeSectionFor(shell: ShellState, directory: string): string {
-  return directory && fakeFor === fakeKey(shell, directory) ? fakeText : "";
+async function readFakeRules(shell: ShellState, state: AiMergeState) {
+  const request = ++state.rulesRead;
+  state.fakeRules = "";
+  state.rulesError = "";
+  state.rulesPending = !!state.directory && shell.settings.fakeIgnore !== false;
+  if (!state.rulesPending) return;
+  const current = () => shell.dialog === "aiMerge" && shell.aiMerge === state && state.rulesRead === request;
+  try {
+    const rules = await invoke<string>("fakeignore_prompt", { path: state.directory, locale: shell.activeLocale, purpose: "merge" });
+    if (!current()) return;
+    state.fakeRules = rules.trimEnd();
+    updatePrompt(shell, state);
+  } catch (error) {
+    if (current()) state.rulesError = shell.message(error);
+  } finally {
+    if (current()) state.rulesPending = false;
+  }
 }
 
-function ensureFakeRules(shell: ShellState, directory: string): void {
-  if (!directory) return;
-  const key = fakeKey(shell, directory);
-  if (key === fakeFor) return;
-  fakeFor = key;
-  fakeText = "";
-  if (shell.settings.fakeIgnore === false) return;
-  void invoke<string>("fakeignore_prompt", { path: directory, locale: shell.activeLocale, purpose: "merge" })
-    .then((text) => {
-      if (fakeFor !== key) return;
-      fakeText = (text ?? "").trimEnd();
-      if (!fakeText || !shell.aiMerge || shell.aiMerge.promptTouched || shell.aiMerge.directory !== directory) return;
-      shell.aiMerge = withPlace(shell, { ...shell.aiMerge, promptTouched: false });
-    })
-    .catch(() => {});
-}
-
-function withPlace(shell: ShellState, state: AiMergeState): AiMergeState {
+function updatePlace(shell: ShellState, state: AiMergeState, reloadRules = false) {
   const place = directoryFor(shell, state.target);
-  const next: AiMergeState = { ...state, directory: place.directory, checkedOut: place.checkedOut, remoteSource: isRemoteSource(shell, state.source) };
-  ensureFakeRules(shell, next.directory);
-  return next.promptTouched ? next : { ...next, prompt: promptText(shell, next) };
+  reloadRules ||= place.directory !== state.directory;
+  state.directory = place.directory;
+  state.checkedOut = place.checkedOut;
+  if (reloadRules) void readFakeRules(shell, state);
+  updatePrompt(shell, state);
 }
 
 export function beginAiMerge(shell: ShellState, input: { source: string; target: string; kind: AiMergeKind; worktreePath?: string }): void {
   shell.actionError = null;
   const agent = defaultAgent(shell);
   shell.aiMerge = {
-    source: "",
-    target: "",
+    source: input.kind === "remote" && targetIsLocal(shell, input.source) ? "refs/remotes/" + input.source : input.source,
+    target: input.target,
     kind: input.kind,
     worktreePath: input.worktreePath ?? "",
     directory: "",
     checkedOut: false,
-    remoteSource: false,
-    prompt: "",
+    remoteSource: input.kind === "remote",
+    promptPages: [""],
+    promptRevision: 0,
     promptTouched: false,
+    promptFile: "",
+    fakeRules: "",
+    rulesRead: 0,
+    rulesPending: false,
+    rulesError: "",
     agentKind: agent.agentKind,
     agentId: agent.agentId,
   };
   shell.dialog = "aiMerge";
-  setAiMergeSource(shell, input.source);
-  setAiMergeTarget(shell, input.target);
+  updatePlace(shell, shell.aiMerge, true);
 }
 
 export function setAiMergeSource(shell: ShellState, source: string): void {
-  if (!shell.aiMerge) return;
-  shell.aiMerge = withPlace(shell, { ...shell.aiMerge, source });
+  const state = shell.aiMerge;
+  if (!state || state.source === source) return;
+  state.source = source;
+  state.remoteSource = isRemoteSource(shell, source);
+  state.kind = state.remoteSource ? "remote" : "branch";
+  state.worktreePath = "";
+  updatePrompt(shell, state);
 }
 
 export function setAiMergeTarget(shell: ShellState, target: string): void {
-  if (!shell.aiMerge) return;
-  shell.aiMerge = withPlace(shell, { ...shell.aiMerge, target });
+  const state = shell.aiMerge;
+  if (!state) return;
+  state.target = target;
+  updatePlace(shell, state);
 }
 
-export function touchAiMergePrompt(shell: ShellState, prompt: string): void {
+export function touchAiMergePrompt(shell: ShellState, page: number, text: string): void {
   if (!shell.aiMerge) return;
-  shell.aiMerge = { ...shell.aiMerge, promptTouched: true, prompt };
+  shell.aiMerge.promptTouched = true;
+  shell.aiMerge.promptFile = "";
+  shell.aiMerge.promptPages[page] = text;
 }
 
 export function regenerateAiMergePrompt(shell: ShellState): void {
   if (!shell.aiMerge) return;
-  shell.aiMerge = withPlace(shell, { ...shell.aiMerge, promptTouched: false });
+  shell.aiMerge.promptTouched = false;
+  updatePlace(shell, shell.aiMerge, true);
 }
 
 export function setAiMergeAgent(shell: ShellState, agentKind: "desktop" | "cli", agentId: string): void {
   if (!shell.aiMerge) return;
-  shell.aiMerge = { ...shell.aiMerge, agentKind, agentId };
+  shell.aiMerge.agentKind = agentKind;
+  shell.aiMerge.agentId = agentId;
 }
 
-export function aiMergeBranchOptions(shell: ShellState): { value: string; label: string }[] {
-  const options: { value: string; label: string }[] = [];
-  const seen = new Set<string>();
-  const add = (value: string) => {
-    if (!value || seen.has(value)) return;
-    seen.add(value);
-    options.push({ value, label: value });
-  };
-  for (const branch of shell.refs?.branches ?? []) add(branch.name);
-  for (const remote of shell.refs?.remotes ?? []) {
-    for (const branch of remote.branches) add(`${remote.name}/${branch}`);
+export function aiMergeBranchOptions(refs: RefSnapshot | null) {
+  const targets = new Set(refs?.branches.map((branch) => branch.name));
+  const sources = new Set(targets);
+  for (const remote of refs?.remotes ?? []) {
+    for (const branch of remote.branches) {
+      const name = `${remote.name}/${branch}`;
+      sources.add(targets.has(name) ? "refs/remotes/" + name : name);
+    }
   }
-  const extras: { value: string; label: string }[] = [];
-  for (const name of [shell.aiMerge?.source ?? "", shell.aiMerge?.target ?? ""]) {
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    extras.push({ value: name, label: name });
-  }
-  return [...extras, ...options];
+  return { sources: [...sources], targets: [...targets] };
 }
 
-function targetIsLocal(shell: ShellState, target: string): boolean {
+export function targetIsLocal(shell: ShellState, target: string): boolean {
   const name = target.trim();
   if (!name) return false;
   return !!shell.refs?.branches.some((branch) => branch.name === name) || shell.snapshot?.branch === name;
@@ -173,7 +180,7 @@ function targetIsLocal(shell: ShellState, target: string): boolean {
 
 export function aiMergeCanLaunch(shell: ShellState): boolean {
   const state = shell.aiMerge;
-  if (!state) return false;
+  if (!state?.directory || state.rulesPending || (state.rulesError && !state.promptTouched)) return false;
   const source = state.source.trim();
   const target = state.target.trim();
   if (!source || !target || source === target) return false;
@@ -185,30 +192,40 @@ export function aiMergeCanLaunch(shell: ShellState): boolean {
   } else {
     return false;
   }
-  return state.prompt.trim().length > 0;
+  return state.promptPages.some((page) => /\S/.test(page));
 }
 
 export async function launchAiMerge(shell: ShellState): Promise<void> {
   const state = shell.aiMerge;
-  if (!state || !aiMergeCanLaunch(shell)) return;
+  if (!state || shell.dialogLoading === "aiMerge" || !aiMergeCanLaunch(shell)) return;
+  const prompt = state.promptPages.join("");
   shell.dialogLoading = "aiMerge";
   shell.actionError = null;
+  state.promptFile = "";
   try {
     if (state.agentKind === "cli") {
       const cli = shell.settings.terminalClis.find((item) => item.id === state.agentId);
       if (!cli) throw new Error("terminal-cli-missing");
-      await invoke("open_terminal", { path: state.directory, cli, prompt: state.prompt });
+      await invoke("open_terminal", { path: state.directory, cli, prompt });
     } else if (state.agentKind === "desktop") {
       const app = shell.settings.agentDesktops.find((item) => item.id === state.agentId);
       const found = shell.settings.agentDesktopFound?.[state.agentId] ?? "";
       if (!app) throw new Error("agent-desktop-missing");
-      await shell.copyText(state.prompt);
-      await invoke("open_agent_desktop", { path: state.directory, app, found });
+      const useFile = agentPromptUsesFile(prompt);
+      if (!useFile) await shell.copyText(prompt);
+      if (shell.dialog !== "aiMerge" || shell.aiMerge !== state) return;
+      const opened = await invoke<{ prefilled: boolean; promptFile?: string }>("open_agent_desktop", { path: state.directory, app, found, prompt });
+      if (useFile && opened.promptFile && shell.dialog === "aiMerge" && shell.aiMerge === state) {
+        state.promptFile = opened.promptFile;
+        await shell.copyText(opened.promptFile);
+        if (!opened.prefilled) return;
+      }
     } else {
       return;
     }
-    shell.dialog = null;
+    if (shell.dialog === "aiMerge" && shell.aiMerge === state) shell.dialog = null;
   } catch (error) {
+    if (shell.dialog !== "aiMerge" || shell.aiMerge !== state) return;
     const message = shell.message(error);
     if (state.agentKind === "cli" && message === "terminal-cli-missing") {
       const found = shell.settings.terminalCliFound;

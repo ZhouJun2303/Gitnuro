@@ -1915,8 +1915,8 @@ fn submodule_relative(checkouts: &[PathBuf], path: &Path) -> Option<String> {
 }
 
 #[tauri::command]
-async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || tools::open_agent_desktop(&app, &repo_from(path)?, &found))
+async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String, prompt: Option<String>) -> Result<tools::AgentDesktopOpened, String> {
+    tauri::async_runtime::spawn_blocking(move || tools::open_agent_desktop(&app, &repo_from(path)?, &found, prompt.as_deref()))
         .await
         .map_err(|error| error.to_string())?
 }

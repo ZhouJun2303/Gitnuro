@@ -8,7 +8,7 @@ import type { RefSnapshot } from "../src/lib/status";
 for (const theme of ["apple", "light", "dark"]) {
   test(`sync skips unchanged context and reloads new remote refs (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
-    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
     expect((await restored.json()).ok).toBe(true);
     await pinLabSettings(page, { theme, locale: "zh", fetchAutomatically: false, fileLayout: "list" });
     await page.goto(`/?scene=pull-noop&theme=${theme}&locale=zh`);
@@ -68,7 +68,7 @@ for (const theme of ["apple", "light", "dark"]) {
 
   test(`fast-forward pull keeps many tracked edits and remains scrollable (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
-    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-disjoint" } } });
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-disjoint" } } });
     expect((await restored.json()).ok).toBe(true);
     const repo = resolve(".lab/repos/pull-disjoint");
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });

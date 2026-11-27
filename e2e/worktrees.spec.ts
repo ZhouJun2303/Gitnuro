@@ -25,7 +25,7 @@ function tabCount(page: Page, suffix: string) {
 test.beforeEach(async ({ request }) => {
   // A background Git read from the previous page can briefly hold a Windows directory handle.
   await expect.poll(async () => {
-    const response = await request.post("http://127.0.0.1:1429/invoke", {
+    const response = await request.post("/__lab/invoke", {
       data: { cmd: "lab_restore", args: { name: "worktree" } },
     });
     return response.json();

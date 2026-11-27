@@ -5,6 +5,7 @@ import { isolatedViteCache } from "./scripts/vite-cache.mjs";
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 const port = Number(process.env.AWEGIT_VITE_PORT || 1420);
+const labPort = process.env.AWEGIT_LAB_PORT || "1429";
 const clientDependencies = [
   "@tauri-apps/api/core",
   "@tauri-apps/api/dpi",
@@ -56,7 +57,7 @@ export default defineConfig(() => ({
     // Keep the proxy even under `pnpm start` so a browser tab can reuse this Vite once lab is up.
     proxy: {
       "/__lab": {
-        target: "http://127.0.0.1:1429",
+        target: `http://127.0.0.1:${labPort}`,
         rewrite: (path) => path.replace(/^\/__lab/, "") || "/",
         configure: (proxy) => {
           // http-proxy types ship without EventEmitter helpers under check.

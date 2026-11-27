@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 修复 Windows CLI 的多行提示词和桌面 EXE 的文件交接，超长任务通过完整的 Markdown 文件路径交给 Agent。压测并修复 AI 合并、AI 解决冲突的卡顿和紧凑窗口布局，以及滚动时的差异块操作。修复见本条所在提交 `fix: 修复 AI 提示词交接并优化大数据面板`。回归见 `windows_agent_launch_preserves_multiline_prompts`、`write_conflict_brief_works_when_awegit_is_a_file`、`e2e/ai-agent-volume.spec.ts` 及 `e2e/lab.spec.ts` 的 `floating hunk actions stay inside the pane while scrolling`。 [全量复验](dev-docs/ui-audit.md#2026-11-27-全量界面与-ai-交接复验对照-6481ebc7)。
+
 - [x] Agent 桌面和终端 CLI 可以为同一个程序保存多个启动条目，分别指定参数、接口地址环境变量和密钥引用。集成设置直接显示检测到的路径。实现见本条所在提交 `feat: 支持 Agent 独立启动配置并显示实际路径`。回归见 `desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments` 和 `e2e/tool-detection.spec.ts` 的 `independent agent profiles show actual paths and launch with their own settings`，覆盖三套主题。
 
 - [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。

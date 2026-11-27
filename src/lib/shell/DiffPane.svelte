@@ -18,7 +18,7 @@
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onDiffScroll = onVirtualScroll((top) => {
     shell.diffTop = top;
-    if (hoveredHunk != null && pointerInside) void hoverUnderPointer();
+    if (pointerInside) void hoverUnderPointer();
   });
   const onBlameScroll = onVirtualScroll((top) => { shell.blameTop = top; void loadBlameRange(shell); });
   let pickOurs = $state(true);
@@ -216,8 +216,9 @@
     void shell.effectiveDiffFontSize;
     void shell.effectiveUiScale;
     const bodyTop = body.getBoundingClientRect().top;
+    const firstLine = hoveredLine != null && shell.diffLines[hoveredLine]?.kind === "hunk" ? hoveredLine : range.start;
     const anchor =
-      body.querySelector<HTMLElement>(`[data-line="${range.start}"]`) ??
+      body.querySelector<HTMLElement>(`[data-line="${firstLine}"]`) ??
       (hoveredLine == null ? null : body.querySelector<HTMLElement>(`[data-line="${hoveredLine}"]`));
     if (!anchor) return Math.max(4, Math.min(range.start * rowHeight + 8 - shell.diffTop, shell.diffHeight - 30));
     return Math.min(Math.max(anchor.getBoundingClientRect().top - bodyTop, 4), Math.max(4, shell.diffHeight - 30));
@@ -234,24 +235,14 @@
     pointerX = event.clientX;
     pointerY = event.clientY;
     pointerInside = true;
-    const hit = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-line]") : null;
+    if (!(event.target instanceof Element) || event.target.closest(".diff-hunk-actions")) return;
+    const hit = event.target.closest<HTMLElement>("[data-line]");
     const line = Number(hit?.dataset.line);
-    if (!Number.isInteger(line)) {
-      if (!(event.target instanceof Element) || !event.target.closest(".diff-hunk-actions")) hoveredHunk = null;
-      return;
-    }
-    hoveredLine = line;
-    hoveredHunk = shell.hunkOf(line);
+    hoveredLine = Number.isInteger(line) ? line : null;
+    hoveredHunk = hoveredLine == null ? null : shell.hunkOf(hoveredLine);
   }
 
-  function clearHunkHover(event: MouseEvent) {
-    pointerInside = false;
-    if (event.relatedTarget instanceof Element && event.relatedTarget.closest(".diff-hunk-actions")) return;
-    hoveredHunk = null;
-    hoveredLine = null;
-  }
-
-  function leaveHunkActions() {
+  function clearHunkHover() {
     pointerInside = false;
     hoveredHunk = null;
     hoveredLine = null;
@@ -259,6 +250,7 @@
 
   async function hoverUnderPointer() {
     await tick();
+    if (!pointerInside) return;
     let overBar = false;
     for (const node of document.elementsFromPoint(pointerX, pointerY)) {
       if (!(node instanceof HTMLElement)) continue;
@@ -267,7 +259,7 @@
         continue;
       }
       const at = Number(node.dataset.line);
-      if (!Number.isInteger(at)) continue;
+      if (!Number.isInteger(at) || !shell.diffEl?.contains(node)) continue;
       hoveredLine = at;
       hoveredHunk = shell.hunkOf(at);
       return;
@@ -283,6 +275,7 @@
     if (hunk != null) {
       activeHunk = hunk;
       hoveredHunk = hunk;
+      hoveredLine = null;
       scrollToHunk(hunk);
       return;
     }
@@ -325,6 +318,7 @@
   function selectHunk(index: number) {
     activeHunk = index;
     hoveredHunk = index;
+    hoveredLine = null;
     scrollToHunk(index);
   }
 
@@ -608,7 +602,7 @@
                 <button class="pane-chip danger" type="button" disabled={shell.writeBlocked || !!shell.selectedPath && shell.pathPending(shell.selectedPath)} onclick={() => { const discard = shell.bindLineOps("discardLine", shell.discardableSelected); shell.ask(shell.tr("menu.discardLines"), shell.tr("dialog.discardLinesBody", { count: String(shell.discardableSelected.length) }), () => void discard(), [], { danger: true }); }}>{shell.tr("menu.discardLines")}</button>
               {/if}
             </header>
-            {#if !submodule}
+            {#if !submodule && !shell.diff?.binary && shell.preview?.mime !== "application/pdf"}
               {@render diffToolbar()}
             {/if}
             {#if shell.diff && shell.diff.lines.length > 0 && !submodule}
@@ -718,9 +712,10 @@
             {:else if shell.diff.lines.length === 0}
               <p class="diff-empty">{shell.tr("chrome.noChanges")}</p>
             {:else if shell.settings.diffStyle === "split"}
-              <div class="diff-viewport">
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-body split pick-{shell.splitPick}" class:virtual={!shell.settings.diffWordWrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} onmousemove={hoverDiffLine} onmouseleave={clearHunkHover} use:splitScroller={shell.splitColumns}>
+              <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="diff-body split pick-{shell.splitPick}" class:virtual={!shell.settings.diffWordWrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} use:splitScroller={shell.splitColumns}>
                 {#if shell.settings.diffWordWrap}
                   <WrappedRows items={shell.splitRows} rowHeight={shell.splitRowHeight} split bind:this={wrapped}>
                     {#snippet children(row, index)}{@render liveSplitRow(row, index)}{/snippet}
@@ -738,9 +733,9 @@
               {@render hunkActions()}
               </div>
             {:else}
-              <div class="diff-viewport">
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll} onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
+              <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
+              <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll}>
                 {#if shell.settings.diffWordWrap}
                   <WrappedRows items={shell.diffLines} rowHeight={shell.diffRowHeight} bind:this={wrapped}>
                     {#snippet children(line, at)}{@render liveUnifiedRow(line, at)}{/snippet}
@@ -835,8 +830,7 @@
 
 {#snippet hunkActions()}
   {#if hoveredRange && shell.mode === "live"}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="diff-hunk-actions" style:top="{hunkActionTop}px" onmouseenter={() => { if (hoveredRange) hoveredHunk = hoveredRange.index; }} onmouseleave={leaveHunkActions}>
+    <div class="diff-hunk-actions" style:top="{hunkActionTop}px">
       {#if !useLineOps || hoveredLineOps.length > 0}
         <button type="button" disabled={shell.writeBlocked} onclick={(event) => { event.stopPropagation(); stageHovered(); }}>{stageLabel()}</button>
       {/if}

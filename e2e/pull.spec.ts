@@ -4,7 +4,7 @@ import { pinLabSettings } from "./helpers";
 for (const theme of ["apple", "light", "dark"]) {
   test(`empty pull keeps local files and skips history refresh (${theme})`, async ({ page, request }, testInfo) => {
     test.setTimeout(90_000);
-    const restored = await request.post("http://127.0.0.1:1429/invoke", {
+    const restored = await request.post("/__lab/invoke", {
       data: { cmd: "lab_restore", args: { name: "pull-noop" } },
     });
     expect((await restored.json()).ok).toBe(true);
@@ -47,7 +47,7 @@ for (const theme of ["apple", "light", "dark"]) {
 
   test(`pull preserves local deletions and staged content (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
-    const response = await request.post("http://127.0.0.1:1429/invoke", {
+    const response = await request.post("/__lab/invoke", {
       data: { cmd: "lab_restore", args: { name: "pull-deleted" } },
     });
     expect((await response.json()).ok).toBe(true);
@@ -78,7 +78,7 @@ for (const theme of ["apple", "light", "dark"]) {
     const pull = detail.locator("strong.git-command").filter({ hasText: "--no-autostash" });
     await expect(pull).toHaveCount(1);
     await expect(pull).toContainText("--no-autostash");
-    await expect(pull).toContainText("--no-rebase");
+    await expect(pull).toContainText(/\$ git (?:pull\b[^\n]* --no-rebase\b|merge --ff-only\b)/);
     await expect(pull).toContainText(/\[\d+ ms, exit 0\]/);
     await expect(pull).toHaveCSS("font-weight", "700");
     await expect(detail).toContainText("[AweGit] backend=");

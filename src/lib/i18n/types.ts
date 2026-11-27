@@ -682,6 +682,7 @@ export type Messages = {
     aiMergeTo: string;
     aiMergePrompt: string;
     aiMergeRegenerate: string;
+    aiMergeLoadingRules: string;
     aiMergeLaunch: string;
     aiMergeAgents: string;
     aiMergeClis: string;
@@ -1208,12 +1209,18 @@ export type Messages = {
     conflictAgentNone: string;
     conflictAgentTasks: string;
     conflictAgentPrompt: string;
+    agentPromptPageLabel: string;
+    agentPromptPage: string;
+    agentCopyPrompt: string;
+    agentCopyPromptFile: string;
+    agentPastePromptFile: string;
     conflictAgentAccept: string;
     conflictAgentCancel: string;
     conflictAgentConfirm: string;
     conflictAgentWorking: string;
     conflictAgentLoading: string;
     conflictAgentLaunched: string;
+    conflictAgentPaste: string;
     conflictAgentHanded: string;
     conflictAgentBrief: string;
     conflictAgentCliMissing: string;

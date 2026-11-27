@@ -6,7 +6,7 @@ import { openLabScene, pinLabSettings } from "./helpers";
 for (const theme of ["apple", "light", "dark"] as const) {
   test(`push accepts a full remote destination (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
-    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
     expect((await restored.json()).ok).toBe(true);
     await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, pushAllTags: false, killerPush: true });
     await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
@@ -28,13 +28,13 @@ for (const theme of ["apple", "light", "dark"] as const) {
   });
 
   test(`push as accepts a different branch name (${theme})`, async ({ page, request }) => {
-    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
     expect((await restored.json()).ok).toBe(true);
     execFileSync("git", ["branch", "review-source"], { cwd: resolve(".lab/repos/pull-noop") });
     await pinLabSettings(page, { fetchAutomatically: false });
     await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
     await page.locator('.sidebar .file-select[title^="review-source"]').click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Push to another branch…", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Push to 'origin'…", exact: true }).click();
     const dialog = page.locator('[data-dialog="pushAs"]');
     await dialog.getByRole("textbox", { name: "Branch name or full ref" }).fill("published-review");
     const response = page.waitForResponse((item) => item.url().includes("/__lab/invoke") && item.request().method() === "POST"

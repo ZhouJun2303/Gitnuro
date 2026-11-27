@@ -14,7 +14,7 @@ const lab = startLab();
 const vite = startVite(port);
 
 try {
-  await waitFor("http://127.0.0.1:1429/health", 240);
+  await waitFor(`http://127.0.0.1:${process.env.AWEGIT_LAB_PORT || "1429"}/health`, 240);
   await waitFor(`http://127.0.0.1:${port}/`, 90);
   await ensureChromium();
   await run(["node_modules/@playwright/test/cli.js", "test", ...selection], process.env);

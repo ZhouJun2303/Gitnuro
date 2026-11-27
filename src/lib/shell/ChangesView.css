@@ -12,8 +12,8 @@
 }
 
 .changes-column {
-    flex: none;
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: min(220px, 30%);
     min-height: 0;
     display: flex;
     flex-direction: column;

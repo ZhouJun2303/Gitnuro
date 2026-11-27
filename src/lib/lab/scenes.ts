@@ -302,6 +302,8 @@ export const surfaceScenes: LabScene[] = [
 export const scenes: LabScene[] = [
   ...surfaceScenes,
   ...Object.values(dialogScenes),
+  scene({ id: "ai-merge-many", group: "弹窗", title: "AI 合并 · 大量分支", repo: "ai-merge-many", ready: '[data-dialog="aiMerge"]', dialog: "aiMerge" }),
+  scene({ id: "ai-conflict-many", group: "叠层", title: "AI 解决冲突 · 大量文件", repo: "ai-conflict-many", ready: '[data-dialog="conflictAgent"]', dialog: "conflictAgent" }),
   scene({ id: "dialog-colorTab-none", group: "弹窗", title: "标签页颜色 · 无颜色", repo: "full", ready: '[data-dialog="colorTab"]', dialog: "colorTab" }),
 ];
 

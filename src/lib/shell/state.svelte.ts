@@ -3380,8 +3380,10 @@ export class ShellState {
       const runtime = await invoke<GitRuntime>("git_runtime").catch(() => null);
       if (runtime) this.gitRuntime = runtime;
       if (!isAppearance(params.get("theme"))) this.restoreAppearance(settings.theme);
-      await applyLabScene(this, item);
       const locale = params.get("locale");
+      if (item.dialog === "remote") this.settings.accounts = accounts;
+      if (locale === "en" || locale === "zh") this.settings.locale = locale;
+      await applyLabScene(this, item);
       if (locale === "en" || locale === "zh") this.settings.locale = locale;
       this.labSceneId = item.id;
     } catch (error) {

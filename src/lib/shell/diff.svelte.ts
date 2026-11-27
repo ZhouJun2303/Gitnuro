@@ -1459,43 +1459,51 @@ export function chosenDiffLines(shell: ShellState, clicked: number) {
     return indexes;
   }
 
-const hunkIndexCache = new WeakMap<object, Int32Array>();
+const hunkIndexCache = new WeakMap<DiffLine[], { changes: Int32Array; headers: Map<number, number> }>();
 
 function changedHunkIndex(lines: DiffLine[]) {
-    let table = hunkIndexCache.get(lines);
-    if (table) return table;
-    table = new Int32Array(lines.length);
-    table.fill(-1);
+    const cached = hunkIndexCache.get(lines);
+    if (cached) return cached;
+    const changes = new Int32Array(lines.length).fill(-1);
+    const headers = new Map<number, number>();
+    let header = -1;
     let hunk = -1;
     let inChange = false;
     for (let cursor = 0; cursor < lines.length; cursor += 1) {
-      const changed = lines[cursor]?.kind === "add" || lines[cursor]?.kind === "delete";
+      const kind = lines[cursor]?.kind;
+      if (kind === "hunk") header = cursor;
+      const changed = kind === "add" || kind === "delete";
       if (changed && !inChange) {
         hunk += 1;
         inChange = true;
+        if (header >= 0) {
+          // A Git header points to the first stageable block in its context.
+          headers.set(header, hunk);
+          header = -1;
+        }
       } else if (!changed) {
         inChange = false;
       }
-      if (changed) table[cursor] = hunk;
+      if (changed) changes[cursor] = hunk;
     }
-    hunkIndexCache.set(lines, table);
-    return table;
+    const index = { changes, headers };
+    hunkIndexCache.set(lines, index);
+    return index;
   }
 
 export function hunkOf(shell: ShellState, index: number) {
-    const lines = shell.diffLines;
-    const table = changedHunkIndex(lines);
-    const hunk = table[Math.min(index, table.length - 1)] ?? -1;
+    const { changes, headers } = changedHunkIndex(shell.diffLines);
+    const hunk = headers.get(index) ?? changes[index] ?? -1;
     return hunk >= 0 ? hunk : null;
   }
 
 /** Inclusive start / exclusive end for each displayed hunk in the current diff. */
 export function hunkRanges(shell: ShellState) {
     const ranges: { index: number; start: number; end: number }[] = [];
-    const table = changedHunkIndex(shell.diffLines);
+    const { changes } = changedHunkIndex(shell.diffLines);
     let current: { index: number; start: number; end: number } | null = null;
     for (let cursor = 0; cursor < shell.diffLines.length; cursor += 1) {
-      const index = table[cursor] ?? -1;
+      const index = changes[cursor] ?? -1;
       if (index < 0) {
         if (current) {
           ranges.push(current);

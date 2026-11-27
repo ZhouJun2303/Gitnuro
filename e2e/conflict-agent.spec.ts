@@ -52,7 +52,7 @@ for (const theme of themes) {
     const confirm = dialog.locator("[data-conflict-confirm]");
     await expect(confirm).toBeDisabled();
     await expect(dialog.locator("[data-conflict-task]").filter({ hasText: "src/both-sides.ts" }).first()).toBeVisible({ timeout: 60_000 });
-    const promptBox = dialog.locator("[data-conflict-prompt]");
+    const promptBox = dialog.locator("[data-agent-prompt]");
     await expect(promptBox).toHaveValue(new RegExp(phrase), { timeout: 60_000 });
 
     await dialog.locator("[data-conflict-accept]").check();
