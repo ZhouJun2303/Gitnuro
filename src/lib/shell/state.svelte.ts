@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
+import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
 import { clipboardRemote, cloneTarget, cloneUrl, remoteFromText, remoteNameFromUrl, repoNameFromUrl, safeFolderName } from "../clonePath";
 import { featuresPageUrl } from "../featuresPage";
@@ -37,6 +37,7 @@ import {
     type Settings,
     type StatusFile,
     type StatusSnapshot,
+    type StagedFileSize,
     type SubmoduleRemoteRow,
     type Suggestion,
     type GitRuntime,
@@ -94,6 +95,11 @@ function currentDetection<T extends { id: string }>(
   const scannedTargets = new Map(scanned.map((item) => [item.id, target(item)]));
   return Object.fromEntries(current.filter((item) => scannedTargets.get(item.id) === target(item) && found[item.id])
     .map((item) => [item.id, found[item.id]]));
+}
+
+/** Compare staged size keys across platforms without folding case-sensitive paths together. */
+function commitSizePath(path: string) {
+  return path.replace(/[\\/]+$/, "").replaceAll("\\", "/");
 }
 
 /** Ids below this belong only to error rows. Notices use small negatives (-101…-106). */
@@ -457,6 +463,8 @@ export class ShellState {
     onboarding: "seen",
     recoveryNotice: "",
     showConflictPreview: false,
+    sizeWarningTotalMb: 10,
+    sizeWarningFileMb: 5,
   };
 
 
@@ -1714,6 +1722,56 @@ export class ShellState {
 
 
   unstaged = $derived<Row[]>(this.mode === "live" ? this.unstagedFiles.map(this.toRow.bind(this)) : sampleUnstaged.map(this.sampleRow.bind(this)));
+
+
+  /** Index sizes of the staged paths. Filled after a short delay so status stays fast. */
+  stagedSizes = $state.raw<{ repo: string; key: string; bytes: Record<string, number> } | null>(null);
+  stagedSizeFailed = $state(false);
+  private stagedSizeGen = 0;
+
+  /** Staged content that the next commit will contain. Missing paths count as zero. */
+  stagedSizeKey = $derived(
+    this.staged
+      .filter((row) => row.letter !== "D")
+      .map((row) => commitSizePath(row.path))
+      .join("\0"),
+  );
+
+  stagedSizeReport = $derived.by(() => {
+    const rows = this.staged;
+    if (rows.length === 0) return null;
+    const entries: Array<{ path: string; bytes: number }> = [];
+    if (this.mode === "sample") {
+      for (const row of rows) {
+        if (row.letter === "D") continue;
+        entries.push({ path: row.path, bytes: sampleStagedSizes[row.path] ?? 0 });
+      }
+    } else {
+      if (!this.stagedSizeKey) return { entries, totalBytes: 0 };
+      const record = this.stagedSizes;
+      if (!record || record.repo !== this.repoPath() || record.key !== this.stagedSizeKey) return null;
+      for (const row of rows) {
+        if (row.letter === "D") continue;
+        entries.push({ path: row.path, bytes: record.bytes[commitSizePath(row.path)] ?? 0 });
+      }
+    }
+    return { entries, totalBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0) };
+  });
+
+  stagedSizeLimits = $derived({
+    totalBytes: Math.max(0, Number(this.settings.sizeWarningTotalMb) || 0) * 1024 * 1024,
+    fileBytes: Math.max(0, Number(this.settings.sizeWarningFileMb) || 0) * 1024 * 1024,
+  });
+
+  /** Null means the commit size is within the configured warning limits. */
+  stagedSizeWarning = $derived.by(() => {
+    const report = this.stagedSizeReport;
+    if (!report) return null;
+    const limits = this.stagedSizeLimits;
+    const files = limits.fileBytes > 0 ? report.entries.filter((entry) => entry.bytes > limits.fileBytes) : [];
+    const overTotal = limits.totalBytes > 0 && report.totalBytes > limits.totalBytes;
+    return overTotal || files.length > 0 ? { report, limits, overTotal, files } : null;
+  });
 
 
   branchLabel = $derived(
@@ -3593,6 +3651,23 @@ export class ShellState {
 
   async loadDiff(loadLarge = false) {
     return loadDiff(this, loadLarge);
+  }
+
+  /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
+  async loadStagedSizes(gen: number, repo: string, files: string[], key: string) {
+    try {
+      const rows = await invoke<StagedFileSize[]>("staged_sizes", { path: repo, files });
+      if (gen !== this.stagedSizeGen) return;
+      const bytes: Record<string, number> = {};
+      for (const row of rows) bytes[commitSizePath(row.path)] = row.bytes;
+      this.stagedSizes = { repo, key, bytes };
+      this.stagedSizeFailed = false;
+    } catch {
+      if (gen === this.stagedSizeGen) {
+        this.stagedSizes = null;
+        this.stagedSizeFailed = true;
+      }
+    }
   }
 
   setDiffContext(value: number) {
@@ -8391,6 +8466,23 @@ export class ShellState {
       this.settings.diffFontSize;
       this.settings.linesHeight;
       this.patchHeights = {};
+    });
+    $effect(() => {
+      // Commit size follows the index, not every status refresh. The header may lag a moment.
+      const gen = ++this.stagedSizeGen;
+      const repo = this.repoPath();
+      const mode = this.mode;
+      const key = this.stagedSizeKey;
+      this.snapshot?.commitIntent?.index;
+      if (mode !== "live" || this.section !== "changes" || this.standalone !== "" || !repo || !key || !this.backend()) {
+        this.stagedSizes = null;
+        this.stagedSizeFailed = false;
+        return;
+      }
+      this.stagedSizeFailed = false;
+      const files = this.staged.filter((row) => row.letter !== "D").map((row) => row.path);
+      const timer = setTimeout(() => void this.loadStagedSizes(gen, repo, files, key), 400);
+      return () => clearTimeout(timer);
     });
     $effect(() => {
       // Leaving History cleared the diff; opening Changes again must start the read,

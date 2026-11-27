@@ -20,6 +20,7 @@
     },
     "allow-workspace-status",
     "allow-workspace-status-paths",
+    "allow-staged-sizes",
     "allow-status-probe",
     "allow-load-status-cache",
     "allow-stage-all",

@@ -104,6 +104,11 @@ export type Messages = {
     noIgnored: string;
     stageAll: string;
     unstageAll: string;
+    commitSize: string;
+    commitSizeWarning: string;
+    commitSizeTotalOver: string;
+    commitSizeFileOver: string;
+    commitSizeMore: string;
     description: string;
     commitConvention: string;
     commitSubjectRequired: string;
@@ -1300,6 +1305,10 @@ export type Messages = {
     wholeFile: string;
     showConflictPreview: string;
     showConflictPreviewHint: string;
+    prefSecSizeWarning: string;
+    sizeWarningTotal: string;
+    sizeWarningFile: string;
+    sizeWarningHint: string;
     aiEnabled: string;
     aiLanguage: string;
     aiMaxChars: string;

@@ -417,6 +417,12 @@ pub struct Settings {
     /// Off by default: a large file stalls the window while that text is split and painted.
     #[serde(default)]
     pub show_conflict_preview: bool,
+    /// Warn when the staged content of the next commit is larger than this many MiB. Zero turns the warning off.
+    #[serde(default = "size_warning_total_default")]
+    pub size_warning_total_mb: f32,
+    /// Warn when one staged file is larger than this many MiB. Zero turns the warning off.
+    #[serde(default = "size_warning_file_default")]
+    pub size_warning_file_mb: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -811,8 +817,17 @@ impl Default for Settings {
             features_intro: features_intro_seen(),
             onboarding: onboarding_seen(),
             show_conflict_preview: false,
+            size_warning_total_mb: size_warning_total_default(),
+            size_warning_file_mb: size_warning_file_default(),
         }
     }
+}
+
+fn size_warning_total_default() -> f32 {
+    10.0
+}
+fn size_warning_file_default() -> f32 {
+    5.0
 }
 
 fn features_intro_seen() -> String {

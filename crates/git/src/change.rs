@@ -1,6 +1,6 @@
 //! Stage, unstage, and commit through the `git` command.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,74 @@ pub fn stage_paths(repo: &Path, paths: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     run_paths(repo, &["add"], paths).map(|_| ())
+}
+
+/// Size of one path as it sits in the index, which is the content of the next commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedFileSize {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// Index blob sizes for the given staged paths. A staged deletion and a gitlink
+/// have no blob, so they are omitted; the caller treats a missing path as zero.
+pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>, Error> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = run_paths(repo, &["ls-files", "-s", "-z"], paths)?;
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for record in list.stdout.split(|byte| *byte == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+        let header = &record[..tab];
+        let path = std::str::from_utf8(&record[tab + 1..])
+            .map_err(|_| Error::Git("path is not utf-8".into()))?
+            .to_string();
+        let mut fields = header.split(|byte| *byte == b' ');
+        let mode = fields.next().unwrap_or_default();
+        let object = fields.next().unwrap_or_default();
+        let stage = fields.next().unwrap_or_default();
+        // Conflict stages and gitlinks cannot become blob content in a commit.
+        if stage != b"0".as_slice() || mode == b"160000".as_slice() {
+            continue;
+        }
+        let object = std::str::from_utf8(object)
+            .map_err(|_| Error::Git("object id is not utf-8".into()))?
+            .to_string();
+        entries.push((path, object));
+    }
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = HashSet::new();
+    let mut input = String::new();
+    for (_, object) in &entries {
+        if seen.insert(object.as_str()) {
+            input.push_str(object);
+            input.push('\n');
+        }
+    }
+    let output = run_stdin(repo, &["cat-file", "--batch-check"], input.as_bytes())?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let mut sizes = HashMap::new();
+    for line in listing.lines() {
+        let mut fields = line.split(' ');
+        let (Some(object), Some(kind), Some(size)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        if kind != "blob" {
+            continue;
+        }
+        if let Ok(bytes) = size.parse() {
+            sizes.insert(object.to_string(), bytes);
+        }
+    }
+    Ok(entries
+        .into_iter()
+        .filter_map(|(path, object)| sizes.get(&object).map(|bytes| StagedFileSize { path, bytes: *bytes }))
+        .collect())
 }
 
 /// Replace a complete file selection with its directory only after checking

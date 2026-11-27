@@ -305,6 +305,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "lab_restore" => done_result(restore_repo(req(args, "name")?)),
         "workspace_status" => done_result(super::workspace_status(req(args, "path")?)),
         "workspace_status_paths" => done_result(super::workspace_status_paths(req(args, "path")?, req(args, "files")?)),
+        "staged_sizes" => done_result(super::staged_sizes(req(args, "path")?, req(args, "files")?)),
         "status_probe" => {
             let path: Option<String> = req(args, "path")?;
             let repo = super::repo_from(path)?;

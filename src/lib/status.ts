@@ -32,6 +32,12 @@ export type StatusSnapshot = {
   fingerprint?: StatusFingerprint | null;
 };
 
+/** Index blob size of one staged path, as returned by the `staged_sizes` command. */
+export type StagedFileSize = {
+  path: string;
+  bytes: number;
+};
+
 /** Match Rust's UTF-8 path order, including supplementary Unicode characters. */
 export function statusPathBefore(left: string, right: string) {
   const length = Math.min(left.length, right.length);
@@ -434,6 +440,10 @@ export type Settings = {
   recoveryNotice?: string;
   /** Draw the full conflicted file and every block in the changes pane. Off, because large files stall the window. */
   showConflictPreview: boolean;
+  /** Warn when the staged content of the next commit exceeds this many MiB. Zero turns the warning off. */
+  sizeWarningTotalMb: number;
+  /** Warn when one staged file exceeds this many MiB. Zero turns the warning off. */
+  sizeWarningFileMb: number;
 };
 
 export type ForkImport = {

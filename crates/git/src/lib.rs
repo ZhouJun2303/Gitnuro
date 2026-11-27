@@ -32,8 +32,8 @@ pub use change::{
     discard_lines, file_diff, file_diff_with, file_preview, index_preview, launch_diff_pair, launch_diff_tool,
     launch_editor, launch_folder_editor, launch_merge_tool, porcelain_z_paths, range_diff, resolve_conflict,
     compact_directory_paths, resolve_conflicts, revision_bytes, stage_all, stage_hunk, stage_line, stage_lines, stage_paths,
-    staged_diff, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
-    ConflictSides, ConflictView, DiffLine, DiffLineKind, FileDiff, FilePreview, LineEdit,
+    staged_diff, staged_sizes, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
+    ConflictSides, ConflictView, DiffLine, DiffLineKind, FileDiff, FilePreview, LineEdit, StagedFileSize,
 };
 pub use conflict_agent::{
     conflict_agent_plan, fakeignore_prompt, prompt_template, write_conflict_brief, ConflictAgentPlan,

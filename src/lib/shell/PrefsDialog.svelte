@@ -556,6 +556,49 @@
             </label>
           </div>
         </section>
+
+        <section class="pref-card">
+          <h3 class="pref-card-title">{shell.tr("dialog.prefSecSizeWarning")}</h3>
+          <div class="pref-card-body">
+            <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.sizeWarningTotal")}</span>
+              <span class="pref-control">
+                <input
+                  data-pref="size-warning-total"
+                  type="number"
+                  min="0"
+                  max="102400"
+                  step="1"
+                  value={shell.settings.sizeWarningTotalMb}
+                  onchange={(event) => {
+                    const value = Math.min(102400, Math.max(0, Math.round(event.currentTarget.valueAsNumber || 0)));
+                    shell.settings = { ...shell.settings, sizeWarningTotalMb: value };
+                    event.currentTarget.value = String(value);
+                  }}
+                />
+              </span>
+            </label>
+            <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.sizeWarningFile")}</span>
+              <span class="pref-control">
+                <input
+                  data-pref="size-warning-file"
+                  type="number"
+                  min="0"
+                  max="102400"
+                  step="1"
+                  value={shell.settings.sizeWarningFileMb}
+                  onchange={(event) => {
+                    const value = Math.min(102400, Math.max(0, Math.round(event.currentTarget.valueAsNumber || 0)));
+                    shell.settings = { ...shell.settings, sizeWarningFileMb: value };
+                    event.currentTarget.value = String(value);
+                  }}
+                />
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.sizeWarningHint")}</p>
+          </div>
+        </section>
       {:else if shell.prefTab === "ai"}
         <section class="pref-card">
           <h3 class="pref-card-title">{shell.tr("dialog.prefSecAiGenerate")}</h3>
