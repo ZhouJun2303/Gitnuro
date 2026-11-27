@@ -104,6 +104,46 @@ test("history graph frames match a complete build across merge boundaries", asyn
   expect(result.frame).toEqual(result.complete);
 });
 
+test("history graph draws a reused branch lane through the merge row", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const modulePath = "/src/lib/view.ts";
+    const { commitGraph, rowGraph } = await import(/* @vite-ignore */ modulePath);
+    const commits = [
+      { id: "tip", parents: ["merge", "side"] },
+      { id: "merge", parents: ["main", "side"] },
+      { id: "main", parents: ["root"] },
+      { id: "root", parents: [] },
+      { id: "side", parents: [] },
+    ];
+    const { rows } = commitGraph(commits);
+    const marks = rows.map((row: unknown[]) => rowGraph(row));
+    const ends = (mark: { lines: { d: string }[]; curves: { d: string }[] }) => {
+      const down: number[] = [];
+      const up: number[] = [];
+      for (const path of [...mark.lines, ...mark.curves]) {
+        const nums = (path.d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+        if (nums.length < 4) continue;
+        if (nums[1] === -1) up.push(nums[0]);
+        if (nums[nums.length - 1] === 29) down.push(nums[nums.length - 2]);
+      }
+      return { up, down };
+    };
+    const broken: string[] = [];
+    for (let index = 0; index + 1 < marks.length; index++) {
+      const next = ends(marks[index + 1]).up;
+      for (const x of ends(marks[index]).down) if (!next.includes(x)) broken.push(`${commits[index].id}:${x}`);
+    }
+    return {
+      broken,
+      lines: marks[1].lines.map((line: { d: string }) => line.d),
+      curves: marks[1].curves.map((curve: { d: string }) => curve.d),
+    };
+  });
+  expect(result.broken).toEqual([]);
+  expect(result.lines).toContain("M 18 -1 L 18 29");
+  expect(result.curves).toContain("M 6 14 C 6 22, 18 22, 18 29");
+});
+
 test("history fold skips linear ancestors and reuses merge analysis when toggled", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const modulePath = "/src/lib/view.ts";

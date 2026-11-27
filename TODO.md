@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 合并提交连到已有分支泳道时，补画该泳道穿过这一行的竖线，修掉提交图上下断线。实现见本条所在提交 `fix: 提交图在已有泳道上合入时补画竖线`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph draws a reused branch lane through the merge row`。
+
 - [x] Agent 桌面和终端 CLI 可以为同一个程序保存多个启动条目，分别指定参数、接口地址环境变量和密钥引用。集成设置直接显示检测到的路径。实现见本条所在提交 `feat: 支持 Agent 独立启动配置并显示实际路径`。回归见 `desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments` 和 `e2e/tool-detection.spec.ts` 的 `independent agent profiles show actual paths and launch with their own settings`，覆盖三套主题。
 
 - [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。

@@ -121,10 +121,12 @@ export function commitGraph(commits: { id: string; parents: string[] }[], resume
 
     const extraParents = parents.slice(1);
     const forkLanes: number[] = [];
+    const throughForkLanes = new Set<number>();
     for (const extra of extraParents) {
       const existing = columns.findIndex((id) => id === extra);
       if (existing >= 0 && existing !== lane) {
         forkLanes.push(existing);
+        throughForkLanes.add(existing);
         continue;
       }
       if (existing === lane) continue;
@@ -165,7 +167,7 @@ export function commitGraph(commits: { id: string; parents: string[] }[], resume
       } else if (forkLanes.includes(index)) {
         rowCells.push({
           color: index % laneColors.length,
-          role: "line-down",
+          role: throughForkLanes.has(index) ? "line" : "line-down",
           forkDelta: lane - index,
         });
       } else if (id) {
