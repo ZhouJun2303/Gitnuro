@@ -177,6 +177,29 @@ export const staged: FileChange[] = files([
   "tests/status.test.ts",
 ]);
 
+/** Sample committed sizes, so the staged header shows a total without a backend. */
+export const sampleStagedSizes: Record<string, number> = {
+  "src/lib/highlight.ts": 8_214,
+  "src/lib/i18n/zh.ts": 51_908,
+  "src/lib/clonePath.ts": 3_102,
+  "src/lib/layout.ts": 6_744,
+  "src/app.html": 1_286,
+  "src/app.css": 12_450,
+  "crates/git/src/lib.rs": 128_706,
+  "crates/git/src/write.rs": 84_215,
+  "crates/git/src/refs.rs": 19_308,
+  "crates/git/Cargo.toml": 1_024,
+  "src-tauri/Cargo.toml": 1_832,
+  "src-tauri/tauri.conf.json": 2_048,
+  "vite.config.ts": 1_512,
+  "tsconfig.json": 1_104,
+  "README.zh.md": 12_288,
+  "CHANGELOG.md": 34_816,
+  "LICENSE": 35_149,
+  "art/wordmark.svg": 10_240,
+  "tests/status.test.ts": 7_168,
+};
+
 export const commits: CommitRow[] = [
   {
     id: "e4c91a2",

@@ -5,6 +5,7 @@
   import SplitHandle from "../SplitHandle.svelte";
   import DiffPane from "./DiffPane.svelte";
   import { onVirtualScroll, syncVirtualScroll } from "../view";
+  import { formatBytes } from "../format";
   import type { Row, SearchKey, Side } from "./types";
   import type { CommitType } from "./commitMessage";
 
@@ -30,6 +31,19 @@
     setTop: (top: number) => { shell.combinedTop = top; },
   };
   let typeOpen = $state(false);
+  let sizeTipOpen = $state(false);
+  let sizeTip = $state<HTMLElement | null>(null);
+
+  function onWindowPointer(event: PointerEvent) {
+    if (!sizeTipOpen) return;
+    const target = event.target as Node | null;
+    if (target && (sizeTip?.contains(target) || (target instanceof Element && target.closest(".size-warn")))) return;
+    sizeTipOpen = false;
+  }
+
+  function onWindowKey(event: KeyboardEvent) {
+    if (event.key === "Escape") sizeTipOpen = false;
+  }
 
   function treeIndent(depth: number) {
     return `calc(8px + ${depth} * var(--changes-indent-ch, 0.8) * 1ch)`;
@@ -162,6 +176,10 @@
   }
 
   $effect(() => {
+    if (!shell.stagedSizeWarning) sizeTipOpen = false;
+  });
+
+  $effect(() => {
     if (shell.writeBlocked) typeOpen = false;
   });
 
@@ -175,6 +193,8 @@
     void side;
   });
 </script>
+
+<svelte:window onpointerdown={onWindowPointer} onkeydown={onWindowKey} />
 
 <section class="changes-column" style:width="{shell.changesWidth}px">
         {#if shell.fileLayout === "combined"}
@@ -369,14 +389,49 @@
 
 {#snippet stagedPane()}
       {@const stagedPicked = shell.pickedIn(shell.shownStaged)}
-      <div class="pane-head">
+      <div class="pane-head staged-head">
         <div class="pane-label">
           <span class="pane-title">{shell.tr("chrome.staged")}</span>
           <span class="count">{shell.staged.length}</span>
+          {#if shell.stagedSizeReport}
+            <span class="commit-size" class:over={!!shell.stagedSizeWarning} title={shell.tr("chrome.commitSize")}>{formatBytes(shell.stagedSizeReport.totalBytes, shell.activeLocale)}</span>
+          {:else if shell.staged.length > 0 && !shell.stagedSizeFailed}
+            <span class="commit-size pending" aria-hidden="true">…</span>
+          {/if}
+          {#if shell.stagedSizeWarning}
+            <button
+              class="size-warn"
+              type="button"
+              aria-label={shell.tr("chrome.commitSizeWarning")}
+              aria-controls="staged-size-tip"
+              aria-expanded={sizeTipOpen}
+              title={shell.tr("chrome.commitSizeWarning")}
+              onclick={() => (sizeTipOpen = !sizeTipOpen)}
+            >!</button>
+          {/if}
         </div>
         <div class="pane-tools">
           <button class="pane-chip" type="button" disabled={shell.stageDisabled || shell.staged.length === 0} onclick={() => shell.runChange("unstage_all")}>{shell.tr("chrome.unstageAll")}</button>
         </div>
+        {#if sizeTipOpen && shell.stagedSizeWarning}
+          {@const warning = shell.stagedSizeWarning}
+          <div class="size-tip" id="staged-size-tip" role="tooltip" bind:this={sizeTip}>
+            {#if warning.overTotal}
+              <p class="size-tip-line">{shell.tr("chrome.commitSizeTotalOver", { size: formatBytes(warning.report.totalBytes, shell.activeLocale), limit: formatBytes(warning.limits.totalBytes, shell.activeLocale) })}</p>
+            {/if}
+            {#if warning.files.length > 0}
+              <p class="size-tip-line">{shell.tr("chrome.commitSizeFileOver", { count: String(warning.files.length) })}</p>
+              <ul class="size-tip-files">
+                {#each warning.files.slice(0, 6) as file (file.path)}
+                  <li><span class="size-tip-path" title={file.path}>{file.path}</span><span class="size-tip-bytes">{formatBytes(file.bytes, shell.activeLocale)}</span></li>
+                {/each}
+              </ul>
+              {#if warning.files.length > 6}
+                <p class="size-tip-line">{shell.tr("chrome.commitSizeMore", { count: String(warning.files.length - 6) })}</p>
+              {/if}
+            {/if}
+          </div>
+        {/if}
       </div>
       {@render pickedActions("staged", [], stagedPicked)}
       {#if shell.shownStaged.length === 0}

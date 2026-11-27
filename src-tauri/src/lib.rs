@@ -386,6 +386,13 @@ fn workspace_status_paths(path: Option<String>, files: Vec<String>) -> Result<Ch
 }
 
 #[tauri::command]
+fn staged_sizes(path: Option<String>, files: Vec<String>) -> Result<Vec<awegit_git::StagedFileSize>, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    awegit_git::staged_sizes(&repo, &files).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn stage_all(path: Option<String>) -> Result<awegit_git::StatusSnapshot, String> {
     let peel = use_fakeignore();
     write_then_status(path, |repo| {
@@ -3376,6 +3383,7 @@ pub fn run() {
     let handler: std::sync::Arc<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = std::sync::Arc::new(tauri::generate_handler![
             workspace_status,
             workspace_status_paths,
+            staged_sizes,
             status_probe,
             load_status_cache,
             stage_all,

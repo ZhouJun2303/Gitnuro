@@ -49,6 +49,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "workspace_status",
             "workspace_status_paths",
+            "staged_sizes",
             "status_probe",
             "load_status_cache",
             "stage_all",
