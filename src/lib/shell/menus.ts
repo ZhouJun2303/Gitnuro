@@ -213,6 +213,14 @@ export function appearanceItems(shell: ShellState) {
     ];
   }
 
+export function fileItems(shell: ShellState) {
+    return [
+      { label: shell.tr("chrome.clone"), run: () => void shell.beginClone("clone") },
+      { label: shell.tr("chrome.open"), run: () => shell.beginOpen() },
+      { label: shell.tr("chrome.newRepo"), run: () => void shell.beginClone("init") },
+    ];
+  }
+
 export function repositoryItems(shell: ShellState) {
     const locked = shell.mode !== "live";
     return [
@@ -248,10 +256,6 @@ export function repositoryItems(shell: ShellState) {
       { label: shell.tr("menu.createBranch"), run: () => { shell.draft = ""; shell.draftExtra = ""; shell.dialog = "branch"; } },
       { label: shell.tr("menu.createTag"), run: () => { shell.draft = ""; shell.draftExtra = "HEAD"; shell.draftUser = ""; shell.dialog = "tag"; } },
       { label: shell.tr("chrome.repoSettings"), disabled: locked, run: () => shell.openRepoSettings() },
-      { sep: true, label: "" },
-      { label: shell.tr("chrome.clone"), run: () => void shell.beginClone("clone") },
-      { label: shell.tr("chrome.open"), run: () => shell.beginOpen() },
-      { label: shell.tr("chrome.newRepo"), run: () => void shell.beginClone("init") },
       { sep: true, label: "" },
       { label: shell.tr("chrome.terminal"), disabled: locked, run: () => void invoke("open_terminal", { path: shell.repoPath() }) },
       { label: shell.tr("worktree.manage"), disabled: locked, run: () => beginWorktree(shell, { kind: "manage" }) },
@@ -560,7 +564,7 @@ export function workspaceItems(shell: ShellState) {
       ...shell.settings.workspaces.map((item) => ({
         label: shell.workspaceName(item),
         checked: item.id === shell.settings.currentWorkspace,
-        disabled: shell.writeBlocked,
+        disabled: shell.switching,
         run: () => void shell.switchWorkspace(item.id),
       })),
       ...(shell.settings.workspaces.length > 0 ? [{ label: "", sep: true }] : []),

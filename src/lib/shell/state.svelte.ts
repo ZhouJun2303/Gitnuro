@@ -52,7 +52,7 @@ import {
     workspaceTabWidth,
     moveWorkspacePath,
   } from "../status";
-import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
+import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, toggleFold, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, laneTone, activeLaneColor, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, takeMergeSide, toggleMergeSide, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, pickHunk, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
@@ -3416,9 +3416,13 @@ export class ShellState {
 
 
 
+  rawError(error: unknown) {
+    return (error instanceof Error ? error.message : String(error)).trim();
+  }
+
   message(error: unknown) {
     if (isReadSuperseded(error)) return "";
-    const raw = (error instanceof Error ? error.message : String(error)).trim();
+    const raw = this.rawError(error);
     const coded = /^awegit:([a-z]+):(.*)$/i.exec(raw);
     if (coded) {
       const code = (coded[1] ?? "").toLowerCase();
@@ -3429,7 +3433,10 @@ export class ShellState {
     }
     if (/^could not start git/i.test(raw)) return this.tr("chrome.gitMissing");
     const open = /^could not open repository at (.+)$/i.exec(raw);
-    if (open) return this.tr("dialog.errorOpenRepo", { path: open[1] ?? "" });
+    if (open) {
+      const path = (open[1] ?? "").replace(/: missing$/i, "").trim();
+      return this.tr("dialog.errorOpenRepo", { path });
+    }
     if (/^not a git repository/i.test(raw)) return this.tr("dialog.errorNotRepo");
     return raw;
   }
@@ -3711,9 +3718,10 @@ export class ShellState {
       }
     } catch (error) {
       if (openGen === this.openGen && statusGen === this.statusGen && this.viewing(path)) {
+        const named = this.missingRepoPath(this.rawError(error));
         const text = this.message(error);
         this.actionError = text;
-        if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
+        if (named) await this.dropMissingRepo(path, text, named);
       }
     } finally {
       this.refreshing = false;
@@ -5992,17 +6000,17 @@ export class ShellState {
   }
 
   /** Show the missing-repository error, then drop that path. Open another tab when this one was on screen. */
-  async dropMissingRepo(path: string, text: string) {
+  async dropMissingRepo(path: string, text: string, named: string | null = null) {
     this.forgetRepo(path);
-    const named = this.missingRepoPath(text);
     if (named && !this.pathsMatch(named, path)) this.forgetRepo(named);
-    const viewingFailed = !this.snapshot || this.pathsMatch(this.snapshot.path, path);
+    const gone = (item: string) => this.pathsMatch(item, path) || (!!named && this.pathsMatch(item, named));
+    const viewingFailed = !this.snapshot || gone(this.snapshot.path);
     if (!viewingFailed) return;
     this.snapshot = null;
     this.refs = null;
     this.mode = "error";
     this.loadError = text;
-    const next = this.repos.find((item) => !this.pathsMatch(item, path));
+    const next = this.repos.find((item) => !gone(item));
     if (next) await this.openRepo(next);
   }
 
@@ -6327,13 +6335,14 @@ export class ShellState {
       this.armOpenExtras(path, gen);
     } catch (error) {
       if (gen !== this.openGen) return;
+      const named = this.missingRepoPath(this.rawError(error));
       const text = this.message(error);
       this.actionError = text;
       if (!this.snapshot) {
         this.mode = "error";
         this.loadError = text;
       }
-      if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
+      if (named) await this.dropMissingRepo(path, text, named);
     } finally {
       if (held) this.stopWork(stopAt);
       if (gen === this.openGen) {
@@ -6906,6 +6915,12 @@ export class ShellState {
 
   appearanceItems(): MenuItem[] {
     return appearanceItems(this);
+  }
+
+
+
+  fileItems(): MenuItem[] {
+    return fileItems(this);
   }
 
 

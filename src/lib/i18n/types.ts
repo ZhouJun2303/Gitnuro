@@ -50,6 +50,7 @@ export type Messages = {
     pop: string;
     flow: string;
     repository: string;
+    file: string;
     terminal: string;
     explorer: string;
     preferences: string;

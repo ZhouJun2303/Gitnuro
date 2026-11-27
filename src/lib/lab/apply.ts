@@ -335,6 +335,23 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.switchWorkspace(recentWorkspaceId);
     return;
   }
+  if (id === "missing-workspace") {
+    const layout = await invoke<{ full: string }>("lab_layout");
+    const missing = "D:\\MyGit\\TestNewR";
+    const live = layout.full;
+    shell.settings = {
+      ...shell.settings,
+      verticalTabs: false,
+      currentWorkspace: "lab-missing",
+      workspaces: [
+        { id: "lab-missing", name: "缺失", repositories: [missing, live], openTabs: [missing, live], selectedTab: 1, tabsSeeded: true },
+        { id: "lab-only-missing", name: "仅缺失", repositories: [missing], openTabs: [missing], selectedTab: 0, tabsSeeded: true },
+        { id: "lab-intact", name: "完好", repositories: [live], openTabs: [live], selectedTab: 0, tabsSeeded: true },
+      ],
+    };
+    shell.repos = [missing, live];
+    return;
+  }
   if (id === "workspace-tabs" || id === "workspace-tabs-many") {
     const layout = await invoke<{ full: string; even: string; ahead: string; behind: string; unity: string; recentList: string }>("lab_layout");
     shell.settings.verticalTabs = false;

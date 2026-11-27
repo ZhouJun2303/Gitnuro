@@ -260,6 +260,7 @@
 
 <p class="sr-only" role="status" aria-live="polite">{shell.floorNotice?.title ?? ""}</p>
   <nav class="menubar">
+    <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.fileItems())}>{shell.tr("chrome.file")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.viewItems())}>{shell.tr("chrome.view")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.repositoryItems())}>{shell.tr("chrome.repository")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.windowItems())}>{shell.tr("chrome.window")}</button>

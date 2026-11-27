@@ -126,6 +126,7 @@ export const en: Messages = {
     pop: "Pop",
     flow: "Git Flow",
     repository: "Repository",
+    file: "File",
     terminal: "Terminal",
     explorer: "Explorer",
     preferences: "Preferences",

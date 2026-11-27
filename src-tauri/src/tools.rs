@@ -65,23 +65,31 @@ struct TerminalCliPreset {
 
 /// Mainstream agent CLIs offered on a fresh install. The id stays stable
 /// across label and command edits, so detection results follow renames.
+/// CC Switch's terminal tools come first; commands AweGit already offered stay after them.
 const TERMINAL_CLI_PRESETS: &[TerminalCliPreset] = &[
     TerminalCliPreset { id: "claude", name: "Claude Code", command: "claude" },
     TerminalCliPreset { id: "codex", name: "OpenAI Codex", command: "codex" },
     TerminalCliPreset { id: "gemini", name: "Gemini CLI", command: "gemini" },
-    TerminalCliPreset { id: "cursor-agent", name: "Cursor Agent", command: "cursor-agent" },
-    TerminalCliPreset { id: "copilot", name: "GitHub Copilot", command: "copilot" },
-    TerminalCliPreset { id: "qwen", name: "Qwen Code", command: "qwen" },
-    TerminalCliPreset { id: "kimi", name: "Kimi CLI", command: "kimi" },
-    TerminalCliPreset { id: "aider", name: "Aider", command: "aider" },
+    TerminalCliPreset { id: "grok", name: "Grok Build", command: "grok" },
     TerminalCliPreset { id: "opencode", name: "OpenCode", command: "opencode" },
+    TerminalCliPreset { id: "openclaw", name: "OpenClaw", command: "openclaw" },
+    TerminalCliPreset { id: "hermes", name: "Hermes", command: "hermes" },
+    TerminalCliPreset { id: "pi", name: "Pi", command: "pi" },
+    TerminalCliPreset { id: "mcode", name: "MiniMax Code", command: "mcode" },
+    TerminalCliPreset { id: "kimi", name: "Kimi Code", command: "kimi" },
+    TerminalCliPreset { id: "dsh", name: "DeepSeek Harness", command: "dsh" },
+    TerminalCliPreset { id: "agy", name: "Antigravity CLI", command: "agy" },
+    TerminalCliPreset { id: "omp", name: "Oh My Pi", command: "omp" },
+    TerminalCliPreset { id: "copilot", name: "GitHub Copilot CLI", command: "copilot" },
+    TerminalCliPreset { id: "codebuddy", name: "CodeBuddy", command: "codebuddy" },
+    TerminalCliPreset { id: "cursor-agent", name: "Cursor Agent", command: "cursor-agent" },
+    TerminalCliPreset { id: "qwen", name: "Qwen Code", command: "qwen" },
+    TerminalCliPreset { id: "aider", name: "Aider", command: "aider" },
     TerminalCliPreset { id: "crush", name: "Crush", command: "crush" },
     TerminalCliPreset { id: "goose", name: "Goose", command: "goose" },
-    TerminalCliPreset { id: "grok", name: "Grok CLI", command: "grok" },
     TerminalCliPreset { id: "amp", name: "Amp", command: "amp" },
     TerminalCliPreset { id: "droid", name: "Factory Droid", command: "droid" },
     TerminalCliPreset { id: "auggie", name: "Auggie", command: "auggie" },
-    TerminalCliPreset { id: "codebuddy", name: "CodeBuddy", command: "codebuddy" },
     TerminalCliPreset { id: "iflow", name: "iFlow CLI", command: "iflow" },
 ];
 
@@ -109,6 +117,34 @@ pub fn terminal_clis_from_json(value: Value) -> Vec<TerminalCli> {
         }
     }
     clis
+}
+
+/// One-shot for settings written before schema 3. A non-empty list gains any
+/// preset that is missing, and an untouched preset label picks up the current
+/// name. An explicit empty list stays empty.
+pub fn adopt_terminal_cli_presets(clis: &mut Vec<TerminalCli>) {
+    if clis.is_empty() {
+        return;
+    }
+    const RENAMES: &[(&str, &str, &str, &str)] = &[
+        ("grok", "Grok CLI", "grok", "Grok Build"),
+        ("kimi", "Kimi CLI", "kimi", "Kimi Code"),
+        ("copilot", "GitHub Copilot", "copilot", "GitHub Copilot CLI"),
+    ];
+    for cli in clis.iter_mut() {
+        let Some((_, old_name, command, new_name)) = RENAMES.iter().copied().find(|(id, _, _, _)| *id == cli.id) else {
+            continue;
+        };
+        if cli.name == old_name && cli.path.trim() == command {
+            cli.name = new_name.into();
+        }
+    }
+    for preset in TERMINAL_CLI_PRESETS {
+        if clis.iter().any(|cli| cli.id == preset.id) {
+            continue;
+        }
+        clis.push(TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into() });
+    }
 }
 
 impl TerminalCli {

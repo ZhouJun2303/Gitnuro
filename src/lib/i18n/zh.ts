@@ -127,6 +127,7 @@ export const zh: Messages = {
     pop: "弹出",
     flow: "Git Flow",
     repository: "仓库",
+    file: "文件",
     terminal: "终端",
     explorer: "资源管理器",
     preferences: "偏好设置",

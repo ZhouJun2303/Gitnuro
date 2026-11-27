@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 /// On-disk shape of `settings.json`. Bump this when a migration has to rewrite fields.
 /// Schema 2 stores terminal CLIs as objects; schema 1 files carried bare names.
-pub const SETTINGS_SCHEMA: u32 = 2;
+/// Schema 3 adds the CC Switch CLIs once to a non-empty list.
+pub const SETTINGS_SCHEMA: u32 = 3;
 
 fn schema_current() -> u32 {
     SETTINGS_SCHEMA
@@ -927,6 +928,9 @@ fn read_stored(path: &Path) -> Result<StoredFile, ReadIssue> {
         return Err(ReadIssue::Newer(schema));
     }
     let mut settings: Settings = serde_json::from_value(value).map_err(|_| ReadIssue::Corrupt)?;
+    if schema < 3 {
+        crate::tools::adopt_terminal_cli_presets(&mut settings.terminal_clis);
+    }
     let migrated = (schema as u32) < SETTINGS_SCHEMA;
     settings.schema = SETTINGS_SCHEMA;
     Ok(StoredFile { settings, migrated })
@@ -2247,6 +2251,73 @@ mod tests {
         let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dir.path).unwrap()).unwrap();
         assert_eq!(disk["schema"], SETTINGS_SCHEMA as u64);
         assert!(disk["terminalClis"][0].is_object(), "{disk}");
+    }
+
+    #[test]
+    fn settings_schema_3_adds_ccswitch_clis_once_and_keeps_an_empty_list() {
+        let dir = TempSettings::new();
+        std::fs::write(
+            &dir.path,
+            r#"{"schema":2,"terminalClis":[
+                {"id":"grok","name":"My Grok","path":"grok"},
+                {"id":"kimi","name":"Kimi CLI","path":"kimi"},
+                {"id":"copilot","name":"GitHub Copilot","path":"copilot"},
+                {"id":"mine","name":"Mine","path":"C:/tools/mine.exe"}
+            ]}"#,
+        )
+        .unwrap();
+        let loaded = load_at(&dir.path).unwrap();
+        assert_eq!(loaded.schema, SETTINGS_SCHEMA);
+        let presets = crate::tools::default_terminal_clis();
+        let mut expected = vec!["grok".to_string(), "kimi".into(), "copilot".into(), "mine".into()];
+        for preset in &presets {
+            if !expected.iter().any(|id| id == &preset.id) {
+                expected.push(preset.id.clone());
+            }
+        }
+        let ids: Vec<_> = loaded.terminal_clis.iter().map(|cli| cli.id.clone()).collect();
+        assert_eq!(ids, expected);
+        let name = |id: &str| loaded.terminal_clis.iter().find(|cli| cli.id == id).unwrap().name.as_str();
+        assert_eq!(name("grok"), "My Grok");
+        assert_eq!(name("kimi"), "Kimi Code");
+        assert_eq!(name("copilot"), "GitHub Copilot CLI");
+        assert_eq!(name("mine"), "Mine");
+        assert_eq!(name("openclaw"), "OpenClaw");
+        assert_eq!(name("hermes"), "Hermes");
+        assert_eq!(name("pi"), "Pi");
+        assert_eq!(name("mcode"), "MiniMax Code");
+        assert_eq!(name("dsh"), "DeepSeek Harness");
+        assert_eq!(name("agy"), "Antigravity CLI");
+        assert_eq!(name("omp"), "Oh My Pi");
+        let again = load_at(&dir.path).unwrap();
+        assert_eq!(again.terminal_clis.len(), loaded.terminal_clis.len());
+        assert_eq!(again.terminal_clis.iter().filter(|cli| cli.id == "openclaw").count(), 1);
+
+        let renamed = TempSettings::new();
+        std::fs::write(
+            &renamed.path,
+            r#"{"schema":2,"terminalClis":[
+                {"id":"grok","name":"Grok CLI","path":"grok"},
+                {"id":"kimi","name":"Kimi CLI","path":"C:/kimi.exe"}
+            ]}"#,
+        )
+        .unwrap();
+        let renamed_loaded = load_at(&renamed.path).unwrap();
+        assert_eq!(renamed_loaded.terminal_clis.iter().find(|cli| cli.id == "grok").unwrap().name, "Grok Build");
+        assert_eq!(renamed_loaded.terminal_clis.iter().find(|cli| cli.id == "kimi").unwrap().name, "Kimi CLI");
+
+        let empty = TempSettings::new();
+        std::fs::write(&empty.path, r#"{"schema":2,"terminalClis":[]}"#).unwrap();
+        let cleared = load_at(&empty.path).unwrap();
+        assert!(cleared.terminal_clis.is_empty());
+        assert_eq!(cleared.schema, SETTINGS_SCHEMA);
+        assert!(load_at(&empty.path).unwrap().terminal_clis.is_empty());
+
+        let kept = TempSettings::new();
+        std::fs::write(&kept.path, r#"{"schema":3,"terminalClis":[{"id":"mine","name":"Mine","path":"mine"}]}"#).unwrap();
+        let kept_loaded = load_at(&kept.path).unwrap();
+        assert_eq!(kept_loaded.terminal_clis.len(), 1);
+        assert_eq!(kept_loaded.terminal_clis[0].id, "mine");
     }
 
     #[test]

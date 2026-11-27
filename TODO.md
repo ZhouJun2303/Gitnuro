@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 打开已经不存在的仓库时卸掉该路径，错误文案不再带上 `: missing`，工作区菜单在错误页仍可切换。克隆、打开、新建仓库移到单独的「文件」菜单。终端 CLI 补上 CC Switch 的 OpenClaw、Hermes、Pi、MiniMax Code、DeepSeek Harness、Antigravity CLI、Oh My Pi，并把 Grok、Kimi、Copilot 的显示名对齐；设置 schema 升到 3，只给非空列表补一次，清空后的列表保持空白。实现见本条所在提交 `fix: 缺失仓库可切换工作区，文件菜单独立，并补上主流 CLI`。回归见 `settings_schema_3_adds_ccswitch_clis_once_and_keeps_an_empty_list` 及 `e2e/missing-workspace.spec.ts`，覆盖三套主题。
+
 - [x] 项目标签和工作树右键增加 AgentGUI，只列出偏好设置里检测到的 Agent 桌面，并用仓库目录打开。实现见本条所在提交 `feat: 项目菜单接入已检测到的 Agent 桌面`。回归见 `agent_desktop_urls_encode_query_paths_and_keep_file_slashes`、`agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol`、`settings_missing_agent_desktops_use_presets_without_a_schema_bump` 及 `e2e/tool-detection.spec.ts` 的 AgentGUI 用例，覆盖三套主题。
 
 - [x] 侧栏可编辑远端 Fetch 和 Push refspec。历史可导出单提交或包含首尾的提交范围。仓库菜单可从文件或粘贴文本导入补丁，应用到工作区和索引，或按邮件补丁重建提交。推送可多选分支或标签，并为选定分支设置上游。实现见本条所在提交 `feat: 支持远端 refspec、补丁导入导出和批量推送`。回归见 `crates/git/tests/refspecs_and_patches.rs`、`e2e/refspecs-and-patches.spec.ts` 和 `e2e/patch-preview.spec.ts`。
