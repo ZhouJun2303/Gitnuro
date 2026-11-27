@@ -3108,7 +3108,11 @@ fn encode_query(text: &str) -> String {
 }
 
 #[tauri::command]
-fn suggest_commit_message(path: Option<String>, style: Option<String>) -> Result<ai::Suggestion, String> {
+fn suggest_commit_message(
+    path: Option<String>,
+    style: Option<String>,
+    reasoning_effort: Option<settings::ReasoningEffort>,
+) -> Result<ai::Suggestion, String> {
     let repo = repo_from(path)?;
     let mut values = settings::load()?;
     if let Some(style) = style.as_deref().map(str::trim).filter(|style| !style.is_empty()) {
@@ -3120,7 +3124,11 @@ fn suggest_commit_message(path: Option<String>, style: Option<String>) -> Result
             };
         }
     }
-    http::with_net(http::NetOptions::from_settings(&values), || ai::suggest(&repo, &values))
+    if let Some(effort) = reasoning_effort {
+        values.ai_reasoning_effort = effort;
+    }
+    let options = http::NetOptions { timeout_secs: 90, ..http::NetOptions::from_settings(&values) };
+    http::with_net(options, || ai::suggest(&repo, &values))
 }
 
 #[tauri::command]

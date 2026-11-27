@@ -9,6 +9,9 @@
   import type { CommitType } from "./commitMessage";
 
   const shell = getShell();
+  const suggestStyle = $derived(shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort"));
+  const suggestHint = $derived(shell.aiPending ? shell.tr("chrome.suggestGenerating")
+    : shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: suggestStyle }));
   const pickedPaths = $derived(new Set(shell.picked));
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const onStagedScroll = onVirtualScroll((top) => (shell.stagedTop = top));
@@ -264,14 +267,15 @@
               class="suggest-message"
               class:long={shell.settings.aiPromptStyle === "long"}
               type="button"
-              title={shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}
-              aria-label={shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}
-              disabled={shell.aiPending || shell.staged.length === 0}
+              title={suggestHint}
+              aria-label={suggestHint}
+              aria-busy={shell.aiPending}
+              disabled={shell.writeBlocked || shell.aiPending || shell.staged.length === 0}
               onclick={() => void shell.suggestMessage()}
               oncontextmenu={(event) => shell.togglePromptStyle(event)}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.15 5.7 13.8 6.9 9.15 8.05 8 12.7 6.85 8.05 2.2 6.9l4.65-1.2z"/></svg>
-              <span>{shell.tr("chrome.suggestGenerate", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}</span>
+              <span>{shell.aiPending ? shell.tr("chrome.suggestGenerating") : shell.tr("chrome.suggestGenerate", { style: suggestStyle })}</span>
             </button>
           </div>
           {#if shell.progress && shell.actionError}

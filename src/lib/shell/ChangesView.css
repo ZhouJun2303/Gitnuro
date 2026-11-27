@@ -493,7 +493,7 @@ textarea:focus,
     border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   }
 
-.suggest-message:disabled { opacity: 0.4; }
+.suggest-message:disabled:not([aria-busy="true"]) { opacity: 0.4; }
 
 .summary-input.warn { color: var(--modified); }
 

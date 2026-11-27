@@ -341,6 +341,7 @@ export class ShellState {
     aiMaxChars: 12000,
     aiPrompt: "",
     aiPromptStyle: "short",
+    aiReasoningEffort: "medium",
     aiTemperature: 0,
     logDirectory: "",
     recent: [],
@@ -1806,7 +1807,7 @@ export class ShellState {
   writeBlocked = $derived(this.switching || this.mode !== "live");
   commitPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "commit_changes" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   flowPending = $derived(this.writeBlocked || this.operationTasks.some((task) => !taskDone(task) && ["merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "abort", "continue", "skip", "bisect"].includes(task.action) && this.jobKey(task.path) === this.jobKey(this.repoPath())));
-  aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
+  aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message"));
 
   pendingPaths = $derived.by(() => {
     const exact = new Set<string>();
@@ -1867,7 +1868,7 @@ export class ShellState {
       remove_index_lock: "menu.delete", remove_stale_lock: "menu.delete", write_ssh_config: "chrome.sshConfig", read_ssh_config: "chrome.sshConfig",
       commit_changes: "chrome.commit", stage_path: "chrome.stagePending", stage_all: "chrome.stagePending",
       unstage_path: "chrome.unstagePending", unstage_all: "chrome.unstagePending",
-      suggest_commit_message: "chrome.reading", review_branch: "menu.review",
+      suggest_commit_message: "chrome.suggestGenerating", review_branch: "menu.review",
       browser_login: "dialog.accountsBrowserWait", test_account: "dialog.accountsTesting", sync_accounts: "dialog.accountsSync",
       scan_repositories: "chrome.reading", repository_inspection: "menu.repoInfo", launch_tool: "menu.externalDiff",
       check_for_update: "chrome.checkUpdate", download_update: "dialog.update", download_font: "dialog.fontDownloading",

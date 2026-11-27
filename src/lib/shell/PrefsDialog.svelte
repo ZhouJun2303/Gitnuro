@@ -506,6 +506,16 @@
               </span>
             </label>
             <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.aiReasoningEffort")}</span>
+              <span class="pref-control">
+                <select data-ai-field="reasoningEffort" bind:value={shell.settings.aiReasoningEffort}>
+                  <option value="low">{shell.tr("dialog.aiReasoningLow")}</option>
+                  <option value="medium">{shell.tr("dialog.aiReasoningMedium")}</option>
+                  <option value="high">{shell.tr("dialog.aiReasoningHigh")}</option>
+                </select>
+              </span>
+            </label>
+            <label class="pref-row">
               <span class="pref-label">{shell.tr("dialog.aiMaxChars")}</span>
               <span class="pref-control"><input type="number" bind:value={shell.settings.aiMaxChars} /></span>
             </label>

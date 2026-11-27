@@ -13,6 +13,16 @@ fn schema_current() -> u32 {
     SETTINGS_SCHEMA
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Low,
+    High,
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -162,6 +172,8 @@ pub struct Settings {
     /// `short` or `long`. Empty and anything else mean the short prompt.
     #[serde(default = "prompt_style")]
     pub ai_prompt_style: String,
+    #[serde(default)]
+    pub ai_reasoning_effort: ReasoningEffort,
     #[serde(default)]
     pub ai_temperature: f32,
     #[serde(default)]
@@ -687,6 +699,7 @@ impl Default for Settings {
             ai_max_chars: ai_max(),
             ai_prompt: String::new(),
             ai_prompt_style: prompt_style(),
+            ai_reasoning_effort: ReasoningEffort::default(),
             ai_temperature: 0.0,
             log_directory: String::new(),
             recent: Vec::new(),
@@ -1843,6 +1856,20 @@ mod tests {
     fn missing_ai_language_defaults_to_chinese() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.ai_language, "zh");
+    }
+
+    #[test]
+    fn ai_reasoning_effort_defaults_to_medium_and_round_trips() {
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.ai_reasoning_effort, ReasoningEffort::Medium);
+        assert_eq!(Settings::default().ai_reasoning_effort, ReasoningEffort::Medium);
+        for (value, effort) in [("low", ReasoningEffort::Low), ("medium", ReasoningEffort::Medium), ("high", ReasoningEffort::High)] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({ "aiReasoningEffort": value })).unwrap();
+            assert_eq!(settings.ai_reasoning_effort, effort);
+            assert_eq!(serde_json::to_value(settings).unwrap()["aiReasoningEffort"], value);
+        }
+        let unknown: Settings = serde_json::from_str(r#"{"aiReasoningEffort":"unknown"}"#).unwrap();
+        assert_eq!(unknown.ai_reasoning_effort, ReasoningEffort::Medium);
     }
 
     #[test]

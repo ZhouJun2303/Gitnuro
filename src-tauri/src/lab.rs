@@ -407,10 +407,13 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             let file = lab_root()?.join("repos").join("full").join("README.md");
             done(file.exists().then(|| file.display().to_string()))
         }
-        "suggest_commit_message" => done(crate::ai::Suggestion {
-            summary: "lab: describe the staged change".into(),
-            description: "实验室生成的提交说明。".into(),
-        }),
+        "suggest_commit_message" => {
+            let style: Option<String> = req(args, "style")?;
+            done(crate::ai::Suggestion {
+                summary: "fix: 更新实验室场景".into(),
+                description: if style.as_deref() == Some("long") { "实验室生成的提交说明。".into() } else { String::new() },
+            })
+        }
         "test_ai_endpoint" => done(1_u32),
         "list_ai_models" => done(vec!["lab-model".to_string()]),
         "file_preview" => done_result(super::file_preview(req(args, "path")?, req(args, "file")?, req(args, "staged")?)),

@@ -310,6 +310,7 @@ export type Settings = {
   aiMaxChars: number;
   aiPrompt: string;
   aiPromptStyle: string;
+  aiReasoningEffort: "low" | "medium" | "high";
   aiTemperature: number;
   logDirectory: string;
   recent: string[];

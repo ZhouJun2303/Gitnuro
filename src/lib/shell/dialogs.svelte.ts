@@ -932,6 +932,7 @@ function explainSuggest(shell: ShellState, error: unknown) {
     if (text.startsWith("Set an API base URL")) return shell.tr("chrome.suggestNeedUrl");
     if (text.startsWith("The model returned an empty")) return shell.tr("chrome.suggestEmpty");
     if (text.startsWith("The model did not reply in")) return shell.tr("chrome.suggestLanguage");
+    if (text.startsWith("The staged changes changed during generation")) return shell.tr("chrome.suggestStagedChanged");
     if (text.startsWith("The model reply does not match")) {
       const detail = text.slice("The model reply does not match the commit format:".length).trim();
       const reason = shell.tr("chrome.suggestFormat");
@@ -1004,7 +1005,7 @@ async function openAiSettings(shell: ShellState, field: "enabled" | "baseUrl" | 
 
 export async function suggestMessage(shell: ShellState) {
     const path = shell.repoPath();
-    if (shell.aiPending) return;
+    if (shell.aiPending || shell.switching) return;
     shell.actionError = null;
     if (shell.mode !== "live" || !path) {
       shell.actionError = shell.tr("chrome.suggestNeedRepo");
@@ -1023,12 +1024,13 @@ export async function suggestMessage(shell: ShellState) {
       return;
     }
     const style = shell.settings.aiPromptStyle === "long" ? "long" : "short";
-    const styleName = shell.tr(style === "long" ? "chrome.promptLong" : "chrome.promptShort");
-    const input = { summary: shell.summary, description: shell.description, commitType: shell.commitType, generation: shell.statusGen, openGen: shell.openGen };
-    const current = () => shell.viewing(path) && shell.openGen === input.openGen && shell.statusGen === input.generation
+    const reasoningEffort = shell.settings.aiReasoningEffort;
+    const input = { summary: shell.summary, description: shell.description, commitType: shell.commitType, openGen: shell.openGen };
+    // The backend verifies the staged diff. A refresh alone cannot invalidate the reply.
+    const current = () => shell.viewing(path) && shell.openGen === input.openGen
       && shell.summary === input.summary && shell.description === input.description && shell.commitType === input.commitType;
     try {
-      const value = await invoke<Suggestion>("suggest_commit_message", { path, style });
+      const value = await invoke<Suggestion>("suggest_commit_message", { path, style, reasoningEffort });
       if (current()) {
         shell.applySubject(value.summary);
         shell.description = withoutRepeatedSubject(value.description, shell.commitType, shell.summary);

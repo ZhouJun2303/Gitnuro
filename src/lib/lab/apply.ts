@@ -206,6 +206,7 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings.aiEnabled = id !== "suggest-disabled";
     shell.settings.aiBaseUrl = id === "suggest-no-url" ? "" : "https://example.invalid/v1";
     shell.settings.aiApiKey = "";
+    if (id === "suggest-commit-message") shell.settings.aiPromptStyle = "long";
     return;
   }
   if (id === "changes-combined") {

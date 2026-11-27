@@ -129,6 +129,7 @@ export type Messages = {
     skipHooks: string;
     suggestGenerate: string;
     suggestTitle: string;
+    suggestGenerating: string;
     promptShort: string;
     promptLong: string;
     suggestNeedStaged: string;
@@ -139,6 +140,7 @@ export type Messages = {
     suggestEmpty: string;
     suggestLanguage: string;
     suggestFormat: string;
+    suggestStagedChanged: string;
     commitAndPush: string;
     commit: string;
     working: string;
@@ -1180,6 +1182,10 @@ export type Messages = {
     aiEnabled: string;
     aiLanguage: string;
     aiMaxChars: string;
+    aiReasoningEffort: string;
+    aiReasoningLow: string;
+    aiReasoningMedium: string;
+    aiReasoningHigh: string;
     aiTemperature: string;
     authorPlaceholder: string;
     logDirectory: string;

@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 等待 AI 生成时禁用生成入口，普通工作区刷新后仍会填入提交说明，暂存内容变化时提示重新生成。偏好设置支持低、中等、高推理强度，默认中等。修复见本条所在提交 `fix: 修复 AI 提交说明回填并配置推理强度`。回归见 `e2e/ai-commit-message.spec.ts`、`ai_reasoning_effort_defaults_to_medium_and_round_trips`、`suggestion_sends_selected_effort_to_the_responses_endpoint`、`suggestion_retries_if_the_endpoint_rejects_reasoning_effort` 和 `suggestion_rejects_a_diff_that_changed_while_the_model_was_replying`。
+
 - [x] 切回大仓库先发布可操作的缓存，有完整路径批次时先刷新这些行，再全仓核对。暂存完成后保留用户在等待期间重新选中的文件。Fetch 只新增无关引用时复用当前分支的历史行。普通 Push 联系真实远端，推送和「推到其他分支」支持自定义目标。修复见本条所在提交 `perf: 优化工作区刷新并完善推送目标`。回归见 `worktree_rules_and_large_batches_request_full_status`、`push_checks_the_live_remote_when_a_tracking_ref_matches`、`push_with_no_new_commit_reports_an_unreachable_remote`、`push_ref_can_address_a_full_remote_ref`，以及 `e2e/status-switch.spec.ts`、`e2e/stage-queue.spec.ts`、`e2e/operation-performance.spec.ts`、`e2e/sync-toolbar.spec.ts` 的相关三主题用例。 [分项实测](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 - [x] 首次访问仓库先画可选中的提交行，稍后补推送状态。标签保留嵌套名和日期顺序，同名分支与标签按完整引用定位。已获取上游的普通快进拉取直接保留无交集的本地改动。推拉进度按任务发布，及时显示传输结束及后续核验。进度条使用纯色填充，减少 WebView2 长帧。本条所在提交 `perf: 加速仓库首屏与推拉流程`。回归见 `deferred_remote_marks_match_the_complete_history`、`tags_use_their_own_names_and_annotated_checkout_peels_to_the_commit`、`previously_fetched_fast_forward_keeps_disjoint_staged_and_unstaged_edits`、`sends_transfer_completion_before_git_closes_stderr`、`e2e/status-switch.spec.ts` 和 `e2e/operation-progress.spec.ts`。 [桌面复测](dev-docs/fork-client-comparison.md#2026-11-27-awegit-移植复测对照-6971d2a4)。
