@@ -139,6 +139,7 @@ function sameCommitRow(left: CommitRow, right: CommitRow): boolean {
     left.email === right.email &&
     left.unpushed === right.unpushed &&
     left.remoteOnly === right.remoteOnly &&
+    left.remoteMarksPending === right.remoteMarksPending &&
     sameStrings(left.parents, right.parents) &&
     sameStrings(left.refs, right.refs)
   );
@@ -2789,7 +2790,7 @@ export class ShellState {
         ...(this.refs?.tags ?? []).map((tag) => ({
           label: tag.name,
           group: this.tr("chrome.groupTag"),
-          run: () => void this.mutate({ action: "checkout", name: tag.name }),
+          run: () => void this.mutate({ action: "checkout", name: `refs/tags/${tag.name}` }),
         })),
         ...(this.refs?.remotes ?? []).map((remote) => ({
           label: remote.name,

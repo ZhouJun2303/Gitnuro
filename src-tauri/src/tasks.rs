@@ -80,13 +80,6 @@ pub fn install(app: tauri::AppHandle) { let _ = APP.set(app); install_progress()
 
 pub fn install_progress() {
     awegit_git::set_progress(|path, percent| {
-        let key = awegit_git::repo_key(Path::new(path));
-        let id = {
-            let registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
-            registry.tasks.values().find(|task| matches!(task.snapshot.state.as_str(), "running" | "cancelling")
-                && awegit_git::repo_key(Path::new(&task.snapshot.path)) == key).map(|task| task.snapshot.id.clone())
-        };
-        if let Some(id) = id { update_progress(&id, |progress| progress.transfer(percent)); }
         if let Some(app) = APP.get() { let _ = app.emit("git-progress", super::GitProgress { path: path.into(), percent }); }
     });
 }
@@ -358,8 +351,12 @@ pub fn run<T>(id: &str, body: impl FnOnce() -> Result<T, String>, outcome: impl 
     update_progress(id, Progress::prepared);
     let task_id = id.to_string();
     let observer = Arc::new(move |event: awegit_git::flow::Event| observe(&task_id, &event));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| awegit_git::flow::observe(observer, || awegit_git::with_cancellation(token.clone(), body))))
-        .unwrap_or_else(|_| Err("Task stopped unexpectedly".into()));
+    let task_id = id.to_string();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        awegit_git::with_transfer_progress(move |_, percent| update_progress(&task_id, |progress| progress.transfer(percent)), || {
+            awegit_git::flow::observe(observer, || awegit_git::with_cancellation(token, body))
+        })
+    })).unwrap_or_else(|_| Err("Task stopped unexpectedly".into()));
     let state = match &result {
         Ok(value) => outcome(value),
         Err(error) if error.starts_with("awegit:cancelled:") => "cancelled",
@@ -409,7 +406,8 @@ pub fn verifying() {
     let Some(id) = CURRENT.with(|current| current.borrow().clone()) else { return };
     let mut registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
     let Some(task) = registry.tasks.get_mut(&id) else { return };
-    if task.verifying.is_none() { task.verifying = Some(Instant::now()); }
+    if task.verifying.is_some() { return; }
+    task.verifying = Some(Instant::now());
     task.progress.verifying();
     task.snapshot.percent = task.progress.percent;
     task.snapshot.phase = task.progress.phase.into();

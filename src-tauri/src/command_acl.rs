@@ -31,14 +31,16 @@ fn main_window_can_invoke_registered_commands() {
 fn scoped_status_reads_are_allowed_only_in_repository_windows() {
     let mut context = context();
     let acl = context.runtime_authority_mut();
-    for window in ["main", "desk", "merge", "blame", "history", "blob"] {
-        assert!(acl.resolve_access("workspace_status_paths", window, window, &Origin::Local).is_some(), "{window}");
-    }
-    for window in ["flow-test", "unrelated"] {
-        assert!(acl.resolve_access("workspace_status_paths", window, window, &Origin::Local).is_none(), "{window}");
-    }
     let remote = Origin::Remote { url: "https://example.com".parse().unwrap() };
-    assert!(acl.resolve_access("workspace_status_paths", "main", "main", &remote).is_none());
+    for command in ["workspace_status_paths", "commit_remote_marks"] {
+        for window in ["main", "desk", "merge", "blame", "history", "blob"] {
+            assert!(acl.resolve_access(command, window, window, &Origin::Local).is_some(), "{command} in {window}");
+        }
+        for window in ["flow-test", "unrelated"] {
+            assert!(acl.resolve_access(command, window, window, &Origin::Local).is_none(), "{command} in {window}");
+        }
+        assert!(acl.resolve_access(command, "main", "main", &remote).is_none());
+    }
 }
 
 #[test]

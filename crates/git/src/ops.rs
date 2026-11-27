@@ -937,6 +937,11 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
         } => stash_paths(repo, &files, &message, include_untracked),
         Mutation::Checkout { name } => {
             check_rev(&name)?;
+            if name.starts_with("refs/tags/") {
+                return with_autostash(repo, &format!("checkout {name}"), || {
+                    run(repo, &["checkout", "--detach", &name, "--"]).map(|_| ())
+                });
+            }
             // Only a proven local branch enters the carry path; guessing remote
             // branches and detached revisions retain native checkout semantics.
             let target = local_checkout_target(repo, &name);
@@ -1307,7 +1312,7 @@ fn pull_autostashed(repo: &Path, rebase: bool, explicit: Option<(&str, &str)>) -
             if explicit.is_some() { args.extend([prepared.remote.as_str(), prepared.remote_branch.as_str()]); }
             surface(run(repo, &args).map(|_| ()))?;
         }
-        if let Some(target) = prepared.target(repo) {
+        if let Some((target, forward)) = prepared.target(repo) {
             if target == prepared.head {
                 crate::flow::emit(crate::flow::Event {
                     key: "pull-up-to-date".into(), kind: "integration".into(), state: "completed".into(),
@@ -1315,7 +1320,7 @@ fn pull_autostashed(repo: &Path, rebase: bool, explicit: Option<(&str, &str)>) -
                 });
                 return Ok(());
             }
-            if is_ancestor(repo, &prepared.head, &target) {
+            if forward || is_ancestor(repo, &prepared.head, &target) {
                 return with_tree_autostash(repo, &label, Some(&target), || {
                     let _phase = crate::timing_phase("pull-integrate");
                     surface(with_editor_mode(repo, &["merge", "--ff-only", "--no-autostash", &target],

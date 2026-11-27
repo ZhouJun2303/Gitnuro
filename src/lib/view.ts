@@ -485,6 +485,7 @@ export function sameHistory(left: CommitRow[], right: CommitRow[]) {
     if (a.id !== b.id || a.shortId !== b.shortId || a.summary !== b.summary
       || a.author !== b.author || a.email !== b.email || a.at !== b.at || a.when !== b.when
       || a.lane !== b.lane || a.unpushed !== b.unpushed || a.remoteOnly !== b.remoteOnly
+      || a.remoteMarksPending !== b.remoteMarksPending
       || a.parents.length !== b.parents.length || a.refs.length !== b.refs.length
       || a.parents.some((parent, at) => parent !== b.parents[at])
       || a.refs.some((ref, at) => ref !== b.refs[at])) return false;

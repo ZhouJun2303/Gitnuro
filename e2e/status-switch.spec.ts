@@ -2,6 +2,35 @@ import { expect, test } from "@playwright/test";
 import { openLabScene, pinLabSettings } from "./helpers";
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`${theme} paints selectable history before remote marks and updates the same row`, async ({ page }) => {
+    let releaseMarks!: () => void;
+    const pending = new Promise<void>((resolve) => { releaseMarks = resolve; });
+    let firstId = "";
+    await pinLabSettings(page, { theme, fetchAutomatically: false, statusInterval: 0 });
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "commit_remote_marks") return route.fallback();
+      firstId = args.ids[0];
+      await pending;
+      await route.fulfill({ json: { ok: true, value: { unpushed: [firstId], remoteOnly: [] } } });
+    });
+    try {
+      await page.goto(`/?scene=clean&theme=${theme}`, { waitUntil: "domcontentloaded" });
+      await page.locator('.sidebar [data-section="history"]').click();
+      await expect.poll(() => firstId).not.toBe("");
+      const commit = page.locator(`.commit-row[data-commit-id="${firstId}"]`);
+      await expect(commit).toBeVisible();
+      await expect(commit).not.toHaveClass(/\b(unpushed|pushed|remote-only)\b/);
+      await commit.click();
+      await expect(commit).toHaveAttribute("aria-pressed", "true");
+      releaseMarks();
+      await expect(commit).toHaveClass(/\bunpushed\b/);
+      await expect(commit).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      releaseMarks();
+    }
+  });
+
   test(`${theme} reads and selects history while the initial file status and refs are pending`, async ({ page }) => {
     let finishStatus!: () => void;
     const gate = new Promise<void>((resolve) => { finishStatus = resolve; });

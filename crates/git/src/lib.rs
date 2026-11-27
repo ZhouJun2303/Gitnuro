@@ -22,7 +22,7 @@ pub mod worktree;
 use std::path::{Path, PathBuf};
 
 pub use timing::{enter_timing, set_timing_trace, timing_context, timing_phase, timing_repository, TimingContext, TimingPhase, TimingScope};
-pub use pull::{refresh_state as pull_refresh_state, RefreshState as PullRefreshState};
+pub use pull::{current_head, refresh_state as pull_refresh_state, RefreshState as PullRefreshState};
 
 pub use change::{
     blob_preview, blob_view, commit, conflict_sides, conflict_view, discard_hunk, discard_line,
@@ -37,6 +37,7 @@ pub use cli::{
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,
     set_https_credentials, set_passphrase, set_progress, set_trace, stop_process_tree, use_bundled_git,
     common_repo_key, check_cancelled, cancel_token, check_path, with_cancellation, without_cancellation, with_operation_repo, GitRuntime, HttpsCredential, Session, Trace,
+    with_transfer_progress,
 };
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};
@@ -50,6 +51,7 @@ pub use model::{
     write_expanded_groups, write_hidden_refs, write_remote_account, write_sign_off, BlameLine,
     BlameSource, BranchRow, CommitDetail, CommitRow, InProgress, LfsLockRow, LocatedRef, RefSnapshot,
     commit_log_page, commit_log_page_with_revision, file_history_page, file_history_page_with_revision,
+    initial_commit_log, commit_remote_marks, CommitRemoteMarks,
     search_log_page, search_log_page_with_revision, reflog_page,
     ReflogRow, RemoteRow, RepoSummary, StaleIndexLock, StashRow, SubmoduleRow, TagRow,
 };

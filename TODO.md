@@ -3,9 +3,11 @@
 ## 待处理
 
 - [ ] 正式安装包实机复测，覆盖真实远端网络长尾、系统峰值内存、原生窗口重启和多屏/DPI。历史 TLS 失败待真实远端复核。启动与命令的本地测量见 [性能记录](dev-docs/performance-plan.md#13-2026-11-26-真实仓库打开与常用命令复测对照-eaa465ad)。
-- [ ] 优化大仓库的标签读取，保留同名引用、嵌套标签和日期排序的行为。状态扫描按整仓、局部核验和界面发布分项补测。见 [Fork 功能与桌面响应对照](dev-docs/fork-client-comparison.md)和 [Git 命令基准](dev-docs/fork-performance.md#同机只读命令耗时)。
+- [ ] 大仓库状态扫描按整仓、局部核验和界面发布分项补测，覆盖切回时有大量新增文件或监听信息不全的情况。见 [Fork 功能与桌面响应对照](dev-docs/fork-client-comparison.md)。
 
 ## 最近完成
+
+- [x] 首次访问仓库先画可选中的提交行，稍后补推送状态。标签保留嵌套名和日期顺序，同名分支与标签按完整引用定位。已获取上游的普通快进拉取直接保留无交集的本地改动。推拉进度按任务发布，及时显示传输结束及后续核验。进度条使用纯色填充，减少 WebView2 长帧。本条所在提交 `perf: 加速仓库首屏与推拉流程`。回归见 `deferred_remote_marks_match_the_complete_history`、`tags_use_their_own_names_and_annotated_checkout_peels_to_the_commit`、`previously_fetched_fast_forward_keeps_disjoint_staged_and_unstaged_edits`、`sends_transfer_completion_before_git_closes_stderr`、`e2e/status-switch.spec.ts` 和 `e2e/operation-progress.spec.ts`。 [桌面复测](dev-docs/fork-client-comparison.md#2026-11-27-awegit-移植复测对照-6971d2a4)。
 
 - [x] 大仓库打开时先显示可操作侧栏，历史与工作区扫描、标签排序并行。复用引用和可达数据，减少读取提交差异时的 Git 调用。修复切换后迟到的读取、已删除上游、无 HEAD 的仓库搜索，以及引用未加载时的提交签署。本条所在提交 `perf: 加快大仓库打开和历史读取`。回归见 `e2e/status-switch.spec.ts`、`e2e/performance-refresh.spec.ts`、`current_history_uses_existing_visible_upstream`、`remote_inventory_preserves_names_and_local_urls_with_spaces`、`repository_search_can_read_other_branches_with_an_unborn_head` 和 `queued_commit_resolves_repository_sign_off_when_the_choice_is_omitted`。
 

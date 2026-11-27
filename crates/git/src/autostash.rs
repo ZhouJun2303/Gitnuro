@@ -247,9 +247,7 @@ fn tree_paths(path: &Path, target: &str) -> Option<Vec<String>> {
         || repo.config_snapshot().boolean("submodule.recurse").unwrap_or(false) { return None; }
     let index = repo.index_or_empty().ok()?;
     if index.entries().iter().any(|entry| entry.mode == gix::index::entry::Mode::COMMIT || entry.stage_raw() != 0) { return None; }
-    for reference in repo.references().ok()?.all().ok()? {
-        if reference.ok()?.name().as_bstr().starts_with(b"refs/replace/") { return None; }
-    }
+    if crate::pull::has_replacements(&repo)? { return None; }
     let output = run(path, &["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD", target, "--"]).ok()?;
     let mut fields = output.stdout.split(|byte| *byte == 0).filter(|field| !field.is_empty());
     let mut paths = Vec::new();

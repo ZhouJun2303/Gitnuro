@@ -224,19 +224,45 @@ pub fn current_branch_log_revisions(repo: &Path) -> Result<Vec<String>, Error> {
     if opened.branch_remote_ref_name(current, gix::remote::Direction::Fetch).is_none() {
         return Ok(revisions);
     }
-    let upstream = with_read(|| run_output(repo, &["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"]))?;
-    if upstream.status.success() {
-        let output = String::from_utf8_lossy(&upstream.stdout);
-        let upstream_ref = output.trim();
+    let upstream = match standard_upstream(&opened, &current_ref) {
+        Some(upstream) => upstream,
+        None => {
+            let output = with_read(|| run_output(repo, &["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"]))?;
+            output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        }
+    };
+    if let Some(upstream_ref) = upstream {
         let name = upstream_ref.strip_prefix("refs/remotes/").or_else(|| upstream_ref.strip_prefix("refs/heads/"));
         let visible = name.is_some_and(|name| {
             !hidden_refs(repo).iter().any(|hidden| name == hidden || (hidden.ends_with('/') && name.starts_with(hidden)))
         });
         if upstream_ref != current_ref && visible {
-            revisions.push(upstream_ref.to_string());
+            revisions.push(upstream_ref);
         }
     }
     Ok(revisions)
+}
+
+/// Resolve the default fetch mapping in process. Git handles custom mappings and symbolic targets.
+fn standard_upstream(repo: &gix::Repository, current: &str) -> Option<Option<String>> {
+    let branch = current.strip_prefix("refs/heads/")?;
+    let config = repo.config_snapshot();
+    let remote = config.strings(format!("branch.{branch}.remote"))?;
+    let merge = config.strings(format!("branch.{branch}.merge"))?;
+    let ([remote], [merge]) = (remote.as_slice(), merge.as_slice()) else { return None };
+    let remote = std::str::from_utf8(remote.as_ref()).ok()?;
+    if remote == "." { return None; }
+    let branch = std::str::from_utf8(merge.as_ref()).ok()?.strip_prefix("refs/heads/")?;
+    let specs = config.strings(format!("remote.{remote}.fetch"))?;
+    let expected = format!("+refs/heads/*:refs/remotes/{remote}/*");
+    if specs.len() != 1 || specs[0].as_ref() != gix::bstr::BStr::new(expected.as_bytes()) { return None; }
+    let upstream = format!("refs/remotes/{remote}/{branch}");
+    match repo.try_find_reference(upstream.as_str()).ok()? {
+        Some(reference) if reference.name().as_bstr() == upstream.as_bytes()
+            && reference.target().try_id().is_some() => Some(Some(upstream)),
+        None => Some(None),
+        Some(_) => None,
+    }
 }
 
 /// Commits reachable from the named revisions, such as the current branch and its upstream.
@@ -364,7 +390,8 @@ pub(crate) fn locate_ref_from(
     start: usize,
 ) -> Result<LocatedRef, Error> {
     let name = check_rev(name)?;
-    let output = with_read(|| run(repo, &["rev-parse", "--verify", name]))?;
+    let peeled = format!("{name}^{{commit}}");
+    let output = with_read(|| run(repo, &["rev-parse", "--verify", &peeled]))?;
     let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if id.len() < 7 {
         return Err(Error::Rev(name.to_string()));
@@ -423,6 +450,35 @@ pub fn commit_log_page_with_revision(
     log_page(repo, limit, all, &[], &checked, topo, offset, revision)
 }
 
+/// The initial history view can display commits before walking remote reachability.
+pub fn initial_commit_log(repo: &Path, limit: usize, revs: &[String], topo: bool) -> Result<Vec<CommitRow>, Error> {
+    let checked = revs.iter().map(|rev| check_rev(rev)).collect::<Result<Vec<_>, _>>()?;
+    read_log_page(repo, limit, true, &[], &checked, topo, 0)
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitRemoteMarks {
+    pub unpushed: Vec<String>,
+    pub remote_only: Vec<String>,
+}
+
+pub fn commit_remote_marks(repo: &Path, revs: &[String], ids: Vec<String>, revision: u64) -> CommitRemoteMarks {
+    with_read(|| {
+        let revs: Vec<_> = revs.iter().map(String::as_str).collect();
+        let scope = remote_scope(repo, &revs);
+        let Some((local, remote)) = remote_sets(repo, &scope, Some(revision)) else {
+            return CommitRemoteMarks::default();
+        };
+        let mut marks = CommitRemoteMarks::default();
+        for id in ids {
+            if local.contains(&id) { marks.unpushed.push(id.clone()); }
+            if remote.contains(&id) { marks.remote_only.push(id); }
+        }
+        marks
+    })
+}
+
 pub fn file_history_page(repo: &Path, file: &str, limit: usize, offset: usize) -> Result<Vec<CommitRow>, Error> {
     file_history_page_with_revision(repo, file, limit, offset, None)
 }
@@ -446,6 +502,20 @@ fn log_page(
     topo: bool,
     offset: usize,
     revision: Option<u64>,
+) -> Result<Vec<CommitRow>, Error> {
+    let mut commits = read_log_page(repo, limit, all, path, revs, topo, offset)?;
+    with_read(|| mark_remote_state(repo, &mut commits, revs, revision));
+    Ok(commits)
+}
+
+fn read_log_page(
+    repo: &Path,
+    limit: usize,
+    all: bool,
+    path: &[&str],
+    revs: &[&str],
+    topo: bool,
+    offset: usize,
 ) -> Result<Vec<CommitRow>, Error> {
     if revs.is_empty() && (!all || !path.is_empty()) && !has_head(repo)? {
         return Ok(Vec::new());
@@ -485,7 +555,6 @@ fn log_page(
     }
     let mut commits = parse_commits(&String::from_utf8_lossy(&output.stdout));
     assign_lanes(&mut commits);
-    with_read(|| mark_remote_state(repo, &mut commits, &revs, revision));
     Ok(commits)
 }
 
@@ -2004,7 +2073,7 @@ fn tags(repo: &Path) -> Result<Vec<TagRow>, Error> {
         &[
             "for-each-ref",
             "--sort=-creatordate",
-            "--format=%(refname:short)%09%(objectname:short)",
+            "--format=%(refname:lstrip=2)%09%(objectname:short)",
             "refs/tags",
         ],
     )?;

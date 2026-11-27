@@ -29,6 +29,7 @@
     "allow-commit-changes",
     "allow-file-diff",
     "allow-commit-log",
+    "allow-commit-remote-marks",
     "allow-commit-detail",
     "allow-locate-ref",
     "allow-repository-refs",

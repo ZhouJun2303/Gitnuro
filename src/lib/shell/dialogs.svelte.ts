@@ -738,12 +738,13 @@ export async function quickCheckout(shell: ShellState, name: string, remote?: { 
     if (shell.mode !== "live" || shell.pendingReference(name) || (remote && shell.pendingReference(remote.branch))) return;
     shell.locateSeq += 1;
     const branch = remote?.branch ?? name;
-    const occupied = occupiedWorktree(shell, branch);
+    const tag = name.startsWith("refs/tags/");
+    const occupied = tag ? undefined : occupiedWorktree(shell, branch);
     if (occupied) return openWorktree(shell, occupied);
     if (shell.refs?.worktrees.some((row) => row.bare && shell.viewing(row.path))) {
       if (remote) {
         beginWorktree(shell, { kind: "add", source: `refs/remotes/${remote.remote}/${remote.branch}` });
-      } else if (shell.refs.branches.some((row) => row.name === branch)) {
+      } else if (!tag && shell.refs.branches.some((row) => row.name === branch)) {
         beginWorktree(shell, { kind: "add", source: "refs/heads/" + branch, branch });
       } else {
         beginWorktree(shell, { kind: "add", source: name, detached: true });

@@ -112,6 +112,7 @@ export type CommitRow = {
   email?: string;
   unpushed?: boolean;
   remoteOnly?: boolean;
+  remoteMarksPending?: boolean;
 };
 
 export type BranchRow = {

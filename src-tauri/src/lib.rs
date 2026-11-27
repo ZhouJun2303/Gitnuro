@@ -295,9 +295,12 @@ fn net_options() -> http::NetOptions {
 }
 
 fn apply_session() {
-    let values = settings::load().unwrap_or_default();
+    configure_session(&settings::load().unwrap_or_default());
+}
+
+fn configure_session(values: &settings::Settings) {
     awegit_git::configure(awegit_git::Session {
-        proxy: http::compose_proxy(&values),
+        proxy: http::compose_proxy(values),
         author_name: values.author_name.trim().to_string(),
         author_email: values.author_email.trim().to_string(),
         ssl_verify: values.ssl_verify,
@@ -529,6 +532,7 @@ fn commit_log(
     revs: Option<Vec<String>>,
     offset: Option<usize>,
     default_branch: Option<bool>,
+    defer_remote_state: Option<bool>,
 ) -> Result<Vec<awegit_git::CommitRow>, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -536,14 +540,32 @@ fn commit_log(
     let topo = order.as_deref() == Some("topo");
     let revision = changes::revision(&repo);
     let default_branch = default_branch.unwrap_or(false);
-    let key = format!("log:{}:{revision}:{limit}:{topo}:{all:?}:{revs:?}:{offset:?}:{default_branch}", awegit_git::repo_key(&repo));
+    let defer_remote_state = defer_remote_state.unwrap_or(false) && limit <= 500
+        && offset.unwrap_or(0) == 0 && all.unwrap_or(true) && revs.as_ref().is_none_or(Vec::is_empty);
+    let key = format!("log:{}:{revision}:{limit}:{topo}:{all:?}:{revs:?}:{offset:?}:{default_branch}:{defer_remote_state}", awegit_git::repo_key(&repo));
     reads::shared(key, || {
         let mut revisions = revs.unwrap_or_default();
         if default_branch && revisions.is_empty() {
             revisions = awegit_git::current_branch_log_revisions(&repo).map_err(|error| error.to_string())?;
         }
+        if defer_remote_state {
+            return awegit_git::initial_commit_log(&repo, limit, &revisions, topo).map_err(|error| error.to_string());
+        }
         awegit_git::commit_log_page_with_revision(&repo, limit, all.unwrap_or(true), &revisions, topo, offset.unwrap_or(0), Some(revision)).map_err(|error| error.to_string())
     })
+}
+
+#[tauri::command]
+fn commit_remote_marks(path: Option<String>, ids: Vec<String>, default_branch: bool) -> Result<awegit_git::CommitRemoteMarks, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    let revision = changes::revision(&repo);
+    let revisions = if default_branch {
+        awegit_git::current_branch_log_revisions(&repo).map_err(|error| error.to_string())?
+    } else {
+        Vec::new()
+    };
+    Ok(awegit_git::commit_remote_marks(&repo, &revisions, ids, revision))
 }
 
 #[tauri::command]
@@ -769,16 +791,21 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         development::check_delete(&repo, &request)?;
         let action_name = action_label(&request);
         let push_noop = matches!(action_name, "push" | "pushRef") && awegit_git::push_is_up_to_date(&repo, &request);
-        apply_session();
-        let _https = (!push_noop).then(|| accounts::install_https(&repo, &request));
-        record_action(&request);
+        let values = settings::load().unwrap_or_default();
+        configure_session(&values);
+        let _https = (!push_noop).then(|| accounts::install_https(&repo, &request, &values));
+        record_action(&request, &values);
         let before_refs = (!push_noop && matches!(action_name,
             "fetch" | "pull" | "pullRef" | "push" | "pushRef" | "checkout" | "checkoutRemote"
             | "merge" | "rebase" | "rebaseInteractive" | "reset" | "cherryPick" | "revert"
             | "stash" | "stashPop" | "stashApply" | "stashDrop" | "stashPaths"
-        )).then(|| awegit_git::pull_refresh_state(&repo)).flatten();
-        let before_head = before_refs.as_ref().map(|state| state.head().to_string());
-        let excel_session = if settings::load().map(|values| values.excel_auto_save_on_pull).unwrap_or(true)
+        )).then(|| {
+            let _phase = perf::phase("refs-before-write");
+            awegit_git::pull_refresh_state(&repo)
+        }).flatten();
+        let before_head = killer_push.then(|| before_refs.as_ref().map(|state| state.head().to_string())
+            .or_else(|| awegit_git::current_head(&repo))).flatten();
+        let excel_session = if values.excel_auto_save_on_pull
             && matches!(action_name, "pull" | "pullRef") {
             excel::prepare(&repo)?
         } else {
@@ -811,11 +838,14 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         } else {
             action()
         };
+        if matches!(action_name, "pull" | "pullRef" | "push" | "pushRef") {
+            tasks::verifying();
+        }
         let excel_restore_error = excel_session.as_ref().and_then(|session| excel::restore(session).err());
         // Killer recovery integrated remote history in a push, so the work tree,
         // index, and history changed with HEAD. A plain push never moves HEAD.
         if killer_push && result.is_ok() && before_head.as_deref().is_some_and(|head|
-            awegit_git::pull_refresh_state(&repo).map(|state| state.head() != head).unwrap_or(false)) {
+            awegit_git::current_head(&repo).as_deref() != Some(head)) {
             refresh_areas = vec!["worktree", "index", "refs", "history", "flow"];
         }
         // A killed Git process can leave index.lock behind and make the write fail
@@ -831,8 +861,10 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         } else { None };
         let refresh_scope = if push_noop {
             Some("status")
-        } else if result.is_ok() && before_refs.is_some()
-            && before_refs == awegit_git::pull_refresh_state(&repo) { Some("status") } else { None };
+        } else if result.is_ok() && before_refs.is_some() {
+            let _phase = perf::phase("refs-after-write");
+            (before_refs == awegit_git::pull_refresh_state(&repo)).then_some("status")
+        } else { None };
         let conflict_capable = matches!(action_name, "pull" | "pullRef" | "merge" | "rebase" | "rebaseInteractive" | "revert" | "cherryPick"
             | "checkout" | "checkoutRemote" | "stashPop" | "stashApply" | "stashBranch" | "continue" | "skip" | "abort" | "gitFlowFinish");
         let conflicted = conflict_capable && status.as_ref().is_some_and(|status| status.staged.iter().chain(&status.unstaged).any(|file| file.kind == awegit_git::ChangeKind::Conflict));
@@ -877,8 +909,7 @@ fn operation_history(path: Option<String>, offset: Option<usize>, limit: Option<
     flows::history(&repo_from(path)?, offset.unwrap_or(0), limit.unwrap_or(25))
 }
 
-fn record_action(request: &awegit_git::Mutation) {
-    let Ok(values) = settings::load() else { return };
+fn record_action(request: &awegit_git::Mutation, values: &settings::Settings) {
     let directory = values.log_directory.trim();
     if directory.is_empty() {
         return;
@@ -3232,6 +3263,7 @@ pub fn run() {
             commit_changes,
             file_diff,
             commit_log,
+            commit_remote_marks,
             commit_detail,
             locate_ref,
             repository_refs,

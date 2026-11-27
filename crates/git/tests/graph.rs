@@ -125,6 +125,10 @@ fn current_history_uses_existing_visible_upstream() {
     awegit_git::write_hidden_refs(&repo.path, &["team/".into()]).unwrap();
     assert_eq!(scope(), ["refs/heads/main"]);
     awegit_git::write_hidden_refs(&repo.path, &[]).unwrap();
+    repo.git(&["config", "remote.team/shared.fetch", "+refs/heads/*:refs/remotes/mapped/*"]);
+    repo.git(&["update-ref", "refs/remotes/mapped/main", "HEAD"]);
+    assert_eq!(scope(), ["refs/heads/main", "refs/remotes/mapped/main"]);
+    repo.git(&["config", "remote.team/shared.fetch", "+refs/heads/*:refs/remotes/team/shared/*"]);
     repo.git(&["update-ref", "-d", "refs/remotes/team/shared/main"]);
     assert_eq!(scope(), ["refs/heads/main"]);
     repo.git(&["branch", "local"]);
@@ -132,6 +136,53 @@ fn current_history_uses_existing_visible_upstream() {
     assert_eq!(scope(), ["refs/heads/main", "refs/heads/local"]);
     repo.git(&["checkout", "--detach"]);
     assert!(scope().is_empty());
+}
+
+#[test]
+fn tags_use_their_own_names_and_annotated_checkout_peels_to_the_commit() {
+    let repo = repo();
+    repo.git(&["commit", "--allow-empty", "-m", "tagged"]);
+    let tagged = repo.output(&["rev-parse", "HEAD"]);
+    repo.git(&["tag", "-a", "release/current", "-m", "release"]);
+    repo.git(&["tag", "older"]);
+    repo.git(&["commit", "--allow-empty", "-m", "branch advance"]);
+    repo.git(&["branch", "release/current"]);
+    let tag = "refs/tags/release/current";
+    let refs = repository_refs(&repo.path).unwrap();
+    let expected = repo.output(&["for-each-ref", "--sort=-creatordate", "--format=%(refname:lstrip=2)", "refs/tags"]);
+    assert_eq!(refs.tags.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), expected.lines().collect::<Vec<_>>());
+    assert_eq!(locate_ref(&repo.path, tag, false).unwrap().id, tagged.trim());
+    awegit_git::perform(&repo.path, awegit_git::Mutation::Checkout { name: tag.into() }).unwrap();
+    assert_eq!(repo.output(&["rev-parse", "HEAD"]), tagged);
+    assert_eq!(repo.output(&["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "HEAD");
+    awegit_git::perform(&repo.path, awegit_git::Mutation::DeleteTag { name: "release/current".into() }).unwrap();
+    assert!(!repo.output(&["rev-parse", "refs/heads/release/current"]).is_empty());
+    assert!(repository_refs(&repo.path).unwrap().tags.iter().all(|tag| tag.name != "release/current"));
+}
+
+#[test]
+fn deferred_remote_marks_match_the_complete_history() {
+    let repo = repo();
+    repo.git(&["commit", "--allow-empty", "-m", "base"]);
+    repo.git(&["remote", "add", "origin", "../remote"]);
+    repo.git(&["checkout", "-b", "upstream"]);
+    repo.git(&["commit", "--allow-empty", "-m", "remote only"]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    repo.git(&["checkout", "main"]);
+    repo.git(&["branch", "-D", "upstream"]);
+    repo.git(&["commit", "--allow-empty", "-m", "local only"]);
+    repo.git(&["branch", "--set-upstream-to=origin/main"]);
+    let revisions = awegit_git::current_branch_log_revisions(&repo.path).unwrap();
+    let early = awegit_git::initial_commit_log(&repo.path, 50, &revisions, false).unwrap();
+    let full = awegit_git::commit_log_page_with_revision(&repo.path, 50, true, &revisions, false, 0, Some(1)).unwrap();
+    let marks = awegit_git::commit_remote_marks(&repo.path, &revisions, early.iter().map(|row| row.id.clone()).collect(), 1);
+    assert_eq!(early.iter().map(|row| &row.id).collect::<Vec<_>>(), full.iter().map(|row| &row.id).collect::<Vec<_>>());
+    assert_eq!(marks.unpushed.len(), 1);
+    assert_eq!(marks.remote_only.len(), 1);
+    for row in full {
+        assert_eq!(row.unpushed, marks.unpushed.contains(&row.id));
+        assert_eq!(row.remote_only, marks.remote_only.contains(&row.id));
+    }
 }
 
 #[test]

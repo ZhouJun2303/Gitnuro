@@ -370,7 +370,7 @@
             { label: shell.tr("menu.deleteRemoteTag"), disabled: shell.mode !== "live" || !shell.refs?.remotes[0], run: () => { const remote = shell.refs?.remotes[0]?.name ?? ""; shell.ask(shell.tr("menu.deleteRemoteTag"), shell.tr("dialog.deleteRemoteTagBody"), shell.bindMutation({ action: "deleteRemoteTag", remote, name: row.name }), [], { subject: `${remote} ${row.name}`, danger: true }); } },
             { label: shell.tr("menu.copyName"), run: () => shell.copyText(row.name) },
           ])}>
-            <button class="file-select" type="button" title={row.name} onclick={(event) => { shell.sideSelected = `tag:${row.name}`; locate(event, row.name); }} ondblclick={() => checkout(row.name)}><span class="twist"></span>{@render glyph("tag")}<span class="name">{row.label}</span>{#if shell.pendingReference(row.name)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}</button>
+            <button class="file-select" type="button" title={row.name} onclick={(event) => { shell.sideSelected = `tag:${row.name}`; locate(event, `refs/tags/${row.name}`); }} ondblclick={() => checkout(`refs/tags/${row.name}`)}><span class="twist"></span>{@render glyph("tag")}<span class="name">{row.label}</span>{#if shell.pendingReference(row.name) || shell.pendingReference(`refs/tags/${row.name}`)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}</button>
           </div>
         {:else if row.kind === "stash"}
           <div class="side nested" class:selected={shell.sideSelected === `stash:${row.name}`} role="group" oncontextmenu={(event) => shell.openMenu(event, [
@@ -518,12 +518,12 @@
           {/if}
           {#if shell.folderOpen(tagFolder)}
           <div class="side nested" class:deep={!!group} class:selected={shell.sideSelected === `tag:${tag.name}`} role="group" oncontextmenu={(event) => shell.openMenu(event, [
-            { label: shell.tr("menu.checkout"), disabled: shell.mode !== "live", run: () => shell.mutate({ action: "checkout", name: tag.name }) },
+            { label: shell.tr("menu.checkout"), disabled: shell.mode !== "live", run: () => checkout(`refs/tags/${tag.name}`) },
             { label: shell.tr("menu.delete"), disabled: shell.mode !== "live", run: () => shell.ask(shell.tr("menu.delete"), shell.tr("dialog.deleteTagBody"), shell.bindMutation({ action: "deleteTag", name: tag.name }), [], { subject: tag.name, danger: true }) },
             { label: shell.tr("menu.deleteRemoteTag"), disabled: shell.mode !== "live" || !shell.refs?.remotes[0], run: () => { const remote = shell.refs?.remotes[0]?.name ?? ""; shell.ask(shell.tr("menu.deleteRemoteTag"), shell.tr("dialog.deleteRemoteTagBody"), shell.bindMutation({ action: "deleteRemoteTag", remote, name: tag.name }), [], { subject: `${remote} ${tag.name}`, danger: true }); } },
             { label: shell.tr("menu.copyName"), run: () => shell.copyText(tag.name) },
           ])}>
-            <button class="file-select" type="button" title={tag.name} onclick={(event) => { shell.sideSelected = `tag:${tag.name}`; locate(event, tag.name); }} ondblclick={() => checkout(tag.name)}><span class="twist"></span>{@render glyph("tag")}<span class="name">{group ? tag.name.slice(group.length + 1) : tag.name}</span></button>
+            <button class="file-select" type="button" title={tag.name} onclick={(event) => { shell.sideSelected = `tag:${tag.name}`; locate(event, `refs/tags/${tag.name}`); }} ondblclick={() => checkout(`refs/tags/${tag.name}`)}><span class="twist"></span>{@render glyph("tag")}<span class="name">{group ? tag.name.slice(group.length + 1) : tag.name}</span></button>
           </div>
           {/if}
         {/each}

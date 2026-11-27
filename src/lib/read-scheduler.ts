@@ -6,12 +6,13 @@ const immutableCommands = new Set(["commit_detail", "commit_files", "show_commit
 commands.add("stash_patch"); immutableCommands.add("stash_patch");
 commands.add("blame_source");
 for (const command of ["workspace_status_paths", "search_commits", "search_log", "pick_history", "cherry_preview", "merge_preview", "rebase_conflicts"]) commands.add(command);
+commands.add("commit_remote_marks");
 
 /** Worktree scans. A history read can run beside them and must not cancel them. */
 export const STATUS_READS = ["workspace_status", "workspace_status_paths"];
 
 /** History and ref reads. A status refresh must not cancel the list already on its way. */
-export const HISTORY_READS = ["commit_log", "repository_refs", "file_history", "search_log", "reflog", "in_progress", "merge_state", "blame_source", "blame_file"];
+export const HISTORY_READS = ["commit_log", "commit_remote_marks", "repository_refs", "file_history", "search_log", "reflog", "in_progress", "merge_state", "blame_source", "blame_file"];
 const alongsideStatus = new Set(HISTORY_READS);
 alongsideStatus.add("repository_summary");
 

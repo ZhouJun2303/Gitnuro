@@ -119,7 +119,7 @@
                     data-commit-id={commit.id}
                     class:head={shell.refs?.head === commit.id}
                     class:unpushed={shell.isCommitUnpushed(commit)}
-                    class:pushed={(shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true}
+                    class:pushed={!commit.remoteMarksPending && (shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true}
                     class:remote-only={commit.remoteOnly === true}
                     class:good={shell.bisectMark(commit.id) === "good"}
                     class:bad={shell.bisectMark(commit.id) === "bad"}

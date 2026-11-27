@@ -58,6 +58,7 @@ fn main() {
             "commit_changes",
             "file_diff",
             "commit_log",
+            "commit_remote_marks",
             "commit_detail",
             "locate_ref",
             "repository_refs",
