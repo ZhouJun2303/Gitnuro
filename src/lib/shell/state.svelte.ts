@@ -58,7 +58,7 @@ import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, to
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, takeMergeSide, toggleMergeSide, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, pickHunk, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
-import { statusPathBefore, type StatusFingerprint } from "../status";
+import { statusPathBefore, type AgentLaunchOptions, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
 import { enqueueStage, projectStages, stageActions, type PendingStage } from "./staging";
 import { areasFor, patchActions, repositoryKey, type RefreshArea } from "../operation-policy";
@@ -77,6 +77,23 @@ function withoutFound(found: Record<string, string> | null, id: string) {
   const next = { ...found };
   delete next[id];
   return next;
+}
+
+function cliTarget(cli: TerminalCli) {
+  return cli.path.trim() || cli.name.trim();
+}
+
+function desktopTarget(app: AgentDesktop) {
+  const path = app.path?.trim();
+  return path ? `file:${path}` : `url:${app.url.trim()}`;
+}
+
+function currentDetection<T extends { id: string }>(
+  found: Record<string, string>, scanned: T[], current: T[], target: (item: T) => string,
+) {
+  const scannedTargets = new Map(scanned.map((item) => [item.id, target(item)]));
+  return Object.fromEntries(current.filter((item) => scannedTargets.get(item.id) === target(item) && found[item.id])
+    .map((item) => [item.id, found[item.id]]));
 }
 
 /** Ids below this belong only to error rows. Notices use small negatives (-101…-106). */
@@ -3428,6 +3445,10 @@ export class ShellState {
   message(error: unknown) {
     if (isReadSuperseded(error)) return "";
     const raw = this.rawError(error);
+    if (raw === "agent-launch-environment") return this.tr("dialog.agentLaunchBadEnvironment");
+    if (raw.startsWith("agent-launch-variable:")) {
+      return this.tr("dialog.agentLaunchMissingVariable", { name: raw.slice("agent-launch-variable:".length) });
+    }
     const coded = /^awegit:([a-z]+):(.*)$/i.exec(raw);
     if (coded) {
       const code = (coded[1] ?? "").toLowerCase();
@@ -6396,7 +6417,9 @@ export class ShellState {
     this.detectingTerminalClis = true;
     if (!silent) this.actionError = null;
     try {
-      this.settings.terminalCliFound = await invoke<Record<string, string>>("detect_terminal_clis", { clis: this.settings.terminalClis });
+      const clis = this.settings.terminalClis.map(({ id, name, path }) => ({ id, name, path }));
+      const found = await invoke<Record<string, string>>("detect_terminal_clis", { clis });
+      this.settings.terminalCliFound = currentDetection(found, clis, this.settings.terminalClis, cliTarget);
       await this.savePrefs(false);
     } catch (error) {
       if (!silent) this.actionError = this.message(error);
@@ -6417,11 +6440,12 @@ export class ShellState {
     void this.savePrefs(false);
   }
 
-  setTerminalCliField(id: string, field: "name" | "path", value: string) {
+  setTerminalCliField(id: string, field: "name" | "path" | keyof AgentLaunchOptions, value: string) {
     const cli = this.settings.terminalClis.find((item) => item.id === id);
-    if (!cli || cli[field] === value) return;
-    this.settings.terminalClis = this.settings.terminalClis.map((item) => (item.id === id ? { ...item, [field]: value } : item));
-    this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
+    if (!cli || (cli[field] ?? "") === value) return;
+    const updated = { ...cli, [field]: value };
+    this.settings.terminalClis = this.settings.terminalClis.map((item) => (item.id === id ? updated : item));
+    if (cliTarget(cli) !== cliTarget(updated)) this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
     void this.savePrefs(false);
   }
 
@@ -6446,7 +6470,9 @@ export class ShellState {
     this.detectingAgentDesktops = true;
     if (!silent) this.actionError = null;
     try {
-      this.settings.agentDesktopFound = await invoke<Record<string, string>>("detect_agent_desktops", { apps: this.settings.agentDesktops });
+      const apps: AgentDesktop[] = this.settings.agentDesktops.map(({ id, name, url, path }) => ({ id, name, url, path }));
+      const found = await invoke<Record<string, string>>("detect_agent_desktops", { apps });
+      this.settings.agentDesktopFound = currentDetection(found, apps, this.settings.agentDesktops, desktopTarget);
       await this.savePrefs(false);
     } catch (error) {
       if (!silent) this.actionError = this.message(error);
@@ -6467,11 +6493,12 @@ export class ShellState {
     void this.savePrefs(false);
   }
 
-  setAgentDesktopField(id: string, field: "name" | "url", value: string) {
+  setAgentDesktopField(id: string, field: "name" | "url" | "path" | keyof AgentLaunchOptions, value: string) {
     const app = this.settings.agentDesktops.find((item) => item.id === id);
-    if (!app || app[field] === value) return;
-    this.settings.agentDesktops = this.settings.agentDesktops.map((item) => (item.id === id ? { ...item, [field]: value } : item));
-    this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
+    if (!app || (app[field] ?? "") === value) return;
+    const updated = { ...app, [field]: value };
+    this.settings.agentDesktops = this.settings.agentDesktops.map((item) => (item.id === id ? updated : item));
+    if (desktopTarget(app) !== desktopTarget(updated)) this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
     void this.savePrefs(false);
   }
 

@@ -327,6 +327,8 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 项目标签和工作树右键的 AgentGUI 只列出「偏好设置 → 集成」里已经检测到的 Agent 桌面，例如 Claude Desktop、Codex Desktop、WorkBuddy 和 Cursor。还没检测，或这次没找到的，菜单里不出现。打开时把仓库目录放进该应用的链接；只找到程序文件、没有可用的协议处理时，则启动程序并传入目录。Claude Desktop 仍会要求确认信任。验证：`pnpm test:ui -- --reuse e2e/tool-detection.spec.ts --grep AgentGUI`。
 
+同一个桌面应用或 CLI 可以添加多个条目，分别命名并展开「启动配置」。桌面端填写程序或启动脚本的完整路径后直接启动该文件。参数每行一个，桌面参数里的 `{path}` 会替换成项目目录。CLI 将项目目录作为工作目录。环境变量每行填写 `NAME=value`，接口地址使用对应工具支持的变量名，密钥使用 `NAME=${WORK_AGENT_KEY}` 引用已设置的环境变量。修改程序路径或系统链接后重新检测，列表会显示实际路径。系统仅提供协议注册时，列表显示协议。
+
 本地分支、远程分支和工作树的右键菜单可以 AI 合并。确认框显示提示词以及源分支和目标分支，都可以修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。验证：`pnpm test:ui -- --reuse e2e/ai-merge.spec.ts`。覆盖 Apple、经典白色和 VS Code 黑色。
 
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。

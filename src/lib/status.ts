@@ -234,7 +234,12 @@ export type ToolRecord = {
 };
 
 /** One configured terminal CLI: a label and the command or path to launch. */
-export type TerminalCli = {
+export type AgentLaunchOptions = {
+  args?: string;
+  env?: string;
+};
+
+export type TerminalCli = AgentLaunchOptions & {
   id: string;
   name: string;
   /** A command on PATH or an absolute executable path. Empty launches `name`. */
@@ -242,10 +247,12 @@ export type TerminalCli = {
 };
 
 /** One agent desktop. `{path}` in `url` is the repository directory. */
-export type AgentDesktop = {
+export type AgentDesktop = AgentLaunchOptions & {
   id: string;
   name: string;
   url: string;
+  /** Absolute launcher path, used in place of the URL when set. */
+  path?: string;
 };
 
 export type Settings = {
