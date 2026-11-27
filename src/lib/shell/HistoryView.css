@@ -195,6 +195,13 @@
     color: var(--lane);
   }
 
+.lane-worktree {
+    width: 11px;
+    height: 11px;
+    flex: none;
+    color: var(--text-secondary);
+  }
+
 .lane-name.quiet { opacity: 0.45; }
 
 .graph { position: relative; display: block; flex: none; height: 100%; overflow: visible; }
@@ -364,15 +371,30 @@
   display: inline-flex;
   flex: 0 1 auto;
   min-width: 0;
+  max-width: min(40%, 300px);
   gap: 4px;
+  overflow: hidden;
 }
 .worktree-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 0 5px;
   color: var(--text-secondary);
   font-size: 0.82em;
   overflow: hidden;
+  white-space: nowrap;
+}
+.worktree-chip > span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.worktree-chip .line-icon {
+  width: 10px;
+  height: 10px;
+  flex: none;
 }

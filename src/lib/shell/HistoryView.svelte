@@ -110,6 +110,8 @@
                 {@const tone = shell.laneTone(graphRow)}
                 {@const plate = shell.stashParts(commit.summary, commit.refs)}
                   {@const worktrees = shell.worktreeHeads.get(commit.id) ?? []}
+                  {@const refLabels = shell.branchRefLabels(commit.refs)}
+                  {@const looseWorktrees = worktrees.filter((row) => !row.branch || !refLabels.includes(row.branch))}
                   <div
                     class="commit-row virtual"
                     class:match={shell.commitHit(shell.historyStart + index)}
@@ -146,14 +148,17 @@
                   >
                     {@render laneGraph(graphRow, commit.id)}
                     <span class="commit-copy">
-                      {@render branchChips(shell.branchRefLabels(commit.refs), tone, activeColor)}
-                      {#if worktrees.length}
+                      {@render branchChips(refLabels, tone, activeColor)}
+                      {#if looseWorktrees.length}
                         <span class="worktree-chips">
-                          {#each worktrees.slice(0, 2) as row (row.path)}
-                            <span class="worktree-chip" data-worktree-head title={row.path}>{shell.tr("chrome.worktrees")} · {worktreeName(shell, row)}</span>
+                          {#each looseWorktrees.slice(0, 2) as row (row.path)}
+                            <span class="worktree-chip" data-worktree-head title={row.path}>
+                              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="6" rx="1"/><rect x="13.5" y="4" width="7" height="6" rx="1"/><rect x="3.5" y="14" width="7" height="6" rx="1"/><rect x="13.5" y="14" width="7" height="6" rx="1"/></svg>
+                              <span>{shell.tr("chrome.worktrees")} · {worktreeName(shell, row)}</span>
+                            </span>
                           {/each}
-                          {#if worktrees.length > 2}
-                            <span class="worktree-chip" title={worktrees.slice(2).map((row) => row.path).join("\n")}>+{worktrees.length - 2}</span>
+                          {#if looseWorktrees.length > 2}
+                            <span class="worktree-chip" title={looseWorktrees.slice(2).map((row) => row.path).join("\n")}>+{looseWorktrees.length - 2}</span>
                           {/if}
                         </span>
                       {/if}
@@ -273,14 +278,20 @@
         <span class="lane-names">
           {#each labels as label (label)}
             {@const remoteState = shell.branchRemoteState(label)}
-            <span class="lane-name" class:compact={shell.settings.compactBranchLabels} class:quiet={active !== null && tone !== laneColors[active]} class:local={shell.refKind(label) === "local"} style:--lane={tone ?? "var(--text-secondary)"} title={remoteState === "missing" ? `${label} · ${shell.tr("chrome.localOnly")}` : label}>
-              {#if shell.refKind(label) === "remote" && !shell.refs?.branches.some((branch) => branch.name === label)}
+            {@const kind = shell.refKind(label)}
+            {@const worktreePaths = kind === "local" ? (shell.refs?.worktrees ?? []).filter((row) => row.branch === label).map((row) => row.path) : []}
+            {@const chipTitle = [remoteState === "missing" ? `${label} · ${shell.tr("chrome.localOnly")}` : label, ...worktreePaths.map((path) => `${shell.tr("chrome.worktrees")}: ${path}`)].join("\n")}
+            <span class="lane-name" class:compact={shell.settings.compactBranchLabels} class:quiet={active !== null && tone !== laneColors[active]} class:local={kind === "local"} style:--lane={tone ?? "var(--text-secondary)"} title={chipTitle}>
+              {#if kind === "remote" && !shell.refs?.branches.some((branch) => branch.name === label)}
                 <svg class="lane-remote" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="6" cy="6" r="1.15" fill="currentColor"/></svg>
               {/if}
               {#if remoteState === "missing"}
                 <span class="lane-dot missing"></span>
               {:else if remoteState === "mirrored"}
                 <span class="lane-dot mirrored"></span>
+              {/if}
+              {#if worktreePaths.length}
+                <svg class="line-icon lane-worktree" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="6" rx="1"/><rect x="13.5" y="4" width="7" height="6" rx="1"/><rect x="3.5" y="14" width="7" height="6" rx="1"/><rect x="13.5" y="14" width="7" height="6" rx="1"/></svg>
               {/if}
               <span>{label}</span>
             </span>
