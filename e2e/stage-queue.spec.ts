@@ -211,9 +211,9 @@ test("partial staging keeps working contents and shows the final side after queu
   expect(errors).toEqual([]);
 });
 
-test("selecting a pending file invalidates a late preview of another file", async ({ page }) => {
+for (const theme of ["apple", "light", "dark"]) test(`selecting a pending file invalidates a late preview of another file (${theme})`, async ({ page }) => {
   test.setTimeout(60_000);
-  const errors = await open(page, "light", "list");
+  const errors = await open(page, theme, "list");
   const held = await holdWrites(page);
   let releaseOld!: () => void, releaseNew!: () => void;
   const oldGate = new Promise<void>((done) => { releaseOld = done; });

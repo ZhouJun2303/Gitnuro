@@ -547,7 +547,7 @@ fn verified_push(repo: &Path, prerequisite: &str, force_with_lease: bool, killer
     }
     let (remote, remote_branch, set_upstream) = awegit_git::push_commit_target(repo, &branch).map_err(|error| error.to_string())?;
     let target = serde_json::json!({ "remote": remote, "branch": branch, "remoteBranch": remote_branch });
-    Ok((awegit_git::Mutation::PushRef { remote, branch, source_commit: Some(head), remote_branch, set_upstream, force_with_lease, force: false, tags: false, killer_push, rebase }, target))
+    Ok((awegit_git::Mutation::PushRef { remote, branch, source_commit: Some(head), remote_branch, remote_ref: None, set_upstream, force_with_lease, force: false, tags: false, killer_push, rebase }, target))
 }
 
 /// Keep the original IPC names so desktop and lab exercise exactly the same commands.

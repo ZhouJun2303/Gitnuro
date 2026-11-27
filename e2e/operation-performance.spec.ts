@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { pinLabSettings } from "./helpers";
+import type { RefSnapshot } from "../src/lib/status";
 
 for (const theme of ["apple", "light", "dark"]) {
   test(`sync skips unchanged context and reloads new remote refs (${theme})`, async ({ page, request }) => {
@@ -12,31 +13,56 @@ for (const theme of ["apple", "light", "dark"]) {
     await pinLabSettings(page, { theme, locale: "zh", fetchAutomatically: false, fileLayout: "list" });
     await page.goto(`/?scene=pull-noop&theme=${theme}&locale=zh`);
     await expect(page.locator('[data-lab-scene="pull-noop"]')).toBeVisible();
+    await expect(page.locator('.sidebar .file-select[title="origin/main"]')).toBeVisible();
+    const upstream = resolve(".lab/repos/pull-noop-upstream");
+    const upstreamGit = (...args: string[]) => execFileSync("git", ["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid", "-c", "commit.gpgSign=false", ...args], { cwd: upstream, encoding: "utf8" }).trim();
+    const main = upstreamGit("rev-parse", "HEAD");
     const calls: string[] = [];
     page.on("request", (item) => { if (item.url().includes("/__lab/invoke") && item.method() === "POST") calls.push(item.postDataJSON().cmd); });
-    for (const kind of ["fetch", "push", "updated-fetch"]) {
+    for (const kind of ["fetch", "push", "updated-fetch", "moved-upstream"]) {
       const action = kind === "push" ? "push" : "fetch";
-      if (kind === "updated-fetch") execFileSync("git", ["branch", "fresh-remote"], { cwd: resolve(".lab/repos/pull-noop-upstream") });
+      const refsChanged = kind === "updated-fetch" || kind === "moved-upstream";
+      let remoteTip = "";
+      if (kind === "updated-fetch") {
+        remoteTip = upstreamGit("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "test: unrelated remote branch");
+        upstreamGit("branch", "fresh-remote", remoteTip);
+      }
+      if (kind === "moved-upstream") {
+        upstreamGit("commit", "--allow-empty", "-m", "test: advance upstream");
+        remoteTip = upstreamGit("rev-parse", "HEAD");
+      }
       const button = page.locator(".chrome-left").getByTitle(action === "fetch" ? "获取" : "推送", { exact: true });
       await button.click();
       const dialog = page.locator(`[data-dialog="${action}"]`);
       await expect(dialog).toBeVisible();
       const result = page.waitForResponse((item) => item.url().includes("/__lab/invoke") && item.request().method() === "POST" && item.request().postDataJSON().cmd === "mutate");
+      const refs = refsChanged ? page.waitForResponse((item) => item.url().includes("/__lab/invoke") && item.request().method() === "POST" && item.request().postDataJSON().cmd === "repository_refs") : null;
       calls.length = 0;
       await dialog.locator("button.commit").click();
       const payload = await (await result).json();
       expect(payload.ok).toBe(true);
       expect(payload.value.outcome).toBe("completed");
-      expect(payload.value.refreshScope).toBe(kind === "updated-fetch" ? undefined : "status");
+      expect(payload.value.refreshScope).toBe(refsChanged ? undefined : "status");
       await expect(dialog).toHaveCount(0);
       await expect(button).toBeEnabled();
-      expect(calls.filter((cmd) => cmd === "repository_refs")).toHaveLength(kind === "updated-fetch" ? 1 : 0);
-      // The new remote branch points at an already loaded commit: only decorations change.
-      expect(calls.filter((cmd) => cmd === "commit_log")).toHaveLength(0);
+      if (refs) {
+        const { value } = await (await refs).json() as { value: RefSnapshot };
+        expect(value.labels[remoteTip]).toContain(kind === "updated-fetch" ? "origin/fresh-remote" : "origin/main");
+        expect(value.currentHistoryTips).toEqual(kind === "updated-fetch" ? [main] : [main, remoteTip].sort());
+        expect(calls.filter((cmd) => cmd === "repository_refs")).toHaveLength(1);
+      } else expect(calls.filter((cmd) => cmd === "repository_refs")).toHaveLength(0);
       if (kind === "updated-fetch") await expect(page.locator('.sidebar .file-select[title="origin/fresh-remote"]')).toBeVisible();
+      if (kind === "moved-upstream") {
+        await expect.poll(() => calls.filter((cmd) => cmd === "commit_log").length).toBe(1);
+      } else {
+        expect(calls.filter((cmd) => cmd === "commit_log")).toHaveLength(0);
+      }
       expect(calls.filter((cmd) => cmd === "workspace_status")).toHaveLength(0);
       await expect(page.locator(".staged-pane")).toContainText("note.txt");
     }
+    await page.locator('.sidebar [data-section="history"]').click();
+    await expect(page.getByText("test: advance upstream", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("test: unrelated remote branch", { exact: true })).toHaveCount(0);
     await page.screenshot({ path: `.lab/sync-performance-${theme}.png` });
   });
 

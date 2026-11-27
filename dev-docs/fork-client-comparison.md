@@ -65,7 +65,7 @@ Fork 同工作区内热切通常只等一次到两次刷新帧。工作区切换
 
 | 功能 | Fork | AweGit | 等待点 |
 | --- | --- | --- | --- |
-| 状态、刷新、脏标记 | `git status --porcelain -z`。仅跟踪项失效时关闭未跟踪枚举并合并旧列表，后台标签有低频脏标记。`Git/Commands/GetRepositoryStatusGitCommand.cs:12`，`UI/RepositoryStatusManager.cs:23` | gitoxide 状态快路径与 Git 回退。文件监听、指纹探测、路径核验、按字段复用列表。 [状态读取](../crates/git/src/lib.rs#L196) · [探测](../src/lib/shell/status-plan.ts#L21) | 首次未跟踪扫描、错误回退、路径列表合并、状态可见。 |
+| 状态、刷新、脏标记 | `git status --porcelain -z`。仅跟踪项失效时关闭未跟踪枚举并合并旧列表，后台标签有低频脏标记。局部刷新按指定路径合并。`Git/Commands/GetRepositoryStatusGitCommand.cs:12`，`UI/RepositoryStatusManager.cs:23`，`UI/Commands/RefreshFileStatusCommand.cs:13` | gitoxide 状态快路径与 Git 回退。切回先显示缓存，有完整路径批次时先发布局部更新，随后核对整个工作区。 [状态读取](../crates/git/src/lib.rs#L196) · [刷新决策](../src/lib/shell/status-plan.ts) | 首次未跟踪扫描、错误回退、路径列表合并、状态可见。 |
 | 文件、目录、多选和全部暂存或取消暂存 | 一次 `git add` 读 NUL 路径，文件回报用于进度。写后再更新列表。新增、删除、未合并或路径长度超过 32,000，以及局部核验失败时回全仓。取消暂存按路径和状态选择一到两条写命令。`Git/Commands/StageFileGitCommand.cs:21`，`Git/Commands/UnstageGitCommand.cs:35`，`UI/Commands/ToggleFileStageCommand.cs:56,78,157,209` | 先移动可预测的文件行并标记等待，Rust 核验后校正，目录大批量时仍有列表计算。 [暂存](../src/lib/shell/staging.ts#L104) · [写入请求](../crates/git/src/ops.rs#L38) | 反馈、写索引、局部或全仓核验、列表可用都需要分项。Fork 索引锁重试的等待间隔合计可达 2.5 秒。 |
 | 块和选定行的暂存、取消暂存、丢弃 | 依选中差异生成补丁。丢弃、应用有各自入口。`UI/Commands/ApplyChunkCommand.cs`，`UI/Commands/DiscardChunkCommand.cs` | 固定补丁与文件版本，标记块或行，写后刷新单文件。 [差异操作](../src/lib/shell/diff.svelte.ts) · [Git 写入](../crates/git/src/ops.rs#L38) | 选区生成补丁、校验、写入、重新读取与布局，频繁操作时还要观察迟到结果。 |
 | 丢弃、删除、从历史恢复 | 工作区命令按跟踪状态走恢复、清理等路径，历史文件有指定提交还原。`UI/Commands/DiscardChangedFilesCommand.cs`，`UI/Commands/ResetFileToStateAtRevisionCommand.cs` | 排队执行，按实际工作区和索引状态校正。 [文件菜单](../src/lib/shell/menus.ts#L98) · [写入](../crates/git/src/ops.rs#L38) | 批量文件 I/O、回收或重置、二次扫描和部分成功。 |
@@ -92,7 +92,7 @@ Fork 同工作区内热切通常只等一次到两次刷新帧。工作区切换
 | 本地检出、远程检出、Checkout & Sync | 干净时直接检出，指定保护模式先尝试检出，Git 提示改动会被覆盖才贮藏重试。另有 Checkout & Sync 和远程检出作工作树。`UI/Commands/ShowCheckoutBranchWindowCommand.cs:131`，`UI/Dialogs/CheckoutBranchWindow.xaml.cs:185`，`UI/Dialogs/CheckoutAndSyncWindow.xaml.cs` | 预取目标分支，显示切换任务，按本地修改保护范围执行检出、恢复，并分开发布历史和状态。 [检出实现和回归](performance-plan.md#5-2026-11-16-checkout-与-pull-日志复核对照-8f63676c) | 区分干净、保留改动、冲突、未跟踪可能被覆盖和附加工作树。 |
 | 标签创建、附注、详情、本地与远程删除 | 标签随批量引用读取，轻量与附注有各自参数。支持单标签或多标签推送。`UI/Dialogs/CreateTagWindow.xaml.cs`、`TagDetailsWindow.xaml.cs`、`PushMultipleTagsWindow.xaml.cs` | 标签侧栏及相应写入。日期排序的 `for-each-ref` 使用消歧义短名，GitButler 测得名称字段有约 198 ms 的中位数差值，切换字段时需要保留引用语义。 [标签基准及同名试验](fork-performance.md#同机只读命令耗时) · [查询](../crates/git/src/model.rs#L2001) | 本地写引用、读取全部标签、目标端处理，分别记录。 |
 | 远程新增、修改、移除、refspec、删除远程分支 | `EditRemoteWindow` 和额外的自定义 refspec 对话框，远程分支变更随后刷新。`UI/Dialogs/EditRemoteWindow.xaml.cs`、`AddCustomRefspecWindow.xaml.cs`、`RemoveRemoteBranchWindow.xaml.cs` | 远程增删、URL 修改、远程分支删除。独立 refspec 编辑界面在本版菜单内未找到。 [远程表单](../src/lib/shell/DialogHost.svelte) · [写入](../crates/git/src/ops.rs#L38) | 本地设置写入和服务器拒绝／成功分开。 |
-| Fetch、Pull、Push、自动获取和快速命令 | Fetch 后可只失效引用、历史，Push 有多分支、多标签入口。脏工作区的自动 Pull 依次保存、整合、恢复，可再更新子模块。`UI/Commands/QuickFetchCommand.cs:41`、`QuickPullCommand.cs:80`、`QuickPushCommand.cs`，`UI/Dialogs/PushMultipleBranchesWindow.xaml.cs` | 带 prune、tags 的 Fetch、指定目标和策略的 Pull、普通及 force-with-lease/force Push。空 Pull 先 fetch 判断，再做必要的保护和整合。 [操作](../crates/git/src/ops.rs#L38) · [空拉取复测](performance-plan.md#6-2026-11-16-空拉取优化对照-edd3e528) | 从排队、传输、保存、合并、恢复和核验分别看。自动贮藏的未跟踪包含范围应先对齐。 |
+| Fetch、Pull、Push、自动获取和快速命令 | Fetch 后可只失效引用、历史。Push 支持自定义目标、多分支和多标签。脏工作区的自动 Pull 依次保存、整合、恢复，可再更新子模块。`UI/Commands/QuickFetchCommand.cs:41`、`QuickPullCommand.cs:80`、`QuickPushCommand.cs`，`UI/Dialogs/PushWindow.xaml.cs:323`、`PushMultipleBranchesWindow.xaml.cs` | 带 prune、tags 的 Fetch、指定目标和策略的 Pull、普通及 force-with-lease/force Push。可推到自定义分支或完整引用。空 Pull 先 Fetch 判断，再做必要的保护和整合。 [操作](../crates/git/src/ops.rs#L38) · [空拉取复测](performance-plan.md#6-2026-11-16-空拉取优化对照-edd3e528) | 从排队、传输、保存、合并、恢复和核验分别看。自动贮藏的未跟踪包含范围应先对齐。 |
 
 ### 仓库、工作树、子模块、LFS 和分支模型
 
@@ -197,3 +197,26 @@ Windows 上对照 `6971d2a4`、含桌面 IPC 权限修复的首轮构建、以�
 最终慢推送的独立帧探针 `b662a91f` 和 `5d0c3f8b` 在确认后 321–328 ms 观察到 66% 的传输阶段进度，远端钩子仍在等待。推拉进度在可见采样中单调增加，切到其他仓库时未显示原任务，核验成功快照为 100%。慢推拉过程中含活动面板交互的样本仍观测到 89–111 ms 的帧间隔。
 
 `pnpm check` 通过。历史、拉取、Killer 推送和进度单元测试共 44 项通过，桌面后端 192 项通过，6 项按测试配置忽略。三套主题的 81 项定向界面回归通过，进度和操作响应的 54 项在样式改动后复验通过。
+
+## 2026-11-27 状态刷新与自定义推送复测，对照 `b5510493`
+
+Fork 把指定路径的状态合并进已有文件列表，完整状态由后台任务另行刷新。AweGit 切回已访问的仓库时立即显示缓存，等 HEAD 和索引相同、监听器提供完整的小批路径时先发布这些路径，随后扫描全仓。监听范围遗漏的变更、批量新增和忽略规则修改由完整扫描校正。普通推送由 Git 联系远端并确认结果。推送弹窗可指定分支名或 `refs/for/review` 等完整引用。 [状态刷新](../src/lib/shell/status-plan.ts) · [Git 推送](../crates/git/src/ops.rs)。
+
+两份 Windows release 构建在经典白色主题下串行执行。试验仓库含 25,000 个跟踪文件。每个版本每类场景各两次，选中其他标签后才改动工作树。可见时间从点击切回开始，后端时间取命令日志。指定路径场景等监听器报告单个新文件后切回。批量场景在子目录中加入 700 个文件后立即切回。
+
+| 观测项 | `b5510493` | 本轮构建 |
+| --- | ---: | ---: |
+| 批量场景中缓存行可见 | 43–45 ms | 33–37 ms |
+| 指定路径场景中新增行可见 | 334–858 ms | 101–113 ms |
+| 指定路径的后端读取 | 18–20 ms | 24–26 ms |
+| 指定路径发布后的全仓核对 | 样本中未执行 | 219–294 ms |
+| 700 个新文件中的首条可见 | 351–357 ms | 352–355 ms |
+| 进程树工作集采样峰值 | 454–475 MiB | 472–493 MiB |
+
+指定路径更早显示，后端单次读取用时略有增加。700 个新增文件的首条可见时间接近，两版在这组真实监听样本中均显示了新增行。三套主题另用受控的静默监听器验证新路径仍能被全仓扫描发现。工作集包含 WebView2 和 Git 子进程，区间来自短时间轮询采样。原始记录位于 `.lab/status-switch-fork/desktop-serial.log`，目录中的 `samples.json` 保留分段数据。计时的本轮构建使用相同的状态刷新实现，构建于推送 IPC 字段更名前。
+
+MSI 提取版移除嵌套 `.gitignore` 和 `.git/info/exclude` 内的规则后，变更列表自动显示原先被忽略的两个文件。样本位于 `.lab/status-switch-fork/candidate-ignore-4d8853a8`。
+
+Windows 生成了 x64 MSI 和 NSIS 安装包。两版均用 MSI 管理提取出的程序、独立配置和两块 100% 缩放的显示器测试。主窗口与流程窗口移到左侧副屏，重启后原位置和尺寸均恢复。包内 MinGit 完成公开 GitHub 仓库的匿名浅获取，用时 4,144 ms，随后通过桌面 IPC 对同一仓库的 Fetch 三次用时 1,282、1,377、1,952 ms。桌面推送使用隔离的本地远端，普通推送恢复了远端已删除而跟踪引用仍保留的 `main`，自定义推送写入了 `refs/for/review`，随后核对两个远端引用和本地上游配置。样本位于 `.lab/status-switch-fork/` 的 `baseline-windows-2862a7bf`、`candidate-windows-1f55157a`、`candidate-network-0c6427c3` 和 `candidate-push-b90004dc`。混合 DPI、带身份验证的远端与在线 LFS 留待相应环境验证。
+
+`pnpm check` 通过。`pnpm test` 共 481 项通过，6 项按配置跳过。首次定向回归有一次 Fetch 后未观察到提交读取，随后该用例在三套主题累计复跑 15 次通过。补充上游提交 ID 和独立分支提交的校验后，95 项定向界面回归全部通过。

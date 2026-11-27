@@ -976,6 +976,8 @@ export type Messages = {
     pullInto: string;
     pushTo: string;
     pushNewBranch: string;
+    pushCustomDestination: string;
+    pushDestination: string;
     noRemotes: string;
     pushAllTags: string;
     forcePush: string;

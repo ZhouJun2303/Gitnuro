@@ -1064,6 +1064,8 @@ export const zh: Messages = {
     pullInto: "合并到",
     pushTo: "推送到",
     pushNewBranch: "新建分支 {name}",
+    pushCustomDestination: "自定义目标…",
+    pushDestination: "分支名或完整引用",
     noRemotes: "没有远程",
     pushAllTags: "推送所有标签",
     forcePush: "强制推送",

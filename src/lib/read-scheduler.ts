@@ -15,6 +15,7 @@ export const STATUS_READS = ["workspace_status", "workspace_status_paths"];
 export const HISTORY_READS = ["commit_log", "commit_remote_marks", "repository_refs", "file_history", "search_log", "reflog", "in_progress", "merge_state", "blame_source", "blame_file"];
 const alongsideStatus = new Set(HISTORY_READS);
 alongsideStatus.add("repository_summary");
+alongsideStatus.add("file_diff");
 
 const flights = new Map<string, Promise<unknown>>();
 const cache = new Map<string, { value: unknown; bytes: number }>();
@@ -30,7 +31,7 @@ type Job = {
   start: () => void;
   prefetch: boolean;
   mutable: boolean;
-  /** History does not take the repository slot a worktree scan is holding. */
+  /** Interactive reads that can proceed alongside a worktree scan. */
   alongside: boolean;
   controller: AbortController;
   resolve: (value: unknown) => void;

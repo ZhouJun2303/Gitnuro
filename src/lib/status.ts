@@ -179,6 +179,7 @@ export type RefSnapshot = {
   labels?: Record<string, string[]>;
   revision?: number;
   head?: string | null;
+  currentHistoryTips?: string[];
   branches: BranchRow[];
   remotes: RemoteRow[];
   tags: TagRow[];

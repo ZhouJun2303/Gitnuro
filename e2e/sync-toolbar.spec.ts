@@ -1,5 +1,51 @@
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { pinLabSettings } from "./helpers";
+import { openLabScene, pinLabSettings } from "./helpers";
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`push accepts a full remote destination (${theme})`, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    expect((await restored.json()).ok).toBe(true);
+    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, pushAllTags: false, killerPush: true });
+    await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
+    await page.locator(".chrome-left").getByRole("button", { name: "Push", exact: true }).click();
+    const dialog = page.locator('[data-dialog="push"]');
+    await dialog.getByRole("combobox", { name: "Remote branch" }).selectOption({ label: "Custom destination…" });
+    const submit = dialog.getByRole("button", { name: "Push", exact: true });
+    await expect(submit).toBeDisabled();
+    await dialog.getByRole("textbox", { name: "Branch name or full ref" }).fill("refs/for/review");
+    const response = page.waitForResponse((item) => item.url().includes("/__lab/invoke") && item.request().method() === "POST"
+      && item.request().postDataJSON().args?.request?.remoteRef === "refs/for/review");
+    await submit.click();
+    const pushed = await response;
+    expect(pushed.request().postDataJSON().args.request).toMatchObject({ action: "pushRef", setUpstream: false, killerPush: false });
+    const result = await pushed.json();
+    expect(result.ok, result.error).toBe(true);
+    expect(result.value.outcome, result.value.error).toBe("completed");
+    expect(result.value.log).toContain("refs/heads/main:refs/for/review");
+  });
+
+  test(`push as accepts a different branch name (${theme})`, async ({ page, request }) => {
+    const restored = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    expect((await restored.json()).ok).toBe(true);
+    execFileSync("git", ["branch", "review-source"], { cwd: resolve(".lab/repos/pull-noop") });
+    await pinLabSettings(page, { fetchAutomatically: false });
+    await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
+    await page.locator('.sidebar .file-select[title^="review-source"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Push to another branch…", exact: true }).click();
+    const dialog = page.locator('[data-dialog="pushAs"]');
+    await dialog.getByRole("textbox", { name: "Branch name or full ref" }).fill("published-review");
+    const response = page.waitForResponse((item) => item.url().includes("/__lab/invoke") && item.request().method() === "POST"
+      && item.request().postDataJSON().args?.request?.remoteBranch === "published-review");
+    await dialog.getByRole("button", { name: "Push", exact: true }).click();
+    const result = await (await response).json();
+    expect(result.ok, result.error).toBe(true);
+    expect(result.value.outcome, result.value.error).toBe("completed");
+    expect(result.value.log).toContain("refs/heads/review-source:refs/heads/published-review");
+  });
+}
 
 for (const theme of ["apple", "light", "dark"] as const) {
   test(`busy toolbar sweep keeps its 300ms duration across motion preferences (${theme})`, async ({ page }) => {

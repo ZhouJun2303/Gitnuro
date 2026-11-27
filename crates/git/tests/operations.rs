@@ -305,7 +305,7 @@ fn fetch_push_and_fast_forward() {
 }
 
 #[test]
-fn push_with_no_new_commit_skips_the_remote_command() {
+fn push_with_no_new_commit_reports_an_unreachable_remote() {
     let origin = bare();
     let local = repo();
     commit_file(&local, "a.txt", "one\n", "first");
@@ -333,7 +333,7 @@ fn push_with_no_new_commit_skips_the_remote_command() {
 
     let missing = origin.path.with_extension("missing.git");
     local.git(&["remote", "set-url", "origin", &file_url(&missing)]);
-    perform(
+    let error = perform(
         &local.path,
         Mutation::Push {
             remote: Some("origin".into()),
@@ -345,7 +345,8 @@ fn push_with_no_new_commit_skips_the_remote_command() {
             rebase: false,
         },
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(error.to_string().contains("Could not read from remote repository"), "{error}");
 }
 
 #[test]
@@ -377,6 +378,7 @@ fn push_ref_same_name_pushes_the_chosen_branch() {
             killer_push: false,
             rebase: false,
             remote_branch: String::new(),
+            remote_ref: None,
             set_upstream: true,
             tags: false,
         },

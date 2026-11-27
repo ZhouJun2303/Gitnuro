@@ -1063,6 +1063,8 @@ export const en: Messages = {
     pullInto: "Into",
     pushTo: "To",
     pushNewBranch: "New branch {name}",
+    pushCustomDestination: "Custom destination…",
+    pushDestination: "Branch name or full ref",
     noRemotes: "No remotes",
     pushAllTags: "Push all tags",
     forcePush: "Force push",

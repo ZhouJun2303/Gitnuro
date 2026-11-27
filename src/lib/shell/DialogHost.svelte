@@ -277,8 +277,16 @@
           }
           else if (shell.dialog === "push") {
             const target = shell.pushTarget(shell.pushBranch, shell.pushTo);
+            const custom = shell.pushCustom?.trim();
+            if (shell.pushCustom !== null && (!custom || !target || !shell.pushBranch)) return;
+            const remoteRef = custom?.startsWith("refs/") ? custom : undefined;
             const request = target && shell.pushBranch
-              ? { action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteBranch: target.branch, setUpstream: target.setUpstream, tags: shell.syncTags, forceWithLease: shell.syncForce, force: false, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }
+              ? {
+                action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteRef,
+                remoteBranch: remoteRef ? "" : custom ?? target.branch, setUpstream: !remoteRef && target.setUpstream,
+                tags: shell.syncTags, forceWithLease: shell.syncForce, force: false,
+                killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
+              }
               : { action: "push", remote: shell.draft || null, setUpstream: !shell.refs?.branches.some((branch) => branch.current && branch.upstream), tags: shell.syncTags, forceWithLease: shell.syncForce, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase };
             shell.settings = { ...shell.settings, pushAllTags: shell.syncTags };
             void shell.savePrefs(false);
@@ -343,7 +351,15 @@
               if (shell.dialog === "ssh" && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
             }
           }
-          else if (shell.dialog === "pushAs") void shell.mutate({ action: "pushRef", remote: shell.draftExtra || "origin", branch: shell.draft, remoteBranch: shell.draftUser, forceWithLease: false, force: false, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase });
+          else if (shell.dialog === "pushAs") {
+            const target = shell.draftUser.trim();
+            const remoteRef = target.startsWith("refs/") ? target : undefined;
+            void shell.mutate({
+              action: "pushRef", remote: shell.draftExtra || "origin", branch: shell.draft,
+              remoteBranch: remoteRef ? "" : target, remoteRef,
+              forceWithLease: false, force: false, killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
+            });
+          }
           else if (shell.dialog === "askInput" && shell.pendingCommand) {
             const answers = Object.keys(shell.fieldValues).length > 0 ? { ...shell.fieldValues } : { input: shell.draft };
             const text = shell.fillCommand(shell.pendingCommand.command, answers);
@@ -623,11 +639,19 @@
                     {/each}
                   </div>
                 {/if}
-                <select bind:value={shell.pushTo} aria-label={shell.tr("dialog.remoteBranch")}>
+                <select value={shell.pushCustom === null ? shell.pushTo : "custom"} aria-label={shell.tr("dialog.remoteBranch")} onchange={(event) => {
+                  const value = event.currentTarget.value;
+                  shell.pushCustom = value === "custom" ? "" : null;
+                  if (shell.pushCustom === null) shell.pushTo = value;
+                }}>
                   {#each shell.pushBranchOptions() as option (option.value)}
                     <option value={option.value}>{option.label}</option>
                   {/each}
+                  <option value="custom">{shell.tr("dialog.pushCustomDestination")}</option>
                 </select>
+                {#if shell.pushCustom !== null}
+                  <input aria-label={shell.tr("dialog.pushDestination")} placeholder={shell.tr("dialog.pushDestination")} bind:value={shell.pushCustom} required />
+                {/if}
               {:else}
                 <span class="remote-target-empty">{shell.tr("dialog.noRemotes")}</span>
               {/if}
@@ -637,7 +661,7 @@
           <label class="check sync-indent"><input type="checkbox" bind:checked={shell.syncForce} /> {shell.tr("dialog.forcePush")}</label>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading}>{shell.tr("chrome.push")}</button>
+            <button class="commit" type="submit" disabled={loading || shell.pushCustom !== null && !shell.pushCustom.trim()}>{shell.tr("chrome.push")}</button>
           </div>
         {:else if shell.dialog === "stash"}
           <h2>{shell.tr("chrome.stash")}</h2>
@@ -967,7 +991,7 @@
           <h2>{shell.tr("menu.pushAs")}</h2>
           <label>{shell.tr("dialog.branch")}<input bind:value={shell.draft} /></label>
           <label>{shell.tr("dialog.remoteName")}<input bind:value={shell.draftExtra} /></label>
-          <label>{shell.tr("dialog.remoteBranch")}<input bind:value={shell.draftUser} /></label>
+          <label>{shell.tr("dialog.pushDestination")}<input bind:value={shell.draftUser} /></label>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={loading}>{shell.tr("chrome.push")}</button>

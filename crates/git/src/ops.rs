@@ -322,6 +322,9 @@ pub enum Mutation {
         /// When set, push `branch` to this remote branch name.
         #[serde(default)]
         remote_branch: String,
+        /// An explicit destination in the remote's refs namespace.
+        #[serde(default)]
+        remote_ref: Option<String>,
         #[serde(default)]
         set_upstream: bool,
         #[serde(default)]
@@ -541,9 +544,6 @@ impl Mutation {
 
 pub fn perform(repo: &Path, mutation: Mutation) -> Result<String, Error> {
     crate::cli::check_cancelled()?;
-    if push_is_up_to_date(repo, &mutation) {
-        return Ok(String::new());
-    }
     if let Mutation::Custom {
         command,
         repo: marked,
@@ -1148,6 +1148,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             force_with_lease,
             force,
             remote_branch,
+            remote_ref,
             set_upstream,
             tags,
             killer_push,
@@ -1159,6 +1160,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
                 branch: &branch,
                 source_commit: source_commit.as_deref(),
                 remote_branch: &remote_branch,
+                remote_ref: remote_ref.as_deref(),
                 force_with_lease,
                 force,
                 set_upstream,
@@ -1373,99 +1375,6 @@ fn push(
         }
     }
     push_with_killer(repo, args, None, killer_push, rebase, force_with_lease, force, target)
-}
-
-/// Avoid starting a network push when the local tracking ref already points at
-/// the exact commit that would be sent. The tracking ref is deliberately used
-/// as the proof: it keeps this path local and makes it conservative for a
-/// branch with no fetched remote state. Operations that may intentionally alter
-/// remote refs still go through Git below.
-pub fn push_is_up_to_date(repo: &Path, mutation: &Mutation) -> bool {
-    match mutation {
-        Mutation::Push {
-            remote,
-            set_upstream,
-            tags,
-            force_with_lease,
-            force,
-            ..
-        } => {
-            if *tags || *force_with_lease || *force {
-                return false;
-            }
-            let Some(target) = integration_target(repo, None, remote.as_deref(), None, *set_upstream) else { return false };
-            let Some(branch) = head_branch_name(repo) else { return false };
-            push_target_is_up_to_date(repo, &branch, None, &target.remote, &target.branch, *set_upstream)
-        }
-        Mutation::PushRef {
-            remote,
-            branch,
-            source_commit,
-            remote_branch,
-            set_upstream,
-            tags,
-            force_with_lease,
-            force,
-            ..
-        } => {
-            if *tags || *force_with_lease || *force {
-                return false;
-            }
-            let target = remote_branch.trim();
-            if check_name(remote).is_err() || check_name(branch).is_err() || (!target.is_empty() && check_name(target).is_err()) {
-                return false;
-            }
-            push_target_is_up_to_date(repo, branch, source_commit.as_deref(), remote, target, *set_upstream)
-        }
-        _ => return false,
-    }
-}
-
-fn push_target_is_up_to_date(
-    repo: &Path,
-    branch: &str,
-    source_commit: Option<&str>,
-    remote: &str,
-    remote_branch: &str,
-    set_upstream: bool,
-) -> bool {
-    if remote == "." {
-        return false;
-    }
-    let target = if remote_branch.is_empty() { branch } else { remote_branch };
-    let Ok(opened) = crate::open_repo(repo) else { return false };
-    let source = match source_commit {
-        Some(source) if matches!(source.len(), 40 | 64) && source.bytes().all(|byte| byte.is_ascii_hexdigit()) => source.to_string(),
-        Some(_) => return false,
-        None => {
-            let name = format!("refs/heads/{branch}");
-            let Ok(mut reference) = opened.find_reference(name.as_str()) else { return false };
-            let Ok(id) = reference.peel_to_id_in_place() else { return false };
-            id.to_string()
-        }
-    };
-    let tracking = format!("refs/remotes/{remote}/{target}");
-    let Ok(mut tracking) = opened.find_reference(tracking.as_str()) else { return false };
-    let Ok(tracking) = tracking.peel_to_id_in_place() else { return false };
-    let tracking = tracking.to_string();
-    if source != tracking {
-        return false;
-    }
-    if set_upstream {
-        let config = opened.config_snapshot();
-        let stored_remote = config.string(format!("branch.{branch}.remote")).map(|value| value.to_string());
-        let stored_merge = config.string(format!("branch.{branch}.merge")).map(|value| value.to_string());
-        let expected_merge = format!("refs/heads/{target}");
-        if stored_remote.as_deref() != Some(remote) || stored_merge.as_deref() != Some(expected_merge.as_str()) {
-            return false;
-        }
-    }
-    true
-}
-
-fn head_branch_name(repo: &Path) -> Option<String> {
-    let opened = crate::open_repo(repo).ok()?;
-    Some(opened.head().ok()?.referent_name()?.shorten().to_string())
 }
 
 /// The remote branch a rejected push would have updated. Recovery only
@@ -3494,6 +3403,7 @@ struct PushRefOptions<'a> {
     branch: &'a str,
     source_commit: Option<&'a str>,
     remote_branch: &'a str,
+    remote_ref: Option<&'a str>,
     force_with_lease: bool,
     force: bool,
     set_upstream: bool,
@@ -3522,20 +3432,27 @@ fn push_ref(repo: &Path, options: PushRefOptions<'_>) -> Result<(), Error> {
     let remote = check_name(options.remote)?;
     let branch = check_name(options.branch)?;
     let remote_branch = options.remote_branch.trim();
-    let target = if remote_branch.is_empty() {
-        branch
+    let (destination, target_branch) = if let Some(destination) = options.remote_ref {
+        let reference = gix::bstr::BStr::new(destination.as_bytes());
+        if !destination.starts_with("refs/") || gix::validate::reference::name(reference).is_err() {
+            return Err(Error::Rev(destination.into()));
+        }
+        (destination.to_string(), None)
     } else {
-        check_name(remote_branch)?
+        let target = if remote_branch.is_empty() { branch } else { check_name(remote_branch)? };
+        (format!("refs/heads/{target}"), Some(target))
     };
+    let set_upstream = options.set_upstream && target_branch.is_some();
+    let killer_push = options.killer_push && target_branch.is_some();
     // The branch selector must keep working when a tag has the same name.
     let source = match options.source_commit {
         Some(id) if matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) => id.to_string(),
         Some(id) => return Err(Error::Rev(id.into())),
         None => format!("refs/heads/{branch}"),
     };
-    let spec = format!("{source}:refs/heads/{target}");
+    let spec = format!("{source}:{destination}");
     let mut args = vec!["push".to_string()];
-    if options.set_upstream && options.source_commit.is_none() {
+    if set_upstream && options.source_commit.is_none() {
         args.push("--set-upstream".into());
     }
     if options.tags {
@@ -3549,21 +3466,21 @@ fn push_ref(repo: &Path, options: PushRefOptions<'_>) -> Result<(), Error> {
     }
     args.push(remote.to_string());
     args.push(spec);
-    let recovery = || integration_target(repo, Some(branch), Some(remote), Some(target), options.set_upstream);
+    let recovery = || integration_target(repo, Some(branch), Some(remote), target_branch, set_upstream);
     // A commit push names one object id. After integrating, the retry pushes the
     // branch tip that now contains the remote commits instead of that stale id.
-    let retry = (options.killer_push && options.source_commit.is_some()).then(|| {
+    let retry = (killer_push && options.source_commit.is_some()).then(|| {
         let mut retry = args.clone();
         if let Some(last) = retry.last_mut() {
-            *last = format!("refs/heads/{branch}:refs/heads/{target}");
+            *last = format!("refs/heads/{branch}:{destination}");
         }
         retry
     });
-    push_with_killer(repo, args, retry, options.killer_push, options.rebase, force_with_lease, force, recovery)?;
-    if options.set_upstream && options.source_commit.is_some() {
+    push_with_killer(repo, args, retry, killer_push, options.rebase, force_with_lease, force, recovery)?;
+    if set_upstream && options.source_commit.is_some() {
         // Git cannot infer the local branch when the refspec uses an object ID.
         config_local(repo, &format!("branch.{branch}.remote"), remote)?;
-        config_local(repo, &format!("branch.{branch}.merge"), &format!("refs/heads/{target}"))?;
+        config_local(repo, &format!("branch.{branch}.merge"), &destination)?;
     }
     Ok(())
 }

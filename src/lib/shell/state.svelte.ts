@@ -58,7 +58,7 @@ import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, sa
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
-import { mergeWatchNote, planStatusRefresh, sameFingerprint, type StatusProbe, type WatchNote } from "./status-plan";
+import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
 import { enqueueStage, projectStages, stageActions, type PendingStage } from "./staging";
 import { areasFor, patchActions, repositoryKey, type RefreshArea } from "../operation-policy";
 import { beginWorktree, finishWorktreeMutation, type WorktreeDialogState, type WorktreeHistory } from "./worktrees";
@@ -898,6 +898,7 @@ export class ShellState {
 
 
   pushTo = $state("");
+  pushCustom = $state<string | null>(null);
 
 
   cloneRoot = $state("");
@@ -3471,6 +3472,7 @@ export class ShellState {
       this.statusObservedRevision = 0;
       this.watchQueued = null;
       this.watchRevision = 0;
+      this.watchPaths = null;
     }
     if (!partialUpdate) {
       this.statusRevision = revision;
@@ -3630,8 +3632,10 @@ export class ShellState {
     // An unversioned event cannot be proved covered by a later snapshot.
     this.watchRevision = this.watchQueued === null ? revision :
       this.watchRevision > 0 && revision > 0 ? Math.max(this.watchRevision, revision) : 0;
-    this.watchPaths = this.watchQueued === null ? paths : this.watchPaths && paths ? [...new Set([...this.watchPaths, ...paths])] : null;
-    if (scope === "full" || (this.watchPaths?.length ?? 0) > 512) this.watchPaths = null;
+    this.watchPaths = scope === "status" && paths?.length && paths.length <= STATUS_PATH_LIMIT
+      ? (this.watchQueued === null ? paths : this.watchPaths && [...new Set([...this.watchPaths, ...paths])])
+      : null;
+    if ((this.watchPaths?.length ?? 0) > STATUS_PATH_LIMIT) this.watchPaths = null;
     if (this.watchQueued !== "full") this.watchQueued = scope;
   }
 
@@ -3651,8 +3655,10 @@ export class ShellState {
   async refresh(scope: "status" | "full" = "full", silent = false, paths: string[] | null = null) {
     const path = this.repoPath();
     if (!this.backend() || !path) return;
+    const files = scope === "status" && paths?.length && paths.length <= STATUS_PATH_LIMIT && this.snapshot
+      ? paths : null;
     if (this.writing || this.repoStagePending || this.backgroundFetch.has(this.jobKey(path))) {
-      this.queueWatch(scope, 0, paths); return;
+      this.queueWatch(scope, 0, files); return;
     }
     if (this.refreshing) {
       const queued = this.refreshQueued;
@@ -3663,20 +3669,33 @@ export class ShellState {
     }
     this.refreshing = true;
     const openGen = this.openGen, statusGen = this.statusGen;
+    const stillCurrent = () => openGen === this.openGen && statusGen === this.statusGen && this.viewing(path);
+    const selected = this.selectedPath;
+    const affectsSelection = () => files?.some((file) => file === selected || selected?.startsWith(file + "/"));
     // The open conflict read is the merge panel body. Cancelling it leaves the
     // headers up and the center on "no changes": the failure is "Preview superseded",
     // and message() turns that into an empty string.
     // A status scan must not cancel history that is already loading for this repository.
     const keep = scope === "status" ? [...HISTORY_READS] : [];
+    if (files && !affectsSelection()) keep.push("file_diff", "file_preview");
     if (this.textMerge) keep.push("conflict_view", "conflict_sides");
     invalidateReads(path, keep);
     try {
-      const gen = this.statusGen;
-      const value = await invoke<StatusSnapshot>(paths?.length ? "workspace_status_paths" : "workspace_status", paths?.length ? { path, files: paths } : { path });
-      if (openGen === this.openGen && gen === this.statusGen && this.viewing(path)) {
+      let value: StatusSnapshot;
+      if (files) {
+        try {
+          value = await invoke<StatusSnapshot>("workspace_status_paths", { path, files });
+        } catch {
+          if (!stillCurrent()) return;
+          value = await invoke<StatusSnapshot>("workspace_status", { path });
+        }
+      } else {
+        value = await invoke<StatusSnapshot>("workspace_status", { path });
+      }
+      if (stillCurrent()) {
         this.applySnapshot(value);
         if (scope === "full") this.scheduleAuxiliary(["refs", "history", "flow"]);
-        if (this.viewing(path) && (!paths || !this.selectedPath || paths.some((file) => file === this.selectedPath || this.selectedPath?.startsWith(`${file}/`)))) void this.loadDiff();
+        if (!value.statusPaths || selected !== this.selectedPath || affectsSelection()) void this.loadDiff();
       }
     } catch (error) {
       if (openGen === this.openGen && statusGen === this.statusGen && this.viewing(path)) {
@@ -3689,7 +3708,7 @@ export class ShellState {
       const next = this.refreshQueued;
       this.refreshQueued = null;
       if (next && this.viewing(next.path)) await this.refresh(next.scope, silent);
-      else if (this.viewing(path)) this.replayWatch();
+      else this.replayWatch();
     }
   }
 
@@ -3796,7 +3815,9 @@ export class ShellState {
       const delayedHistory = this.auxiliaryDeferHistory;
       this.auxiliaryDeferHistory = false;
       if (openGen !== this.openGen || !this.viewing(path)) return;
-      const history = changed.has("history") || (changed.has("refs") && (!this.allBranches || !!this.graphBranches?.length));
+      const scopedHistory = !!(this.graphSolo || this.graphBranches?.length || this.historyFilter
+        || (this.sideView === "search" && this.commitSearch.trim()));
+      const history = changed.has("history") || (changed.has("refs") && (scopedHistory || delayedHistory && !this.allBranches));
       const historyVisible = this.section === "history" || this.standalone === "history";
       const loadHistory = history && !(delayedHistory && !historyVisible);
       if (history && !loadHistory) this.historyRefreshPending = true;
@@ -3850,10 +3871,11 @@ export class ShellState {
       case "pullRef":
         return { title: `${this.tr("chrome.pull")} ${remote}/${text("branch")}`, command: this.gitLine(["pull", "--no-autostash", request.rebase ? "--rebase" : "--no-rebase", remote, text("branch")]) };
       case "pushRef": {
-        const target = text("remoteBranch") || text("branch");
+        const source = text("sourceCommit") || `refs/heads/${text("branch")}`;
+        const target = text("remoteRef") || `refs/heads/${text("remoteBranch") || text("branch")}`;
         return {
           title: this.tr("chrome.commandPushTo", { branch: text("branch"), remote }),
-          command: this.gitLine(["push", request.setUpstream ? "--set-upstream" : "", request.tags ? "--tags" : "", request.force ? "--force" : request.forceWithLease ? "--force-with-lease" : "", remote, text("remoteBranch") ? `${text("branch")}:${target}` : `HEAD:${target}`]),
+          command: this.gitLine(["push", request.setUpstream ? "--set-upstream" : "", request.tags ? "--tags" : "", request.force ? "--force" : request.forceWithLease ? "--force-with-lease" : "", remote, `${source}:${target}`]),
         };
       }
       case "checkout":
@@ -5505,6 +5527,7 @@ export class ShellState {
 
 
   selectPushRemote(remote: string) {
+    this.pushCustom = null;
     this.pushTo = this.pushTargetOn(remote);
   }
 
@@ -5512,6 +5535,7 @@ export class ShellState {
 
   /** Reset the target to the upstream branch, or the same name on the first remote. */
   resetPushTarget() {
+    this.pushCustom = null;
     const known = this.splitRemoteRef(this.refs?.branches.find((branch) => branch.name === this.pushBranch)?.upstream ?? "");
     const remote = known?.remote ?? this.refs?.remotes[0]?.name ?? "";
     this.pushTo = remote ? this.pushTargetOn(remote) : "";
@@ -6195,18 +6219,8 @@ export class ShellState {
         // Commits do not wait on the work tree. A quiet index can still have history,
         // and a painted status cache does not include the commit list.
         startHistory(!keepHistory || this.commitsLive.length === 0 || !this.refs);
-        if (plan.kind === "trust") {
-          this.stageStatusUnverified = false;
-          void this.loadDiff();
-          return;
-        }
-        if (plan.kind === "full") this.stageStatusUnverified = true;
-        if (plan.kind === "paths") {
-          const noted = this.repoWatchNotes.get(this.jobKey(this.snapshot?.path ?? path));
-          void this.validatePaths(path, gen, plan.paths, noted?.revision ?? 0);
-          return;
-        }
-        void this.refresh("status", true, null);
+        this.stageStatusUnverified = true;
+        void this.refresh("status", true, plan.kind === "paths" ? plan.paths : null);
         return;
       }
       if (!running) {
@@ -6270,31 +6284,6 @@ export class ShellState {
     this.factsPath = "";
     void this.fillTemplate();
   }
-
-  /** Refresh only the paths the watcher named, then keep that list. A full walk would defeat the switch. */
-  async validatePaths(path: string, gen: number, files: string[], notedRevision: number) {
-    try {
-      const value = await invoke<StatusSnapshot>("workspace_status_paths", { path, files });
-      if (gen !== this.openGen || !this.viewing(value.path)) return;
-      this.applySnapshot(value);
-      if (this.stageRefreshTimer != null) {
-        clearTimeout(this.stageRefreshTimer);
-        this.stageRefreshTimer = null;
-      }
-      this.stageStatusUnverified = false;
-      const key = this.jobKey(value.path);
-      const noted = this.repoWatchNotes.get(key);
-      if (!noted || noted.revision <= notedRevision) this.repoWatchNotes.delete(key);
-      void this.loadDiff();
-    } catch (error) {
-      if (gen !== this.openGen) return;
-      const text = this.message(error);
-      this.actionError = text;
-      if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
-    }
-  }
-
-
 
   composeTool(path: string, args: string) {
     return composeTool(this, path, args);
@@ -8457,6 +8446,9 @@ export class ShellState {
       if (this.inApp() && !document.hidden) {
         this.checkUpdateForCurrentDay();
         this.requestAutomaticFetch("focus");
+        if (!this.standalone && this.mode === "live" && this.snapshot && !this.refreshing) {
+          void this.refresh("status", true);
+        }
       }
     };
     const onVisibilityChange = () => {
@@ -8564,6 +8556,7 @@ export class ShellState {
         return;
       }
       if (this.watchCovered(scope, revision)) return;
+      if (path) this.noteRepoWatch(path, scope, revision, event.payload?.paths);
       if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath()))) {
         // A write ignores refreshes for its whole duration; replay the newest event when it ends.
         this.queueWatch(scope, revision, event.payload?.paths);

@@ -878,10 +878,10 @@ export async function flipStage(shell: ShellState, path: string, side: Side) {
     const repo = shell.repoPath();
     const file = rowOnSide(shell, path, side);
     if (!repo || !file) return;
-    // The optimistic stage projection moves the current row before Git returns.
-    const unstagedBefore = side === "unstaged" ? shell.shownUnstaged.map((item) => item.path) : [];
-    const selectedBefore = shell.selectedPath;
-    const sideBefore = shell.selectedSide;
+    const openGen = shell.openGen;
+    const picked = shell.picked;
+    const index = side === "unstaged" && shell.selectedSide === side && shell.selectedPath === path
+      ? shell.shownUnstaged.findIndex((item) => item.path === path) : -1;
     const key = `${shell.jobKey(repo)}\0${side}\0${path}`;
     const checking = file.letter === "C";
     if (checking && flipping.has(key)) return;
@@ -894,9 +894,8 @@ export async function flipStage(shell: ShellState, path: string, side: Side) {
       }
       const reading = readingOnly(shell);
       const result = await shell.runChange(side === "staged" ? "unstage_path" : "stage_path", { file: path }, reading);
-      if (side !== "unstaged" || !result || shell.repoPath() !== repo || sideBefore !== "unstaged" || selectedBefore !== path || shell.selectedPath !== path) return;
-      const index = unstagedBefore.indexOf(path);
-      if (index < 0) return;
+      // Clicking a pending row also counts as choosing a preview, even on the same path.
+      if (index < 0 || !result || shell.openGen !== openGen || shell.repoPath() !== repo || shell.selectedPath !== path || shell.picked !== picked) return;
       const remaining = shell.shownUnstaged.filter((item) => item.path !== path);
       const next = remaining[index] ?? remaining[index - 1];
       if (next) shell.selectFile(next.path, "unstaged");

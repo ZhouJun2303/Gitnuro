@@ -1,7 +1,7 @@
 //! Last status list for one repository. It lives beside settings, never inside `.git`.
 //!
-//! The file is the change list plus the HEAD/index fingerprint. A cold start paints it,
-//! then a live watcher decides whether it is still true. Writing happens off the status thread.
+//! The file is the change list plus the HEAD/index fingerprint. A cold start paints it
+//! while a full scan verifies the worktree. Writing happens off the status thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};

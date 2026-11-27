@@ -2,10 +2,11 @@
 
 ## 待处理
 
-- [ ] 正式安装包实机复测，覆盖真实远端网络长尾、系统峰值内存、原生窗口重启和多屏/DPI。历史 TLS 失败待真实远端复核。启动与命令的本地测量见 [性能记录](dev-docs/performance-plan.md#13-2026-11-26-真实仓库打开与常用命令复测对照-eaa465ad)。
-- [ ] 大仓库状态扫描按整仓、局部核验和界面发布分项补测，覆盖切回时有大量新增文件或监听信息不全的情况。见 [Fork 功能与桌面响应对照](dev-docs/fork-client-comparison.md)。
+- [ ] 在混合 DPI 的双屏环境复测原生窗口跨屏恢复，采集带身份验证的远端和在线 LFS 长尾。本轮通过了双屏均为 100% 时的窗口恢复，以及 Windows MSI 提取版的匿名 Fetch。 [本轮桌面和网络测量](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 ## 最近完成
+
+- [x] 切回大仓库先发布可操作的缓存，有完整路径批次时先刷新这些行，再全仓核对。暂存完成后保留用户在等待期间重新选中的文件。Fetch 只新增无关引用时复用当前分支的历史行。普通 Push 联系真实远端，推送和「推到其他分支」支持自定义目标。修复见本条所在提交 `perf: 优化工作区刷新并完善推送目标`。回归见 `worktree_rules_and_large_batches_request_full_status`、`push_checks_the_live_remote_when_a_tracking_ref_matches`、`push_with_no_new_commit_reports_an_unreachable_remote`、`push_ref_can_address_a_full_remote_ref`，以及 `e2e/status-switch.spec.ts`、`e2e/stage-queue.spec.ts`、`e2e/operation-performance.spec.ts`、`e2e/sync-toolbar.spec.ts` 的相关三主题用例。 [分项实测](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 - [x] 首次访问仓库先画可选中的提交行，稍后补推送状态。标签保留嵌套名和日期顺序，同名分支与标签按完整引用定位。已获取上游的普通快进拉取直接保留无交集的本地改动。推拉进度按任务发布，及时显示传输结束及后续核验。进度条使用纯色填充，减少 WebView2 长帧。本条所在提交 `perf: 加速仓库首屏与推拉流程`。回归见 `deferred_remote_marks_match_the_complete_history`、`tags_use_their_own_names_and_annotated_checkout_peels_to_the_commit`、`previously_fetched_fast_forward_keeps_disjoint_staged_and_unstaged_edits`、`sends_transfer_completion_before_git_closes_stderr`、`e2e/status-switch.spec.ts` 和 `e2e/operation-progress.spec.ts`。 [桌面复测](dev-docs/fork-client-comparison.md#2026-11-27-awegit-移植复测对照-6971d2a4)。
 

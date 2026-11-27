@@ -309,9 +309,15 @@ async function readContext(shell: ShellState, operation?: string, parts: Context
     const refsChanged = !shell.same(shell.refs, visibleRefs);
     if (!parts.history && !parts.deferHistory) {
       if (refsChanged) {
-        const loaded = new Set(shell.commitsLive.map((row) => row.id));
-        const previousTips = shell.refs?.labels ?? {};
-        if (Object.keys(nextRefs.labels ?? {}).some((id) => !loaded.has(id) && !Object.hasOwn(previousTips, id))) parts = { ...parts, history: true };
+        if (defaultBranchHistory(shell) && !shell.worktreeHistory && !shell.historyFilter && !hasSearch) {
+          const previousTips = shell.refs?.currentHistoryTips;
+          const nextTips = nextRefs.currentHistoryTips;
+          if (!previousTips || !nextTips || !shell.same(previousTips, nextTips)) parts = { ...parts, history: true };
+        } else {
+          const loaded = new Set(shell.commitsLive.map((row) => row.id));
+          const previousTips = shell.refs?.labels ?? {};
+          if (Object.keys(nextRefs.labels ?? {}).some((id) => !loaded.has(id) && !Object.hasOwn(previousTips, id))) parts = { ...parts, history: true };
+        }
       }
       const detached = (refs: RefSnapshot | null) => (refs?.worktrees ?? []).filter((row) => row.detached).map((row) => row.head);
       const scoped = shell.worktreeHistory;

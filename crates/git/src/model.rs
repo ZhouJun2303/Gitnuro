@@ -158,6 +158,9 @@ pub struct RefSnapshot {
     /// Commit HEAD points at, so the UI can tell which history row is rewordable.
     #[serde(default)]
     pub head: Option<String>,
+    /// Commit IDs that determine the default branch history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_history_tips: Option<Vec<String>>,
     pub branches: Vec<BranchRow>,
     pub labels: BTreeMap<String, Vec<String>>,
     pub remotes: Vec<RemoteRow>,
@@ -215,6 +218,10 @@ pub fn branch_commits_sorted(
 /// asks the caller for all branches, including detached worktree tips.
 pub fn current_branch_log_revisions(repo: &Path) -> Result<Vec<String>, Error> {
     let opened = crate::open_repo(repo)?;
+    current_branch_revisions(repo, &opened)
+}
+
+fn current_branch_revisions(repo: &Path, opened: &gix::Repository) -> Result<Vec<String>, Error> {
     let head = opened.head()?;
     let Some(current) = head.referent_name().filter(|_| !opened.is_bare() && head.id().is_some()) else {
         return Ok(Vec::new());
@@ -224,7 +231,7 @@ pub fn current_branch_log_revisions(repo: &Path) -> Result<Vec<String>, Error> {
     if opened.branch_remote_ref_name(current, gix::remote::Direction::Fetch).is_none() {
         return Ok(revisions);
     }
-    let upstream = match standard_upstream(&opened, &current_ref) {
+    let upstream = match standard_upstream(opened, &current_ref) {
         Some(upstream) => upstream,
         None => {
             let output = with_read(|| run_output(repo, &["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"]))?;
@@ -241,6 +248,19 @@ pub fn current_branch_log_revisions(repo: &Path) -> Result<Vec<String>, Error> {
         }
     }
     Ok(revisions)
+}
+
+fn current_history_tips(repo: &Path, opened: &gix::Repository) -> Option<Vec<String>> {
+    let revisions = current_branch_revisions(repo, opened).ok()?;
+    if revisions.is_empty() { return None; }
+    let mut tips = Vec::with_capacity(revisions.len());
+    for name in revisions {
+        let mut reference = opened.find_reference(name.as_str()).ok()?;
+        tips.push(reference.peel_to_id_in_place().ok()?.to_string());
+    }
+    tips.sort();
+    tips.dedup();
+    Some(tips)
 }
 
 /// Resolve the default fetch mapping in process. Git handles custom mappings and symbolic targets.
@@ -835,9 +855,11 @@ fn repository_refs_uncached(repo: &Path) -> Result<RefSnapshot, Error> {
             .unwrap_or_default()
     };
     let sign_off = first(&local, "signoff", "enabled");
-    let head = crate::open_repo(repo)
-        .and_then(|opened| Ok(opened.head()?.id().map(|id| id.to_string())))
-        .unwrap_or_else(|_| {
+    let opened = crate::open_repo(repo).ok();
+    let history_tips = opened.as_ref().and_then(|opened| current_history_tips(repo, opened));
+    let head = opened.as_ref()
+        .and_then(|opened| opened.head().ok().map(|head| head.id().map(|id| id.to_string())))
+        .unwrap_or_else(|| {
             run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])
                 .ok()
                 .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -859,6 +881,7 @@ fn repository_refs_uncached(repo: &Path) -> Result<RefSnapshot, Error> {
         Ok(RefSnapshot {
             revision: 0,
             head,
+            current_history_tips: history_tips,
             branches: joined(branches)?,
             labels,
             remotes,
