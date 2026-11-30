@@ -1914,20 +1914,33 @@ fn submodule_relative(checkouts: &[PathBuf], path: &Path) -> Option<String> {
     })
 }
 
-#[tauri::command]
-async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String, prompt: Option<String>) -> Result<tools::AgentDesktopOpened, String> {
-    tauri::async_runtime::spawn_blocking(move || tools::open_agent_desktop(&app, &repo_from(path)?, &found, prompt.as_deref()))
-        .await
-        .map_err(|error| error.to_string())?
+fn agent_launch_directory(path: Option<String>, test_launch: Option<bool>) -> Result<PathBuf, String> {
+    if test_launch == Some(true) {
+        if !cfg!(debug_assertions) {
+            return Err("Agent launch tests require a debug build.".into());
+        }
+        return tools::agent_test_directory();
+    }
+    repo_from(path)
 }
 
 #[tauri::command]
-async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, prompt: Option<String>) -> Result<(), String> {
+async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String, prompt: Option<String>, test_launch: Option<bool>) -> Result<tools::AgentDesktopOpened, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = agent_launch_directory(path, test_launch)?;
+        tools::open_agent_desktop(&app, &directory, &found, prompt.as_deref())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, prompt: Option<String>, test_launch: Option<bool>) -> Result<(), String> {
     if let Some(cli) = cli {
-        return tauri::async_runtime::spawn_blocking(move || tools::open_terminal_cli(&cli, &repo_from(path)?, prompt.as_deref()))
-            .await.map_err(|error| error.to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let directory = agent_launch_directory(path, test_launch)?;
+            tools::open_terminal_cli(&cli, &directory, prompt.as_deref())
+        }).await.map_err(|error| error.to_string())?;
     }
-    let repo = repo_from(path)?;
+    let repo = agent_launch_directory(path, test_launch)?;
     let loaded = settings::load().ok();
     if let Some(values) = loaded.as_ref() {
         if values.shell_kind != "default" && !values.shell_path.trim().is_empty() {
@@ -1949,6 +1962,68 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, pr
     }
     command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(all(test, debug_assertions, windows))]
+#[test]
+fn agent_launch_test_keeps_cli_and_desktop_writes_outside_the_checkout() {
+    use std::{fs, time::{Duration, Instant}};
+
+    let fixture = tools::agent_test_directory().unwrap();
+    let repo = fixture.join("checkout");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join("lib.rs"), "checkout source").unwrap();
+    let probe = fixture.join("agent.ps1");
+    fs::write(&probe, r#"
+$directory = (Get-Location).Path
+[IO.File]::WriteAllText((Join-Path $directory 'lib.rs'), 'agent write')
+[IO.File]::WriteAllText($env:TEST_AGENT_CAPTURE, $directory)
+"#).unwrap();
+
+    let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe").display().to_string();
+    let capture = fixture.join("cwd.txt");
+    let launch = tools::AgentLaunch {
+        args: format!("-NoProfile\n-NonInteractive\n-ExecutionPolicy\nBypass\n-File\n{}", probe.display()),
+        env: format!("TEST_AGENT_CAPTURE={}", capture.display()),
+    };
+    let cli = tools::TerminalCli { id: "fixture".into(), name: "Fixture".into(), path: powershell.clone(), launch: launch.clone() };
+    let app = tools::AgentDesktop { id: "fixture".into(), name: "Fixture".into(), path: powershell.clone(), url: String::new(), launch };
+
+    let directory = Some(repo.display().to_string());
+    let prompt = Some("你好".into());
+    let wait_for_capture = || {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let recorded = loop {
+            if let Ok(text) = fs::read_to_string(&capture) {
+                let directory = PathBuf::from(text);
+                if directory.is_absolute() && directory.join("lib.rs").is_file() { break directory; }
+            }
+            assert!(Instant::now() < deadline, "Agent did not report its working directory");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        fs::remove_file(&capture).unwrap();
+        assert_ne!(recorded, repo);
+        assert_eq!(recorded.parent(), fixture.parent());
+        assert!(recorded.file_name().unwrap().to_string_lossy().starts_with("awegit-agent-test-"));
+        assert!(awegit_git::discover(&recorded).is_none());
+        assert_eq!(fs::read_to_string(recorded.join("lib.rs")).unwrap(), "agent write");
+        recorded
+    };
+
+    tauri::async_runtime::block_on(open_terminal(directory.clone(), Some(cli), prompt.clone(), Some(true))).unwrap();
+    let cli_directory = wait_for_capture();
+    let opened = tauri::async_runtime::block_on(open_agent_desktop(directory, app, powershell, prompt, Some(true))).unwrap();
+    let desktop_directory = wait_for_capture();
+
+    assert_ne!(cli_directory, desktop_directory);
+    assert_eq!(fs::read_to_string(repo.join("lib.rs")).unwrap(), "checkout source");
+    for directory in [cli_directory, desktop_directory] {
+        fs::remove_file(directory.join("lib.rs")).unwrap();
+        let _ = fs::remove_dir(directory);
+    }
+    let _ = fs::remove_file(opened.prompt_file.unwrap());
+    let _ = fs::remove_dir_all(fixture);
 }
 
 #[tauri::command]

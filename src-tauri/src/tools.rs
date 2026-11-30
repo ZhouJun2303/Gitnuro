@@ -523,7 +523,7 @@ pub fn prompt_file_flag(id: &str) -> Option<&'static str> {
     }
 }
 
-fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String> {
+fn unique_tool_path(dir: &Path, prefix: &str, extension: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -531,9 +531,24 @@ fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
+    dir.join(format!("{prefix}-{}-{nanos}-{n}.{extension}", std::process::id()))
+}
+
+fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("awegit-ai-merge");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    Ok(dir.join(format!("{prefix}-{}-{nanos}-{n}.{extension}", std::process::id())))
+    Ok(unique_tool_path(&dir, prefix, extension))
+}
+
+pub(crate) fn agent_test_directory() -> Result<PathBuf, String> {
+    let root = std::path::absolute(std::env::temp_dir()).map_err(|error| error.to_string())?;
+    let actual_root = root.canonicalize().map_err(|error| error.to_string())?;
+    if awegit_git::discover(actual_root).is_some() {
+        return Err("The system temporary directory is inside a Git repository.".into());
+    }
+    let directory = unique_tool_path(&root, "awegit-agent-test", "dir");
+    std::fs::create_dir(&directory).map_err(|error| error.to_string())?;
+    Ok(directory)
 }
 
 fn write_prompt_file(prompt: &str) -> Result<PathBuf, String> {

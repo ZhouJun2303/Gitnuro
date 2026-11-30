@@ -28,7 +28,6 @@
 
   async function launchAll() {
     if (!shell.appInfo?.debug || !path || disabled || testing || targets.length === 0) return;
-    const directory = path;
     const launchTargets = targets;
     const failures: string[] = [];
     let pasteRequired = false;
@@ -39,7 +38,7 @@
       for (const { name, cmd, args } of launchTargets) {
         if (closed) return;
         try {
-          const opened = await invoke<{ prefilled: boolean } | null>(cmd, { path: directory, prompt, ...args });
+          const opened = await invoke<{ prefilled: boolean } | null>(cmd, { testLaunch: true, prompt, ...args });
           pasteRequired ||= cmd === "open_agent_desktop" && !opened?.prefilled;
         } catch (error) {
           failures.push(`${name} · ${shell.message(error)}`);

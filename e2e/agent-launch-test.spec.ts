@@ -8,7 +8,7 @@ const themes = [
 ] as const;
 
 type Theme = (typeof themes)[number];
-type Launch = { path?: string; prompt?: string; cli?: { id: string }; app?: { id: string }; found?: string };
+type Launch = { path?: string; testLaunch?: boolean; prompt?: string; cli?: { id: string }; app?: { id: string }; found?: string };
 
 async function interceptAgents(page: Page, debug: boolean) {
   await pinLabSettings(page, {
@@ -45,7 +45,7 @@ async function openAgentDialog(page: Page, kind: "aiMerge" | "conflictAgent", th
 }
 
 for (const theme of themes) {
-  test(`debug agent launch test opens detected tools with 你好 in both dialogs (${theme.theme})`, async ({ page }) => {
+  test(`debug agent launch test opens detected tools with 你好 outside the current repository (${theme.theme})`, async ({ page }) => {
     test.setTimeout(150_000);
     const launches = await interceptAgents(page, true);
     for (const kind of ["aiMerge", "conflictAgent"] as const) {
@@ -63,7 +63,7 @@ for (const theme of themes) {
       await expect(button).toBeEnabled();
       const batch = launches.slice(start);
       expect(batch.map((args) => args.cli?.id ?? args.app?.id).sort()).toEqual(["claude-desktop", "codex", "cursor", "grok"]);
-      expect(batch.every((args) => args.prompt === "你好" && args.path && args.path === batch[0]?.path)).toBe(true);
+      expect(batch.every((args) => args.prompt === "你好" && args.testLaunch === true && args.path === undefined)).toBe(true);
       expect(batch.find((args) => args.app?.id === "cursor")?.found).toBe("url:C:/lab/Cursor.exe");
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("你好");
       await expect(prompt).toHaveValue("reviewed task draft");

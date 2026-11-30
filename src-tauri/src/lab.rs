@@ -411,7 +411,8 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "open_agent_desktop" => {
             let prompt: Option<String> = req(args, "prompt")?;
             let mut prompt_file = None;
-            if let Some(prompt) = prompt {
+            let test_launch = args.get("testLaunch").and_then(Value::as_bool) == Some(true);
+            if let Some(prompt) = prompt.filter(|_| !test_launch) {
                 let repo = super::repo_from(req(args, "path")?)?;
                 let file = crate::tools::conflict_brief_path(&repo, &prompt)?;
                 prompt_file = Some(file.display().to_string());
