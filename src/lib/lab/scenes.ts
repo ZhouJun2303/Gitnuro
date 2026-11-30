@@ -142,6 +142,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "checkout-conflict", group: "仓库状态", title: "切换分支 · 恢复本地修改冲突", repo: "checkout-conflict", ready: '.sidebar .file-select[title="topic"]' }),
   scene({ id: "tag-order", group: "主界面", title: "标签 · 时间倒序与目录分组", repo: "tags", ready: '.sidebar .file-select[title="v2.0.1"]' }),
   scene({ id: "branch-badges", group: "主界面", title: "分支角标", repo: "full", ready: ".sidebar .track-dot.missing" }),
+  scene({ id: "branch-sync", group: "主界面", title: "分支 · 上游、同步与远程默认分支", repo: "branch-sync", ready: ".sidebar .remote-default" }),
   scene({ id: "vertical-tabs", group: "主界面", title: "垂直标签", repo: "full", ready: ".vertical-tabs" }),
   scene({ id: "workspace-tabs", group: "主界面", title: "工作区项目标签 · 弹性宽度", repo: "full", ready: ".chrome-tabs .tab" }),
   scene({ id: "workspace-recent", group: "主界面", title: "最近工作区 · 固定项目", repo: "full", ready: ".chrome-tabs .tab .file-select" }),

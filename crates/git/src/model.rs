@@ -90,6 +90,9 @@ pub struct CommitDetail {
 pub struct BranchRow {
     pub name: String,
     pub upstream: Option<String>,
+    /// Remote-tracking ref without the refs/remotes/ prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
     pub current: bool,
@@ -2051,7 +2054,7 @@ fn local_branches(repo: &Path) -> Result<Vec<BranchRow>, Error> {
         repo,
         &[
             "for-each-ref",
-            "--format=%(refname:lstrip=2)%09%(upstream:short)%09%(upstream:track)%09%(HEAD)",
+            "--format=%(refname:lstrip=2)%09%(upstream:short)%09%(upstream:track)%09%(HEAD)%09%(upstream)",
             "refs/heads",
         ],
     )?;
@@ -2068,14 +2071,18 @@ fn local_branches(repo: &Path) -> Result<Vec<BranchRow>, Error> {
             .filter(|item| !item.is_empty())
             .map(str::to_string);
         let track = fields.next().unwrap_or("");
-        let current = has_checkout && fields.next().unwrap_or("") == "*";
+        let head = fields.next().unwrap_or("");
+        let remote_upstream = fields.next()
+            .and_then(|reference| reference.strip_prefix("refs/remotes/"))
+            .map(str::to_string);
         let (ahead, behind) = parse_track(track);
         branches.push(BranchRow {
             name,
             upstream,
+            remote_upstream,
             ahead,
             behind,
-            current,
+            current: has_checkout && head == "*",
         });
     }
     Ok(branches)

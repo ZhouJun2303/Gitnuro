@@ -322,7 +322,7 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.loadBlobPane();
     return;
   }
-  if (id === "sidebar") {
+  if (id === "sidebar" || id === "branch-sync") {
     shell.collapsedSide = [];
     shell.sideQuery = "";
     return;

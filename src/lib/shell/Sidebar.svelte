@@ -5,15 +5,16 @@
   import { branchGroup, onVirtualScroll, rowAtUnit } from "../view";
   import { invoke } from "../perf";
   import { localBranchMenu, remoteBranchMenu } from "./branch-menu";
-  import { liveSideRows, type SideRow } from "./sideRows";
+  import { liveSideRows, sidebarBranchTracking, type SideRow } from "./sideRows";
   import { beginWorktree, checkoutBadges, detachedWorktreeNames, integrationBadge, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
   import { createWorktreeStatus } from "./worktree-status.svelte";
-  import type { WorktreeRow } from "../status";
+  import type { BranchRow, WorktreeRow } from "../status";
 
   const shell = getShell();
   const pageSize = 10;
   let limits = $state({ tags: pageSize, stashes: pageSize });
   const sideRows = $derived(shell.mode === "live" && shell.refs ? liveSideRows(shell, limits) : []);
+  const branchTracking = $derived(sidebarBranchTracking(shell.refs));
   const worktreeHeight = $derived(Math.max(shell.rowSide + 16, Math.ceil(shell.settings.sidebarFontSize * 1.66) + 8));
   const sideOffsets = $derived.by(() => {
     const offsets = new Uint32Array(sideRows.length + 1);
@@ -148,6 +149,44 @@
     );
     if (row.showAll) actions.push({ label: shell.tr("chrome.showAll"), run: () => shell.showAllRefs() });
     return actions;
+  }
+
+  function syncDetails(branch: BranchRow) {
+    return [
+      branch.ahead > 0 ? shell.tr("chrome.syncAhead", { count: String(branch.ahead) }) : "",
+      branch.behind > 0 ? shell.tr("chrome.syncBehind", { count: String(branch.behind) }) : "",
+    ].filter(Boolean).join(" · ");
+  }
+
+  function localBranchStatus(branch: BranchRow) {
+    if (branch.remoteUpstream) {
+      const upstream = branchTracking.defaultRefs.get(branch.remoteUpstream) ?? branch.remoteUpstream;
+      if (!branchTracking.remoteRefs.has(upstream)) {
+        return { kind: "gone", label: shell.tr("chrome.upstreamMissing"), detail: shell.tr("chrome.remoteGone", { ref: branch.remoteUpstream }) };
+      }
+      const counts = syncDetails(branch);
+      const label = counts ? "" : shell.tr("chrome.branchInSync");
+      return { kind: "mirrored", label, detail: [shell.tr("chrome.remoteTracked", { ref: upstream }), counts || label].join(" · ") };
+    }
+    if (branchTracking.remoteNames.has(branch.name)) {
+      return { kind: "available", label: shell.tr("chrome.branchUntracked"), detail: shell.tr("chrome.sameNameUntracked") };
+    }
+    return { kind: "missing", label: "", detail: shell.tr("chrome.localOnly") };
+  }
+
+  function remoteBranchStatus(ref: string, name: string) {
+    const locals = branchTracking.trackers.get(ref);
+    if (!locals) {
+      if (branchTracking.locals.has(name)) {
+        return { kind: "available", label: shell.tr("chrome.branchUntracked"), detail: shell.tr("chrome.sameNameUntracked") };
+      }
+      const label = shell.tr("chrome.remoteOnly");
+      return { kind: "remote-only", label, detail: label };
+    }
+    const differs = locals.some((branch) => branch.ahead > 0 || branch.behind > 0);
+    const label = shell.tr(differs ? "chrome.branchOutOfSync" : "chrome.branchInSync");
+    const detail = locals.map((branch) => `${branch.name} · ${syncDetails(branch) || shell.tr("chrome.branchInSync")}`).join("\n");
+    return { kind: differs ? "out-of-sync" : "in-sync", label, detail };
   }
 
 </script>
@@ -290,9 +329,10 @@
             <span class="name">{row.label}</span>
           </button>
         {:else if row.kind === "local"}
-          {@const remoteState = shell.branchRemoteState(row.name)}
+          {@const status = localBranchStatus(row)}
           {@const checkedOut = occupiedWorktree(shell, row.name)}
-          {@const syncTitle = [row.ahead > 0 ? shell.tr("chrome.syncAhead", { count: String(row.ahead) }) : "", row.behind > 0 ? shell.tr("chrome.syncBehind", { count: String(row.behind) }) : ""].filter(Boolean).join(" · ") + (row.upstream ? ` · ${row.upstream}` : "")}
+          {@const title = `${row.name} · ${status.detail}`}
+          {@const descriptionId = `sidebar-${row.key}-status`}
           <div
             class="side nested"
             class:deep={row.deep}
@@ -301,43 +341,45 @@
             role="group"
             oncontextmenu={(event) => shell.openMenu(event, localBranchMenu(shell, row))}
           >
-            <button class="file-select" type="button" title={remoteState === "missing" ? `${row.name} · ${shell.tr("chrome.localOnly")}` : row.name} onclick={(event) => { clearLocate(); shell.sideSelected = `local:${row.name}`; if (event.ctrlKey || event.metaKey) shell.compareWith = row.name; else locate(event, row.name); }} ondblclick={() => !row.current && checkout(row.name)}>
+            <button class="file-select" type="button" title={status.kind === "missing" ? title : row.name} aria-label={row.name} aria-describedby={descriptionId} onclick={(event) => { clearLocate(); shell.sideSelected = `local:${row.name}`; if (event.ctrlKey || event.metaKey) shell.compareWith = row.name; else locate(event, row.name); }} ondblclick={() => !row.current && checkout(row.name)}>
               <span class="twist"></span>
               {@render glyph(row.current ? "check" : checkedOut ? "worktree" : "branch")}
-              {#if remoteState === "missing"}
-                <span class="track-dot missing" title={shell.tr("chrome.localOnly")}></span>
-              {:else if remoteState === "mirrored"}
-                <span class="track-dot mirrored" title={shell.tr("chrome.trackedRemote")}></span>
-              {/if}
-              <span class="name">{shell.pinnedHere.has(row.name) ? "• " : ""}{row.group ? row.name.slice(row.group.length + 1) : row.name}</span>
+              <span class="track-dot {status.kind}" title={status.detail} aria-hidden="true"></span>
+              <span class="name" {title}>{shell.pinnedHere.has(row.name) ? "• " : ""}{row.group ? row.name.slice(row.group.length + 1) : row.name}</span>
               {#if shell.pendingReference(row.name)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
+              {#if status.label}<span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>{/if}
               {#if row.ahead > 0 || row.behind > 0}
-                <span class="sync" title={syncTitle}>
+                <span class="sync" title={status.kind === "mirrored" ? status.detail : [syncDetails(row), row.upstream].filter(Boolean).join(" · ")}>
                   {#if row.ahead > 0}<span class="ahead up">{row.ahead}</span>{/if}
                   {#if row.behind > 0}<span class="ahead down">{row.behind}</span>{/if}
                 </span>
               {/if}
+              <span id={descriptionId} hidden>{status.detail}</span>
             </button>
             {@render branchSwitches(row.name, !row.current && shell.mode === "live")}
           </div>
         {:else if row.kind === "remote"}
+          {@const defaultBranch = row.head ? shell.tr("chrome.remoteDefaultBranch", { branch: row.head }) : ""}
+          {@const descriptionId = `sidebar-${row.key}-status`}
           <div class="side nested" class:selected={shell.sideSelected === `remote:${row.name}`} role="group" oncontextmenu={(event) => shell.openMenu(event, [
             { label: shell.tr("chrome.fetch"), run: () => shell.mutate({ action: "fetch", remote: row.name, prune: shell.settings.fetchPrune, tags: shell.settings.fetchTags }) },
             { label: shell.tr("dialog.url"), run: () => { shell.remoteEdit = true; shell.draft = row.name; shell.draftExtra = row.url; shell.dialog = "remote"; } },
             { label: shell.tr("menu.editRefspecs"), disabled: shell.writeBlocked, run: () => void shell.openRemoteRefspecs(row.name) },
             { label: shell.tr("menu.remove"), run: () => shell.mutate({ action: "removeRemote", name: row.name }) },
           ])}>
-            <button class="file-select" type="button" aria-expanded={row.empty ? undefined : shell.sideOpen(`remote:${row.name}`)} title={row.url} onclick={() => (row.empty ? (shell.sideSelected = `remote:${row.name}`) : shell.pickSide(`remote:${row.name}`))}>
+            <button class="file-select" type="button" aria-expanded={row.empty ? undefined : shell.sideOpen(`remote:${row.name}`)} aria-label={row.name} aria-describedby={defaultBranch ? descriptionId : undefined} title={row.url} onclick={() => (row.empty ? (shell.sideSelected = `remote:${row.name}`) : shell.pickSide(`remote:${row.name}`))}>
               <span class="twist">{#if !row.empty}{@render chevron(shell.sideOpen(`remote:${row.name}`))}{/if}</span>
               {@render glyph("remote")}
               <span class="name">{row.name}</span>
+              {#if defaultBranch}<span id={descriptionId} class="remote-default" title={defaultBranch}>{defaultBranch}</span>{/if}
               {#if shell.pendingReference(row.name)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
             </button>
           </div>
-        {:else if row.kind === "remoteHead"}
-          <div class="side nested deep quiet"><span class="twist"></span>{@render glyph("branch")}<span class="name">HEAD → {row.head}</span></div>
         {:else if row.kind === "remoteBranch"}
           {@const checkedOut = occupiedWorktree(shell, row.name)}
+          {@const remoteRef = `${row.remote}/${row.name}`}
+          {@const status = remoteBranchStatus(remoteRef, row.name)}
+          {@const descriptionId = `sidebar-${row.key}-status`}
           <div
             class="side nested deep"
             class:deeper={row.deeper}
@@ -345,11 +387,13 @@
             role="group"
             oncontextmenu={(event) => shell.openMenu(event, remoteBranchMenu(shell, row))}
           >
-            <button class="file-select" type="button" title={`${row.remote}/${row.name}`} onclick={(event) => { shell.sideSelected = `remote:${row.remote}:${row.name}`; locate(event, `${row.remote}/${row.name}`); }} ondblclick={() => checkout(`${row.remote}/${row.name}`, { remote: row.remote, branch: row.name })}>
+            <button class="file-select" type="button" title={remoteRef} aria-label={row.label} aria-describedby={descriptionId} onclick={(event) => { shell.sideSelected = `remote:${row.remote}:${row.name}`; locate(event, remoteRef); }} ondblclick={() => checkout(remoteRef, { remote: row.remote, branch: row.name })}>
               <span class="twist"></span>
               {@render glyph(checkedOut ? "worktree" : "branch")}
-              <span class="name">{row.label}</span>
-              {#if shell.pendingReference(row.name) || shell.pendingReference(`${row.remote}/${row.name}`)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
+              <span class="name" title={`${remoteRef}\n${status.detail}`}>{row.label}</span>
+              {#if shell.pendingReference(row.name) || shell.pendingReference(remoteRef)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
+              <span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>
+              <span id={descriptionId} hidden>{status.label === status.detail ? status.detail : `${status.label} · ${status.detail}`}</span>
             </button>
             {@render branchSwitches(`${row.remote}/${row.name}`, shell.mode === "live")}
           </div>
@@ -494,14 +538,14 @@
         {@render sideHead("remotes", shell.tr("chrome.remotes"))}
         {#if shell.sideOpen("remotes") && (shell.matchesQuery("origin", shell.sideQuery) || shell.matchesQuery("main", shell.sideQuery))}
         <div class="side nested" class:selected={shell.sideSelected === "remote:origin"}>
-          <button class="file-select" type="button" aria-expanded={shell.sideOpen("remote:origin")} onclick={() => shell.pickSide("remote:origin")}>
+          <button class="file-select" type="button" aria-label="origin" aria-describedby="sidebar-sample-origin-default" aria-expanded={shell.sideOpen("remote:origin")} onclick={() => shell.pickSide("remote:origin")}>
             <span class="twist">{@render chevron(shell.sideOpen("remote:origin"))}</span>
             {@render glyph("remote")}
             <span class="name">origin</span>
+            <span id="sidebar-sample-origin-default" class="remote-default">{shell.tr("chrome.remoteDefaultBranch", { branch: "main" })}</span>
           </button>
         </div>
         {#if shell.sideOpen("remote:origin")}
-        <div class="side nested deep quiet"><span class="twist"></span>{@render glyph("branch")}<span class="name">HEAD → main</span></div>
         <div
           class="side nested deep"
           class:selected={shell.sideSelected === "remote:origin:main"}

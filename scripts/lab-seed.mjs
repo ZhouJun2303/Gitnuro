@@ -613,6 +613,29 @@ function seedGoneUpstreamRepo() {
   git(path, ["push", "origin", "--delete", "Dev/EnterFast_2026_10_27"]);
 }
 
+function seedBranchSyncRepo() {
+  const path = join(repos, "branch-sync");
+  const bare = join(lab, "branch-sync.git");
+  wipe(path); wipe(bare);
+  initBare(bare);
+  git(bare, ["symbolic-ref", "HEAD", "refs/heads/master"]);
+  initWork(path);
+  commit(path, "note.txt", "base\n", "base");
+  git(path, ["branch", "-m", "dev-local"]);
+  git(path, ["remote", "add", "origin", fileUrl(bare)]);
+  git(path, ["push", "origin", "HEAD:refs/heads/master", "HEAD:refs/heads/develop",
+    "HEAD:refs/heads/stable", "HEAD:refs/heads/topic", "HEAD:refs/heads/removed"]);
+  git(path, ["remote", "set-head", "origin", "--auto"]);
+  git(path, ["branch", "--set-upstream-to=origin/develop", "dev-local"]);
+  git(path, ["branch", "--track", "stable", "origin/stable"]);
+  git(path, ["branch", "--no-track", "topic"]);
+  git(path, ["branch", "--track", "removed", "origin/removed"]);
+  git(path, ["push", "origin", "--delete", "removed"]);
+  const remoteTip = git(path, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "remote update"]).stdout.trim();
+  git(path, ["push", "origin", `${remoteTip}:refs/heads/develop`]);
+  commit(path, "note.txt", "local update\n", "local update");
+}
+
 function seedRevertRepo() {
   const path = join(repos, "revert");
   wipe(path);
@@ -857,6 +880,7 @@ const restore = {
   "submodule-foreign-path": seedSubmoduleForeignPathRepo,
   "submodule-health": seedSubmoduleHealthRepo,
   "gone-upstream": seedGoneUpstreamRepo,
+  "branch-sync": seedBranchSyncRepo,
   "pull-deleted": seedPullDeletedRepo,
   "pull-noop": seedPullNoopRepo,
   "pull-disjoint": () => seedPullNoopRepo("pull-disjoint"),
@@ -1094,6 +1118,7 @@ seedHistoryImagesRepo();
 seedStageManyRepo();
 seedStageManyRepo("stage-dense", true);
 seedGoneUpstreamRepo();
+seedBranchSyncRepo();
 
 const detached = join(repos, "detached");
 initWork(detached);
