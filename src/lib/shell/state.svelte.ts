@@ -1187,7 +1187,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.0.20");
+  appVersion = $state("2.0.21");
 
   appInfo = $state<AppInfo | null>(null);
 
