@@ -44,6 +44,21 @@ fn scoped_status_reads_are_allowed_only_in_repository_windows() {
 }
 
 #[test]
+fn worktree_statuses_is_only_allowed_in_local_workspace_windows() {
+    let mut context = context();
+    let acl = context.runtime_authority_mut();
+    let command = "worktree_statuses";
+    let remote = Origin::Remote { url: "https://example.com".parse().unwrap() };
+    for window in ["main", "desk", "merge"] {
+        assert!(acl.resolve_access(command, window, window, &Origin::Local).is_some(), "{window}");
+        assert!(acl.resolve_access(command, window, window, &remote).is_none(), "{window}");
+    }
+    for window in ["blame", "history", "blob", "flow-test", "unrelated"] {
+        assert!(acl.resolve_access(command, window, window, &Origin::Local).is_none(), "{window}");
+    }
+}
+
+#[test]
 fn viewer_reads_do_not_grant_task_cancellation_or_lock_removal() {
     let mut context = context();
     let acl = context.runtime_authority_mut();
