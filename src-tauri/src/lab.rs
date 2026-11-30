@@ -238,7 +238,7 @@ fn layout() -> Result<Value, String> {
         "duplicate": text(repos.join("copies").join("full")),
         "pushbox": text(repos.join("pushbox")),
     });
-    for name in ["refspecs-patches", "ai-merge-many", "ai-conflict-many"] {
+    for name in ["refspecs-patches", "ai-merge-many", "ai-conflict-many", "worktree-status"] {
         layout[name] = json!(text(repos.join(name)));
     }
     Ok(layout)
@@ -356,7 +356,8 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "repository_refs" => done_result(super::repository_refs(req(args, "path")?)),
         "submodule_remote_status" => done_result(super::submodule_remote_status(req(args, "path")?, req(args, "submodule")?)),
         "linked_worktree_paths" => done(super::linked_worktree_paths(req(args, "paths")?)),
-        "worktree_statuses" => done_result(tauri::async_runtime::block_on(super::worktree_statuses(req(args, "path")?))),
+        "worktree_statuses" => done_result(tauri::async_runtime::block_on(super::worktree_statuses(req(args, "path")?, req(args, "targets")?))),
+        "worktree_integrations" => done_result(tauri::async_runtime::block_on(super::worktree_integrations(req(args, "path")?, req(args, "base")?, req(args, "heads")?))),
         "worktree_details" => done_result(super::worktree_details(req(args, "path")?, req(args, "target")?)),
         "worktree_compare" => done_result(super::worktree_compare(req(args, "path")?, req(args, "head")?, req(args, "base")?)),
         "worktree_prune_preview" => done_result(super::worktree_prune_preview(req(args, "path")?)),

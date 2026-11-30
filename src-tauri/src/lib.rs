@@ -625,24 +625,43 @@ fn linked_worktree_paths(paths: Vec<String>) -> Vec<String> {
 #[tauri::command]
 async fn worktree_statuses(
     path: Option<String>,
-) -> Result<std::collections::BTreeMap<String, bool>, String> {
+    targets: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, awegit_git::worktree::CheckoutStatus>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let repo = repo_from(path)?;
-        ensure_worktree_lab_repo(&repo)?;
         let common = awegit_git::worktree::common_dir(&repo).map_err(|error| error.to_string())?;
-        reads::shared(format!("worktree-status:{}", awegit_git::repo_key(&common)), || {
-            let rows = awegit_git::worktree::list(&repo).map_err(|error| error.to_string())?;
-            let statuses = rows.into_iter()
-                .filter(|row| !row.bare && !row.missing)
-                .filter_map(|row| {
-                    let path = Path::new(&row.path);
-                    lab::ensure_lab_path(path).ok()?;
-                    let dirty = awegit_git::worktree::is_dirty(path, &common).ok()?;
-                    Some((row.path, dirty))
-                })
-                .collect();
-            Ok(statuses)
-        })
+        lab::ensure_lab_path(&common)?;
+        let key = awegit_git::repo_key(&common);
+        Ok(targets.into_iter().filter_map(|target| {
+            let path = Path::new(&target);
+            lab::ensure_lab_path(path).ok()?;
+            let status = reads::shared(format!("worktree-status:{key}:{}", awegit_git::repo_key(path)), || {
+                awegit_git::worktree::checkout_status(path, &common).map_err(|error| error.to_string())
+            }).ok()?;
+            Some((target, status))
+        }).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn worktree_integrations(
+    path: Option<String>,
+    base: String,
+    heads: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, awegit_git::worktree::WorktreeIntegration>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(path)?;
+        let common = awegit_git::worktree::common_dir(&repo).map_err(|error| error.to_string())?;
+        lab::ensure_lab_path(&common)?;
+        let key = awegit_git::repo_key(&common);
+        Ok(heads.into_iter().filter_map(|head| {
+            let state = reads::shared(format!("worktree-integration:{key}:{base}:{head}"), || {
+                awegit_git::worktree::integration(&repo, &base, &head).map_err(|error| error.to_string())
+            }).ok()?;
+            Some((head, state))
+        }).collect())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -3539,6 +3558,7 @@ pub fn run() {
             submodule_remote_status,
             linked_worktree_paths,
             worktree_statuses,
+            worktree_integrations,
             worktree_details,
             worktree_compare,
             worktree_prune_preview,

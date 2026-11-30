@@ -66,6 +66,7 @@ fn main() {
             "submodule_remote_status",
             "linked_worktree_paths",
             "worktree_statuses",
+            "worktree_integrations",
             "worktree_details",
             "worktree_compare",
             "worktree_prune_preview",

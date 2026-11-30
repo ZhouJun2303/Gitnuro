@@ -44,17 +44,18 @@ fn scoped_status_reads_are_allowed_only_in_repository_windows() {
 }
 
 #[test]
-fn worktree_statuses_is_only_allowed_in_local_workspace_windows() {
+fn worktree_status_reads_are_only_allowed_in_local_workspace_windows() {
     let mut context = context();
     let acl = context.runtime_authority_mut();
-    let command = "worktree_statuses";
     let remote = Origin::Remote { url: "https://example.com".parse().unwrap() };
-    for window in ["main", "desk", "merge"] {
-        assert!(acl.resolve_access(command, window, window, &Origin::Local).is_some(), "{window}");
-        assert!(acl.resolve_access(command, window, window, &remote).is_none(), "{window}");
-    }
-    for window in ["blame", "history", "blob", "flow-test", "unrelated"] {
-        assert!(acl.resolve_access(command, window, window, &Origin::Local).is_none(), "{window}");
+    for command in ["worktree_statuses", "worktree_integrations"] {
+        for window in ["main", "desk", "merge"] {
+            assert!(acl.resolve_access(command, window, window, &Origin::Local).is_some(), "{command} in {window}");
+            assert!(acl.resolve_access(command, window, window, &remote).is_none(), "{command} in {window}");
+        }
+        for window in ["blame", "history", "blob", "flow-test", "unrelated"] {
+            assert!(acl.resolve_access(command, window, window, &Origin::Local).is_none(), "{command} in {window}");
+        }
     }
 }
 

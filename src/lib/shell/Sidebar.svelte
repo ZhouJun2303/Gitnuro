@@ -2,21 +2,34 @@
   import { onDestroy, tick } from "svelte";
   import { getShell } from "./context";
   import "./Sidebar.css";
-  import { branchGroup, onVirtualScroll, windowSlice } from "../view";
+  import { branchGroup, onVirtualScroll, rowAtUnit } from "../view";
   import { invoke } from "../perf";
   import { localBranchMenu, remoteBranchMenu } from "./branch-menu";
   import { liveSideRows, type SideRow } from "./sideRows";
-  import { beginWorktree, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
+  import { beginWorktree, checkoutBadges, detachedWorktreeNames, integrationBadge, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
+  import { createWorktreeStatus } from "./worktree-status.svelte";
   import type { WorktreeRow } from "../status";
 
   const shell = getShell();
   const pageSize = 10;
   let limits = $state({ tags: pageSize, stashes: pageSize });
   const sideRows = $derived(shell.mode === "live" && shell.refs ? liveSideRows(shell, limits) : []);
-  const sideWindow = $derived(windowSlice(sideRows, shell.sideTop, shell.rowSide, 60, 80));
+  const worktreeHeight = $derived(Math.max(shell.rowSide + 16, Math.ceil(shell.settings.sidebarFontSize * 1.66) + 8));
+  const sideOffsets = $derived.by(() => {
+    const offsets = new Uint32Array(sideRows.length + 1);
+    if (sideRows.length > 60) {
+      for (let i = 0; i < sideRows.length; i++) {
+        offsets[i + 1] = offsets[i] + (sideRows[i].kind === "worktree" ? worktreeHeight : shell.rowSide);
+      }
+    }
+    return offsets;
+  });
+  const sideStart = $derived(Math.min(Math.max(0, rowAtUnit(sideOffsets, shell.sideTop) - 16), Math.max(0, sideRows.length - 80)));
+  const sideWindow = $derived(sideRows.slice(sideStart, sideStart + 80));
   const onSideScroll = onVirtualScroll((top) => (shell.sideTop = top));
-  const worktreePaths = $derived(shell.refs?.worktrees.filter((row) => !row.bare && !row.missing).map((row) => row.path).join("\0"));
-  let worktreeStatus = $state.raw<{ repo: string; dirty: Record<string, boolean> } | null>(null);
+  const worktreeStatus = createWorktreeStatus(shell);
+  const observeWorktree = worktreeStatus.observe;
+  const detachedNames = $derived(detachedWorktreeNames(shell.refs?.worktrees ?? []));
   let sideScroll = $state<HTMLDivElement | null>(null);
   let searchToggleEl = $state<HTMLButtonElement | null>(null);
   let searchMenuEl = $state<HTMLElement | null>(null);
@@ -29,32 +42,6 @@
     locateTimer = 0;
   }
   onDestroy(clearLocate);
-
-  $effect(() => {
-    const repo = shell.repoPath();
-    if (!repo || shell.mode !== "live" || shell.sideView !== "refs" ||
-        !shell.settings.showWorktrees || !shell.sideOpen("worktrees") || !worktreePaths) return;
-    let active = true;
-    let pending = false;
-    const refreshWorktrees = async () => {
-      if (document.hidden || pending) return;
-      pending = true;
-      const dirty = await invoke<Record<string, boolean>>("worktree_statuses", { path: repo }).catch(() => null);
-      pending = false;
-      if (active && (worktreeStatus?.repo !== repo || !shell.same(worktreeStatus.dirty, dirty))) {
-        worktreeStatus = dirty && { repo, dirty };
-      }
-    };
-    void refreshWorktrees();
-    // A sibling worktree can change without sending a notification for the open checkout.
-    const timer = window.setInterval(refreshWorktrees, 8000);
-    window.addEventListener("focus", refreshWorktrees);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshWorktrees);
-    };
-  });
 
   function locate(event: MouseEvent, name: string) {
     clearLocate();
@@ -413,25 +400,46 @@
       {#snippet worktreeRow(row: WorktreeRow)}
         {@const current = shell.viewing(row.path)}
         {@const marks = worktreeMarks(shell, row)}
-        {@const dirty = row.bare || row.missing || worktreeStatus?.repo !== shell.repoPath() ? undefined : worktreeStatus?.dirty[row.path]}
-        {@const status = dirty === undefined ? "" : shell.tr(dirty ? "worktree.dirtyBadge" : "worktree.cleanBadge")}
-        <div class="side nested" class:current class:selected={shell.sideSelected === "worktree:" + row.path}
+        {@const status = worktreeStatus.checkout(row)}
+        {@const local = checkoutBadges(shell, row, status)}
+        {@const integration = integrationBadge(shell, row, worktreeStatus.main(), worktreeStatus.integration(row))}
+        <div class="side nested worktree-row" class:current class:selected={shell.sideSelected === "worktree:" + row.path}
           role="group" oncontextmenu={(event) => shell.openMenu(event, worktreeMenu(shell, row))}>
           <button class="file-select" type="button" data-worktree-path={row.path} aria-current={current ? "true" : undefined}
-            title={[row.path, ...marks, status, row.locked, row.prunable].filter(Boolean).join(" · ")}
+            use:observeWorktree={row.path}
+            title={[row.path, worktreeName(shell, row), ...marks, ...local.map((badge) => badge.label), integration?.detail ?? integration?.label, row.locked, row.prunable].filter(Boolean).join(" · ")}
             onclick={(event) => {
               shell.sideSelected = "worktree:" + row.path;
               if (event.detail === 0) void openWorktree(shell, row);
             }} ondblclick={() => void openWorktree(shell, row)}>
-            <span class="twist"></span>{@render glyph(current ? "check" : "worktree")}
-            <span class="name">{worktreeName(shell, row)}</span>
-            {#if marks.length}<span class="worktree-note">{marks.at(-1)}</span>{/if}
-            {#if status}
-              <span class="worktree-status" data-worktree-status={dirty ? "dirty" : "clean"}>
-                <span class="submodule-dot {dirty ? 'warn' : 'ok'}" aria-hidden="true"></span>{status}
+            {@render glyph(current ? "check" : "worktree")}
+            <span class="worktree-content">
+              <span class="worktree-title">
+                <span class="name" class:worktree-folder={row.detached}>{detachedNames.get(row.path) ?? worktreeName(shell, row)}</span>
+                {#if row.detached}<span class="worktree-note worktree-detached">{shell.tr("worktree.detachedBadge")} <code>{row.head?.slice(0, 8)}</code></span>{/if}
+                {#if row.main && !row.bare}<span class="worktree-note">{shell.tr("worktree.mainBadge")}</span>{/if}
+                {#if current}<span class="worktree-note">{shell.tr("worktree.current")}</span>{/if}
+                {#if row.locked != null}<span class="worktree-note worktree-locked">{shell.tr("worktree.locked")}</span>{/if}
+                {#if shell.pendingReference(row.path)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
               </span>
-            {/if}
-            {#if shell.pendingReference(row.path)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
+              {#if local.length || integration}
+              <span class="worktree-status-line">
+                {#if local.length}
+                <span class="worktree-status" data-worktree-status={status ? (local[0].id === "clean" ? "clean" : "dirty") : undefined}>
+                  <span class="submodule-dot {local[0].tone}" aria-hidden="true"></span>
+                  <span class="name">
+                    {#each local as badge, index (badge.id)}{index ? " · " : ""}<span data-worktree-file-state={badge.id} class={badge.tone}>{badge.label}</span>{/each}
+                  </span>
+                </span>
+                {/if}
+                {#if integration}
+                  <span class="worktree-integration {integration.tone}" data-worktree-integration={integration.id} title={integration.detail}>
+                    {integration.label}
+                  </span>
+                {/if}
+              </span>
+              {/if}
+            </span>
           </button>
         </div>
       {/snippet}
@@ -439,12 +447,12 @@
       {#if shell.mode === "loading"}
         <div class="side-scroll" aria-busy="true"></div>
       {:else if shell.sideView === "refs"}
-      <div class="side-scroll" bind:this={sideScroll} onscroll={onSideScroll}>
+      <div class="side-scroll" style:--worktree-height="{worktreeHeight}px" bind:this={sideScroll} onscroll={onSideScroll}>
       {#if shell.mode === "live" && shell.refs}
         {#if sideRows.length > 60}
-          <div class="commit-window" style:height="{sideRows.length * shell.rowSide}px">
-            {#each sideWindow.rows as row, index (row.key)}
-              <div class="virtual-row" style:top="{(sideWindow.start + index) * shell.rowSide}px">
+          <div class="commit-window" style:height="{sideOffsets[sideRows.length]}px">
+            {#each sideWindow as row, index (row.key)}
+              <div class="virtual-row" class:worktree-virtual={row.kind === "worktree"} style:top="{sideOffsets[sideStart + index]}px">
                 {@render sideRow(row)}
               </div>
             {/each}

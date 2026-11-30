@@ -5,6 +5,7 @@ import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 import { agentDesktopMenu } from "./agent-desktop";
 import { beginAiMerge } from "./ai-merge";
+import type { CheckoutStatus, WorktreeIntegration } from "./worktree-status.svelte";
 
 export type WorktreeDialogState = {
   kind: "manage" | "add" | "remove" | "lock" | "move" | "repair" | "prune";
@@ -33,6 +34,21 @@ export function worktreeName(shell: ShellState, row: WorktreeRow) {
     : shell.folderName(row.path);
 }
 
+export function detachedWorktreeNames(rows: WorktreeRow[]) {
+  const counts = new Map<string, number>();
+  const paths = rows.filter((row) => row.detached).map(({ path }) => {
+    const suffixes: string[] = [];
+    let suffix = "";
+    for (const part of path.split(/[\\/]+/).filter(Boolean).reverse()) {
+      suffix = suffix ? `${part}/${suffix}` : part;
+      suffixes.push(suffix);
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+    }
+    return { path, suffixes };
+  });
+  return new Map(paths.map(({ path, suffixes }) => [path, suffixes.find((suffix) => counts.get(suffix) === 1) ?? path]));
+}
+
 export function worktreeMarks(shell: ShellState, row: WorktreeRow) {
   const marks = [];
   if (row.main && !row.bare) marks.push(shell.tr("worktree.main"));
@@ -41,6 +57,54 @@ export function worktreeMarks(shell: ShellState, row: WorktreeRow) {
   if (row.missing) marks.push(shell.tr("worktree.missing"));
   if (row.prunable != null) marks.push(shell.tr("worktree.prunable"));
   return marks;
+}
+
+const progressBadge = {
+  merge: "operationMerge", rebase: "operationRebase", cherryPick: "operationCherryPick",
+  revert: "operationRevert", am: "operationAm",
+};
+
+type WorktreeBadge = { id: string; label: string; tone: "ok" | "warn" | "bad" | "muted"; detail?: string };
+
+export function checkoutBadges(shell: ShellState, row: WorktreeRow, status: CheckoutStatus | null | undefined): WorktreeBadge[] {
+  const badge = (id: string, message: string, tone: WorktreeBadge["tone"]): WorktreeBadge => ({
+    id, label: shell.tr(`worktree.${message}`), tone,
+  });
+  if (row.missing) return [badge("missing", "missing", "bad"), ...(row.prunable != null ? [badge("prunable", "prunable", "muted")] : [])];
+  if (row.bare) return [];
+  if (!status) return [badge(status === null ? "unavailable" : "loading", status === null ? "statusUnavailable" : "readingStatus", "muted")];
+  const badges: WorktreeBadge[] = [];
+  if (status.conflicted) badges.push(badge("conflicted", "conflicts", "bad"));
+  if (status.progress) badges.push(badge("operation", progressBadge[status.progress], "warn"));
+  if (status.staged) badges.push(badge("staged", "stagedBadge", "warn"));
+  if (status.modified) badges.push(badge("modified", "modifiedBadge", "warn"));
+  if (status.untracked) badges.push(badge("untracked", "untracked", "warn"));
+  return badges.length ? badges : [badge("clean", "cleanBadge", "ok")];
+}
+
+export function integrationBadge(shell: ShellState, row: WorktreeRow, main: WorktreeRow | undefined, integration: WorktreeIntegration | null | undefined): WorktreeBadge | undefined {
+  const base = main?.branch ?? main?.head?.slice(0, 8) ?? "";
+  const badge = (id: string, message: string, tone: WorktreeBadge["tone"], detail?: string, vars = {}) => ({
+    id, label: shell.tr(`worktree.${message}`, vars), tone,
+    detail: detail && shell.tr(`worktree.${detail}`, { base, ...vars }),
+  });
+  if (row.bare || row.missing) return undefined;
+  if (!row.head) return badge("unborn", "unbornBadge", "muted", "noHead");
+  if (row.main) return undefined;
+  if (!main?.head) return badge("noBase", "unverifiedBadge", "muted", "noBaseDetail");
+  switch (integration?.state) {
+    case "same": return badge("same", "sameBadge", "ok", "sameDetail");
+    case "merged": return badge("merged", "mergedBadge", "ok", "mergedDetail");
+    case "cherryPicked": return badge("cherryPicked", "cherryPickedBadge", "ok", "cherryPickedDetail");
+    case "limited": return badge("limited", "unverifiedBadge", "muted", "limitedDetail");
+    case "shallow": return badge("shallow", "unverifiedBadge", "muted", "shallowDetail");
+    case "pending": return badge(integration.picked ? "partial" : "pending", integration.picked ? "partialBadge" : "pendingBadge", "warn", "pendingDetail", {
+      count: String(integration.ahead), behind: String(integration.behind), picked: String(integration.picked),
+    });
+    default: return integration === null
+      ? badge("unavailable", "unverifiedBadge", "muted")
+      : badge("loading", "comparingBadge", "muted");
+  }
 }
 
 export function beginWorktree(shell: ShellState, view: WorktreeDialogState = { kind: "add" }) {

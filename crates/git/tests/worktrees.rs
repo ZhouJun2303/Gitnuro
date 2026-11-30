@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use awegit_git::worktree::{self, AddMode};
+use awegit_git::worktree::{self, AddMode, CheckoutStatus, WorktreeIntegration};
 use awegit_git::{
     commit_log, commit_log_page, perform, repository_refs, status, status_fingerprint, Mutation,
 };
@@ -42,6 +42,79 @@ fn merge_worktree(repo: &common::TempRepo, path: &str) -> Mutation {
         no_ff: false,
         summary: "chore: Merge worktree".into(),
     }
+}
+
+#[test]
+fn worktree_checkout_status_separates_changes_conflicts_and_operation() {
+    use awegit_git::InProgress;
+
+    let repo = repository();
+    let path = "ignored/topic";
+    let checkout = repo.path.join(path);
+    add(&repo, path, "topic", AddMode::New, None);
+    let common = worktree::common_dir(&repo.path).unwrap();
+    assert_eq!(worktree::checkout_status(&checkout, &common).unwrap(), CheckoutStatus::default());
+
+    fs::write(checkout.join("staged.txt"), "staged\n").unwrap();
+    repo.git(&["-C", path, "add", "staged.txt"]);
+    fs::write(checkout.join("staged.txt"), "modified after staging\n").unwrap();
+    fs::write(checkout.join("untracked.txt"), "untracked\n").unwrap();
+    let index = repo.output(&["-C", path, "rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    let index = PathBuf::from(index.trim());
+    let before = fs::read(&index).unwrap();
+    let modified = fs::metadata(&index).unwrap().modified().unwrap();
+    assert_eq!(worktree::checkout_status(&checkout, &common).unwrap(), CheckoutStatus {
+        staged: true, modified: true, untracked: true, ..CheckoutStatus::default()
+    });
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(fs::metadata(&index).unwrap().modified().unwrap(), modified);
+
+    fs::write(repo.path.join(".gitignore"), "ignored/\n# main\n").unwrap();
+    repo.git(&["commit", "-am", "main change"]);
+    fs::write(checkout.join(".gitignore"), "ignored/\n# topic\n").unwrap();
+    repo.git(&["-C", path, "commit", "-m", "topic change", "--", ".gitignore"]);
+    repo.git(&["-C", path, "reset", "HEAD", "--", "staged.txt"]);
+    assert_eq!(repo.code(&["-C", path, "merge", "main"]), 1);
+    assert_eq!(worktree::checkout_status(&checkout, &common).unwrap(), CheckoutStatus {
+        untracked: true, conflicted: true, progress: Some(InProgress::Merge), ..CheckoutStatus::default()
+    });
+}
+
+#[test]
+fn worktree_integration_distinguishes_picked_patches_from_reachable_commits() {
+    use WorktreeIntegration::*;
+
+    let repo = repository();
+    let path = "ignored/topic";
+    add(&repo, path, "topic", AddMode::New, None);
+    let base = repo.output(&["rev-parse", "HEAD"]);
+    let base = base.trim();
+    let commit = |name: &str| {
+        fs::write(repo.path.join(path).join(name), name).unwrap();
+        repo.git(&["-C", path, "add", name]);
+        repo.git(&["-C", path, "commit", "-m", name]);
+        repo.output(&["-C", path, "rev-parse", "HEAD"]).trim().to_string()
+    };
+    let first = commit("first.txt");
+    let last = commit("last.txt");
+    let compare = |head: &str| {
+        let main = repo.output(&["rev-parse", "HEAD"]);
+        worktree::integration(&repo.path, main.trim(), head).unwrap()
+    };
+    assert_eq!(compare(base), Same);
+    assert_eq!(compare(&last), Pending { ahead: 2, behind: 0, picked: 0 });
+    repo.git(&["cherry-pick", "-x", &first]);
+    assert_eq!(compare(base), Merged);
+    assert_eq!(compare(&last), Pending { ahead: 1, behind: 1, picked: 1 });
+    repo.git(&["cherry-pick", "-x", &last]);
+    assert_eq!(compare(&last), CherryPicked);
+
+    // A merge commit itself must be reachable before the entire history is integrated.
+    repo.git(&["-C", path, "merge", "--no-ff", "-m", "include main", "main"]);
+    let merge_tip = repo.output(&["rev-parse", "topic"]);
+    assert!(matches!(compare(merge_tip.trim()), Pending { ahead: 3, picked: 0, .. }));
+    repo.git(&["merge", "--ff-only", "topic"]);
+    assert_eq!(compare(&last), Merged);
 }
 
 #[test]

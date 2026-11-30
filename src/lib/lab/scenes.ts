@@ -233,6 +233,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "submodule-remote", group: "仓库状态", title: "子模块远端状态", repo: "submodule-remote", ready: ".sidebar .submodule-note" }),
   scene({ id: "submodule-foreign-path", group: "仓库状态", title: "子模块历史含 Windows 不支持的文件名", repo: "submodule-foreign-path", ready: ".file-select[title='regular.txt']" }),
   scene({ id: "worktree", group: "仓库状态", title: "工作树列表", repo: "worktree", ready: '[data-worktree-path$="/detached"]' }),
+  scene({ id: "worktree-status", group: "仓库状态", title: "工作树状态 · 改动与提交纳入", repo: "worktree-status", ready: '[data-worktree-integration="cherryPicked"]' }),
   scene({ id: "worktree-tabs", group: "仓库状态", title: "工作树项目标签", repo: "worktree", ready: ".tab-worktree" }),
   scene({ id: "worktree-manage", group: "仓库状态", title: "管理工作树", repo: "worktree", ready: ".checkout-list-row.active" }),
   scene({ id: "worktree-remove", group: "仓库状态", title: "删除工作树 · 保留游离提交", repo: "worktree", ready: '[data-dialog="worktree"] .checkout-save' }),

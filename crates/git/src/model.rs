@@ -2005,7 +2005,10 @@ pub fn compare_file(
 }
 
 pub fn in_progress(repo: &Path) -> Result<Option<InProgress>, Error> {
-    let dir = absolute_git_dir(repo)?;
+    in_progress_in(&absolute_git_dir(repo)?)
+}
+
+pub(crate) fn in_progress_in(dir: &Path) -> Result<Option<InProgress>, Error> {
     let exists = |name: &str| dir.join(name).exists();
     if exists("rebase-apply/applying") {
         return Ok(Some(InProgress::Am));

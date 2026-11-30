@@ -37,6 +37,7 @@
     "allow-submodule-remote-status",
     "allow-linked-worktree-paths",
     "allow-worktree-statuses",
+    "allow-worktree-integrations",
     "allow-worktree-details",
     "allow-worktree-compare",
     "allow-worktree-prune-preview",

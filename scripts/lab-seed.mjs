@@ -475,10 +475,10 @@ function seedDiscardUnstagedRepo() {
   write(path, "other.txt", "keep this file\n");
 }
 
-function seedWorktreeRepo() {
-  const main = join(repos, "worktree");
-  const checkouts = join(repos, "worktree-checkouts");
-  const bare = join(repos, "worktree-bare.git");
+function seedWorktreeRepo(name = "worktree") {
+  const main = join(repos, name);
+  const checkouts = join(repos, `${name}-checkouts`);
+  const bare = join(repos, `${name}-bare.git`);
   for (const path of [main, checkouts, bare]) wipe(path);
   initWork(main);
   mkdirSync(checkouts, { recursive: true });
@@ -499,6 +499,14 @@ function seedWorktreeRepo() {
   git(main, ["worktree", "add", "-b", "missing", missing]);
   wipe(missing);
   commit(main, "main.txt", "only on main\n", "worktree main commit");
+  if (name === "worktree-status") {
+    const picked = join(checkouts, "picked");
+    git(main, ["worktree", "add", "--detach", picked, "base"]);
+    commit(picked, "picked.txt", "picked onto main\n", "worktree picked commit");
+    git(main, ["cherry-pick", git(picked, ["rev-parse", "HEAD"]).stdout.trim()]);
+    git(main, ["worktree", "add", "--detach", join(checkouts, "aligned", "checkout"), "HEAD"]);
+    git(main, ["worktree", "add", "--detach", join(checkouts, "integrated", "checkout"), "base"]);
+  }
   git(main, ["clone", "--bare", main, bare]);
   git(main, ["remote", "add", "origin", bare]);
   git(main, ["update-ref", "refs/remotes/origin/topic", "refs/heads/topic"]);
@@ -837,6 +845,7 @@ const restore = {
   "unstage-initial": seedUnstageInitialRepo,
   "discard-unstaged": seedDiscardUnstagedRepo,
   worktree: seedWorktreeRepo,
+  "worktree-status": () => seedWorktreeRepo("worktree-status"),
   "stage-conflict-paths": seedStageConflictPathsRepo,
   "submodule-diff": seedSubmoduleDiffRepo,
   "submodule-remote": seedSubmoduleRemoteRepo,
@@ -1067,6 +1076,7 @@ seedOperationRepo();
 seedUnstageInitialRepo();
 seedDiscardUnstagedRepo();
 seedWorktreeRepo();
+seedWorktreeRepo("worktree-status");
 seedStageConflictPathsRepo();
 seedPullDeletedRepo();
 seedPullNoopRepo();
