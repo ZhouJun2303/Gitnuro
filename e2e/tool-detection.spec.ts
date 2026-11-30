@@ -346,7 +346,7 @@ for (const theme of themes) {
     const menu = page.locator('[data-layer="menu"]');
     const submenu = page.locator('[data-layer="submenu"]');
     const showSubmenu = async (name: RegExp) => {
-      await menu.getByRole("menuitem", { name }).press("ArrowRight");
+      await menu.getByRole("menuitem").filter({ hasText: name }).first().hover();
       return submenu.getByRole("menuitem");
     };
 
@@ -360,9 +360,9 @@ for (const theme of themes) {
 
     await openLabScene(page, "tab-copy-path", ".chrome-tabs", appearance);
     await project.click({ button: "right" });
-    await expect(await showSubmenu(/^AgentGUI( ›)?$/)).toHaveText(["Cursor Work"]);
-    await page.keyboard.press("Escape");
-    await expect(await showSubmenu(/^(终端|Terminal)( ›)?$/)).toHaveText([/打开终端|Open terminal/, "Codex"]);
+    const agentItems = await showSubmenu(/AgentGUI/);
+    await expect(agentItems).toHaveText(["Cursor Work"]);
+    await expect(await showSubmenu(/终端|Terminal/)).toHaveText([/打开终端|Open terminal/, "Codex"]);
 
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', appearance);
     const aiMerge = page.locator('[data-dialog="aiMerge"]');
@@ -385,9 +385,9 @@ for (const theme of themes) {
 
     await openLabScene(page, "tab-copy-path", ".chrome-tabs", appearance);
     await project.click({ button: "right" });
-    await expect(await showSubmenu(/^AgentGUI( ›)?$/)).toHaveText(["Cursor", "Cursor Work"]);
-    await page.keyboard.press("Escape");
-    await expect(await showSubmenu(/^(终端|Terminal)( ›)?$/)).toHaveText([/打开终端|Open terminal/, "Codex", "Codex Work"]);
+    const agentItems2 = await showSubmenu(/AgentGUI/);
+    await expect(agentItems2).toHaveText(["Cursor", "Cursor Work"]);
+    await expect(await showSubmenu(/终端|Terminal/)).toHaveText([/打开终端|Open terminal/, "Codex", "Codex Work"]);
   });
 }
 

@@ -72,8 +72,10 @@ for (const theme of ["apple", "light", "dark"]) for (const style of ["split", "u
         await reading;
         expect(git("rev-parse", `:${file}`)).toBe(working);
         const list = unstaged.locator(".file-list");
-        await list.evaluate((node) => { node.scrollTop = 3000; });
-        await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+        await expect.poll(async () => {
+          await list.evaluate((node) => { node.scrollTop = 3000; });
+          return list.evaluate((node) => node.scrollTop);
+        }).toBeGreaterThan(1000);
         await expect(list.locator(".file").first()).toBeVisible();
         expect(await list.locator(".file").count()).toBeLessThan(200);
         await page.locator(".summary-input").fill("still responsive");

@@ -76,7 +76,7 @@
     if (!item.children) return;
     submenuAnchor = anchor;
     const rect = anchor.getBoundingClientRect();
-    shell.submenu = { x: rect.right - 4, y: rect.top, items: item.children };
+    shell.submenu = { x: rect.right - 4, y: rect.top, anchorLeft: rect.left, anchorTop: rect.top, items: item.children };
     if (focus) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-layer="submenu"] button:not(:disabled)')?.focus());
   }
 
@@ -181,6 +181,7 @@
     position: fixed;
     z-index: var(--z-menu, 30);
     min-width: 220px;
+    max-width: calc(100vw - 16px);
     max-height: min(70vh, 480px);
     overflow: auto;
     padding: 4px;
@@ -217,6 +218,8 @@
 .shortcut { color: var(--text-secondary); font-size: 11px; }
 
 .menu-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+.menu-main > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
 .menu-check { width: 14px; flex: none; text-align: center; }
 

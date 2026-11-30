@@ -702,6 +702,69 @@ test("submenu stays open while the pointer moves through its items", async ({ pa
   await expect(page.locator('[data-layer="submenu"] button')).toHaveCount(24);
 });
 
+test("submenu flips beside the parent menu near the right edge", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  await pinLabSettings(page, {
+    terminalClis: [{ id: "lab", name: "Lab CLI", path: "cmd.exe" }],
+    terminalCliFound: { lab: "C:\\Windows\\System32\\cmd.exe" },
+  });
+  await openLabScene(page, "workspace-tabs-many", ".chrome-tabs .tab", { locale: "en", theme: "dark" });
+  const spot = await page.evaluate(() => {
+    const tabs = [...document.querySelectorAll<HTMLElement>(".chrome-tabs .tab")];
+    const visible = tabs.filter((tab) => {
+      const box = tab.getBoundingClientRect();
+      return box.width > 0 && box.right < innerWidth - 8;
+    });
+    const tab = visible.at(-1);
+    if (!tab) return null;
+    const box = tab.getBoundingClientRect();
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+  });
+  expect(spot).not.toBeNull();
+  await page.mouse.click(spot!.x, spot!.y, { button: "right" });
+  const menu = page.locator('[data-layer="menu"]');
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: /^Terminal( ›)?$/ }).press("ArrowRight");
+  const submenu = page.locator('[data-layer="submenu"]');
+  await expect(submenu).toBeVisible();
+  const [menuBox, submenuBox] = await Promise.all([menu.boundingBox(), submenu.boundingBox()]);
+  expect(menuBox).not.toBeNull();
+  expect(submenuBox).not.toBeNull();
+  const overlap = Math.min(menuBox!.x + menuBox!.width, submenuBox!.x + submenuBox!.width) - Math.max(menuBox!.x, submenuBox!.x);
+  // The flipped submenu tucks under the menu padding by ~9px; it must not cover the parent item.
+  expect(overlap).toBeLessThanOrEqual(12);
+  const parentHit = await page.evaluate(() => {
+    const item = document.querySelector<HTMLElement>('[data-layer="menu"] [aria-haspopup="menu"]');
+    if (!item) return false;
+    const box = item.getBoundingClientRect();
+    const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return at === item || item.contains(at);
+  });
+  expect(parentHit).toBe(true);
+});
+
+test("a long ref name wraps inside the menu instead of widening past the viewport", async ({ page }) => {
+  const longName = "zzz-" + "x".repeat(300);
+  await page.route("**/__lab/invoke", async (route) => {
+    if (route.request().postDataJSON()?.cmd !== "repository_refs") return route.fallback();
+    const response = await route.fetch();
+    const payload = await response.json();
+    payload.value.branches.unshift({ name: longName, upstream: null, ahead: 0, behind: 0, current: false });
+    return route.fulfill({ json: payload });
+  });
+  await page.setViewportSize({ width: 960, height: 640 });
+  await openLabScene(page, "changes", ".file-list", { locale: "zh", theme: "dark" });
+  const row = page.locator(`.sidebar .file-select[aria-label="${longName}"]`).first();
+  await expect(row).toBeVisible();
+  await row.click({ button: "right" });
+  const menu = page.locator('[data-layer="menu"]');
+  await expect(menu).toBeVisible();
+  const box = await menu.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(953);
+});
+
 test("a write blocked by local changes offers stash and retry", async ({ page }) => {
   await openLabScene(page, "action-error-retry", '.identity-floor[data-layer="error"]', { locale: "en" });
   await expect(page.locator('.identity-floor[data-layer="error"]')).toContainText("Stash and retry");
@@ -1060,7 +1123,7 @@ test("remote-only commits stay dimmed and regular", async ({ page }) => {
 test("tags render as chips after branch refs and before the subject", async ({ page }) => {
   await openLabScene(page, "history", ".history .commit-row");
   const tag = page.locator('.sidebar button[title="v2.0.0"]');
-  const more = page.getByRole("button", { name: /show more tags|显示更多标签/i });
+  const more = page.getByRole("button", { name: /show more.*tags|显示更多标签/i });
   while (!(await tag.isVisible()) && await more.isVisible()) await more.click();
   await tag.click();
   const row = page.locator(".history .commit-row").filter({ has: page.locator(".ref.tag") }).first();

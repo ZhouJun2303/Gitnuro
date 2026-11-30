@@ -189,7 +189,7 @@ for (const theme of ["apple", "light", "dark"]) {
     try {
       await expect.poll(() => submitted).toBe(true);
       await expect(dialog).toHaveCount(0);
-      const pending = page.locator(`.sidebar .file-select[title="${name}"]`);
+      const pending = page.locator(`.sidebar .file-select[aria-label="${name}"]`);
       await expect(pending.locator(".reference-pending")).toBeVisible();
       expect(git("branch", "--list", name)).toBe("");
       await page.locator(".history-btn").click();

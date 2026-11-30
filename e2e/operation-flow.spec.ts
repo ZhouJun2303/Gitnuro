@@ -128,6 +128,33 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 640, height: 800 
   });
 }
 
+test("flow window remains usable at the minimum 480x360 size", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 360 });
+  await page.goto("/?scene=operation-flow&view=flow&file=live");
+  await expect(page.locator('[data-lab-scene="operation-flow"]')).toBeVisible();
+  await expect(page.locator(".flow-footer")).toBeInViewport();
+  const boxes = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector<HTMLElement>(selector)?.getBoundingClientRect() ?? null;
+    const scroll = box(".flow-scroll");
+    const legend = box(".flow-legend");
+    const footer = box(".flow-footer");
+    return {
+      scroll: scroll ? [Math.round(scroll.top), Math.round(scroll.height)] : null,
+      legend: legend ? [Math.round(legend.top), Math.round(legend.bottom)] : null,
+      footer: footer ? [Math.round(footer.top), Math.round(footer.bottom)] : null,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(boxes.scroll).not.toBeNull();
+  expect(boxes.scroll![1]).toBeGreaterThan(60);
+  expect(boxes.legend).not.toBeNull();
+  expect(boxes.footer).not.toBeNull();
+  expect(boxes.legend![1]).toBeLessThanOrEqual(boxes.footer![0] + 1);
+  expect(boxes.footer![1]).toBeLessThanOrEqual(361);
+  expect(boxes.overflow).toBeLessThanOrEqual(1);
+  await expect(page.locator(".flow-overview")).toBeHidden();
+});
+
 test("the complete overview stays visible while local changes branch out and merge back", async ({ page }) => {
   await page.goto("/?scene=operation-flow-stash&view=flow&file=live");
   await page.locator('.flow-overview [data-phase="saved"] a').click();

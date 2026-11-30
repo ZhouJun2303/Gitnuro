@@ -12,6 +12,12 @@ for (const theme of ["apple", "light", "dark"]) {
       expect(payload.ok).toBe(true);
       return payload.value;
     };
+    const restore = async (name: string) => {
+      await expect.poll(async () => {
+        const response = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name } } });
+        return (await response.json()).ok;
+      }).toBe(true);
+    };
     const original = await invoke("load_settings");
     const locale = theme === "dark" ? "en" : "zh";
     const repo = resolve(".lab", "repos", "checkout-index");
@@ -23,7 +29,7 @@ for (const theme of ["apple", "light", "dark"]) {
         ...original, theme, locale, autostashIncludeUntracked: false, stashIncludeUntracked: true,
         fetchAutomatically: false, flowAutoOpen: false,
       } });
-      await invoke("lab_restore", { name: "checkout-index" });
+      await restore("checkout-index");
       await page.goto(`/?scene=prefs-autostash&theme=${theme}&locale=${locale}`);
       await expect(page.locator('[data-lab-scene="prefs-autostash"]')).toBeVisible();
       await expect(checkbox).not.toBeChecked();
@@ -44,7 +50,7 @@ for (const theme of ["apple", "light", "dark"]) {
 
         // Reload the UI and use an actual write, rather than faking the mutation result.
         await page.goto("about:blank");
-        await invoke("lab_restore", { name: "checkout-index" });
+        await restore("checkout-index");
         await page.goto(`/?scene=prefs-autostash&theme=${theme}&locale=${locale}`);
         await expect(page.locator('[data-lab-scene="prefs-autostash"]')).toBeVisible();
         if (enabled) await expect(checkbox).toBeChecked();

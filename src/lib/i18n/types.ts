@@ -7,6 +7,7 @@ export type Messages = {
   flow: Record<string, string>;
   chrome: {
     open: string;
+    search: string;
     workspace: string;
     recentWorkspace: string;
     pinnedInRecent: string;
