@@ -273,7 +273,7 @@ test("stage validation coalesces bursts and cancels after a repository switch or
     const path = "/src/lib/shell/state.svelte.ts";
     const { ShellState } = await import(/* @vite-ignore */ path);
     const queued: unknown[] = [];
-    const shell: any = { stageRefreshTimer: null, openGen: 0, repoPath: () => "repo", viewing: () => true,
+    const shell: any = { stageRefreshTimer: null, openGen: 0, repoPath: () => "repo", viewing: () => true, jobKey: (path: string) => path,
       queueWatch: (...args: unknown[]) => { queued.push(args); }, replayWatch() {}, snapshot: null, repos: [], statusGen: 0, selectedPath: null,
     };
     const schedule = ShellState.prototype.scheduleStageRefresh.bind(shell);

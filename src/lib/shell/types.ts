@@ -71,8 +71,14 @@ export type AiMergeState = {
   directory: string;
   checkedOut: boolean;
   remoteSource: boolean;
-  prompt: string;
+  promptPages: string[];
+  promptRevision: number;
   promptTouched: boolean;
+  promptFile: string;
+  fakeRules: string;
+  rulesRead: number;
+  rulesPending: boolean;
+  rulesError: string;
   agentKind: "" | "desktop" | "cli";
   agentId: string;
 };

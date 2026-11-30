@@ -4,7 +4,7 @@ import { flowFixture } from "../src/lib/lab/flow-fixture";
 import type { Settings } from "../src/lib/status";
 
 async function lab<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-  const response = await fetch("http://127.0.0.1:1429/invoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) });
+  const response = await fetch(new URL("/__lab/invoke", process.env.AWEGIT_UI_URL || "http://127.0.0.1:1422"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) });
   const payload = await response.json() as { ok: boolean; value: T; error?: string };
   if (!payload.ok) throw new Error(payload.error || cmd); return payload.value;
 }

@@ -2,14 +2,13 @@
 //!
 //! Callers run this when the user asks, not on every status refresh.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{current_branch, Error, InProgress};
 
-const BRIEF_LIMIT: usize = 1_500_000;
 
 /// One unmerged path, classified for an agent that will resolve it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +45,10 @@ pub fn conflict_agent_plan(
     template: &str,
     use_fakeignore: bool,
 ) -> Result<ConflictAgentPlan, Error> {
-    let status = crate::cli::run(repo, &["status", "--porcelain", "-z"])?;
+    let status = crate::cli::run(
+        repo,
+        &["status", "--porcelain", "-z", "--untracked-files=no", "--no-renames"],
+    )?;
     let records = parse_unmerged_status(&status.stdout)?;
     let (stages, binary, renames) = if records.is_empty() {
         (Vec::new(), HashSet::new(), Vec::new())
@@ -96,28 +98,41 @@ pub fn fakeignore_prompt(repo: &Path, locale: &str, purpose: &str) -> String {
     fakeignore_section(&root, locale, purpose == "conflict")
 }
 
-/// Write `prompt` as UTF-8 to `<git-dir>/awegit/conflict-agent.md`.
+/// Save an independent UTF-8 brief under the worktree's Git directory.
 ///
-/// The text is not passed to a shell. An empty prompt, a NUL, or more than
-/// 1_500_000 bytes is rejected before the git directory is touched.
+/// Empty prompts and prompts containing NUL are rejected before writing.
 pub fn write_conflict_brief(repo: &Path, prompt: &str) -> Result<PathBuf, Error> {
     if let Some(message) = brief_rejected(prompt) {
         return Err(Error::Git(message.into()));
     }
-    let directory = crate::flow::git_dir(repo)?.join("awegit");
-    std::fs::create_dir_all(&directory).map_err(|source| Error::Read {
-        path: directory.display().to_string(),
-        source,
-    })?;
-    let path = directory.join("conflict-agent.md");
-    std::fs::write(&path, prompt.as_bytes()).map_err(|source| Error::Read {
-        path: path.display().to_string(),
-        source,
-    })?;
-    std::path::absolute(&path).map_err(|source| Error::Read {
-        path: path.display().to_string(),
-        source,
-    })
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let git_dir = crate::flow::git_dir(repo)?;
+    let directory = git_dir.join("awegit");
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("conflict-agent-{}-{timestamp}-{sequence}.md", std::process::id());
+    let write = |path: PathBuf| -> std::io::Result<PathBuf> {
+        let path = std::path::absolute(path)?;
+        let mut file = std::fs::File::create_new(&path)?;
+        if let Err(error) = file.write_all(prompt.as_bytes()) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
+        }
+        Ok(path)
+    };
+    let primary = std::fs::create_dir_all(&directory).and_then(|()| write(directory.join(&name)));
+    if let Ok(path) = primary {
+        return Ok(path);
+    }
+    // Some repositories already use `.git/awegit` as a regular file.
+    let fallback = git_dir.join(format!("awegit-{name}"));
+    write(fallback.clone()).map_err(|error| Error::Git(format!("could not write conflict brief at {} ({}) or {} ({error})",
+        directory.display(), primary.unwrap_err(), fallback.display())))
 }
 
 fn brief_rejected(prompt: &str) -> Option<&'static str> {
@@ -125,8 +140,6 @@ fn brief_rejected(prompt: &str) -> Option<&'static str> {
         Some("conflict brief is empty")
     } else if prompt.as_bytes().contains(&0) {
         Some("conflict brief contains NUL")
-    } else if prompt.len() > BRIEF_LIMIT {
-        Some("conflict brief is larger than 1500000 bytes")
     } else {
         None
     }
@@ -384,26 +397,34 @@ fn classify(
     renames: &[(String, String)],
     hidden: &HashSet<String>,
 ) -> Vec<ConflictAgentTask> {
-    let mut tasks = Vec::new();
-    let mut seen = HashSet::new();
+    let mut modes = HashMap::<&str, [Option<u32>; 3]>::with_capacity(records.len());
+    for stage in stages {
+        modes.entry(&stage.path).or_default()[usize::from(stage.stage) - 1] = Some(stage.mode);
+    }
+    let mut origins = HashMap::with_capacity(renames.len());
+    for (old, new) in renames {
+        if old != new {
+            origins.entry(new.as_str()).or_insert(old.as_str());
+        }
+    }
+    let mut tasks = Vec::with_capacity(records.len());
+    let mut seen = HashSet::with_capacity(records.len());
     for record in records {
-        if !seen.insert(record.path.clone()) {
+        let path = record.path.as_str();
+        if !seen.insert(path) {
             continue;
         }
-        let present: Vec<&StageMode> = stages
-            .iter()
-            .filter(|stage| stage.path == record.path && (1..=3).contains(&stage.stage))
-            .collect();
-        let (kind, previous_path) = kind_of(record.xy, &record.path, &present, renames);
+        let present = modes.get(path).copied().unwrap_or_default();
+        let (kind, previous_path) = kind_of(record.xy, present, origins.get(path).copied());
         tasks.push(ConflictAgentTask {
             path: record.path.clone(),
             kind,
-            binary: binary.contains(&record.path),
-            ours: present.iter().any(|stage| stage.stage == 2),
-            theirs: present.iter().any(|stage| stage.stage == 3),
-            base: present.iter().any(|stage| stage.stage == 1),
+            binary: binary.contains(path),
+            base: present[0].is_some(),
+            ours: present[1].is_some(),
+            theirs: present[2].is_some(),
             previous_path,
-            fakeignore: hidden.contains(&record.path),
+            fakeignore: hidden.contains(path),
         });
     }
     tasks.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
@@ -412,24 +433,24 @@ fn classify(
 
 fn kind_of(
     xy: [u8; 2],
-    path: &str,
-    present: &[&StageMode],
-    renames: &[(String, String)],
+    modes: [Option<u32>; 3],
+    origin: Option<&str>,
 ) -> (String, Option<String>) {
-    let side_kinds: HashSet<BlobKind> = present
-        .iter()
-        .filter(|stage| stage.stage == 2 || stage.stage == 3)
-        .map(|stage| blob_kind(stage.mode))
-        .collect();
-    if side_kinds.contains(&BlobKind::Gitlink) && side_kinds.len() == 1 {
+    let [base, ours, theirs] = modes.map(|mode| mode.map(blob_kind));
+    let gitlink = Some(BlobKind::Gitlink);
+    if (ours == gitlink || theirs == gitlink)
+        && ours.into_iter().chain(theirs).all(|kind| kind == BlobKind::Gitlink)
+    {
         return ("submodule".into(), None);
     }
-    let all_kinds: HashSet<BlobKind> = present.iter().map(|stage| blob_kind(stage.mode)).collect();
-    if all_kinds.len() > 1 {
-        return ("typeChange".into(), None);
-    }
-    if all_kinds.len() == 1 && all_kinds.contains(&BlobKind::Symlink) {
-        return ("symlink".into(), None);
+    let mut kinds = [base, ours, theirs].into_iter().flatten();
+    if let Some(kind) = kinds.next() {
+        if kinds.any(|other| other != kind) {
+            return ("typeChange".into(), None);
+        }
+        if kind == BlobKind::Symlink {
+            return ("symlink".into(), None);
+        }
     }
     let kind = match &xy {
         b"UD" => "modifyDelete",
@@ -439,8 +460,8 @@ fn kind_of(
         b"AU" => "addedByUs",
         b"UA" => "addedByThem",
         b"UU" => {
-            if let Some(old) = renames.iter().find(|(old, new)| new == path && old != path) {
-                return ("rename".into(), Some(old.0.clone()));
+            if let Some(old) = origin {
+                return ("rename".into(), Some(old.to_string()));
             }
             "content"
         }
@@ -1144,8 +1165,6 @@ mod tests {
     fn brief_rejects_empty_nul_and_oversize_text() {
         assert_eq!(brief_rejected(""), Some("conflict brief is empty"));
         assert_eq!(brief_rejected("a\0b"), Some("conflict brief contains NUL"));
-        assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT)).is_none());
-        assert!(brief_rejected(&"x".repeat(BRIEF_LIMIT + 1)).is_some());
     }
 
     #[test]

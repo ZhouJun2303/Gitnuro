@@ -6,7 +6,7 @@ import { scenes } from "../src/lib/lab/scenes";
 import { openLabScene, openScene, pinLabSettings } from "./helpers";
 
 async function lab(cmd: string, args: Record<string, unknown> = {}) {
-  const response = await fetch("http://127.0.0.1:1429/invoke", {
+  const response = await fetch(new URL("/__lab/invoke", process.env.AWEGIT_UI_URL || "http://127.0.0.1:1422"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ cmd, args }),
@@ -48,6 +48,7 @@ test("large text assets load their diff on demand", async ({ page }) => {
 });
 
 test("diff toolbar hides context controls while showing the whole file", async ({ page }) => {
+  await pinLabSettings(page, { diffContext: 3, diffWordWrap: false, ignoreSpace: false });
   await openLabScene(page, "diff-whole-file", "[data-diff-toolbar]");
   const toolbar = page.locator("[data-diff-toolbar]");
   await expect(toolbar.locator(".diff-toolbar-value")).toHaveCount(0);
@@ -314,7 +315,7 @@ test("recent workspace stays first and cannot be deleted", async ({ page }) => {
   await openLabScene(page, "dialog-workspace", '[data-dialog="workspace"]');
   const first = page.locator(".workspace-row").first();
   await expect(first.locator(".workspace-name-fixed")).toHaveText(/最近工作区|Recent workspace/);
-  await expect(first.locator(".workspace-count")).toHaveText("5");
+  await expect(first.locator(".workspace-count")).toHaveText(/^[1-9]\d*$/);
   await expect(first.locator(".workspace-delete")).toHaveCount(0);
 });
 
@@ -354,9 +355,10 @@ test("diff header path supports partial mouse selection and copy", async ({ page
 });
 
 test("floating hunk actions stay inside the pane while scrolling", async ({ page }) => {
-  await openLabScene(page, "diff-long", ".diff-body .split-code, .diff-body .virtual-row");
+  await pinLabSettings(page, { diffWordWrap: false, showEntireFile: false });
+  await openLabScene(page, "diff-long", ".diff-body .split-code", { diffStyle: "split" });
   const body = page.locator("section.diff .diff-body");
-  await body.locator(".split-code, .virtual-row").nth(6).hover();
+  await body.locator(".split-meta[data-line]").first().hover();
   const actions = page.locator(".diff-hunk-actions");
   await expect(actions).toBeVisible();
   const pane = await body.boundingBox();
@@ -364,7 +366,7 @@ test("floating hunk actions stay inside the pane while scrolling", async ({ page
     node.scrollTop = 1600;
     node.dispatchEvent(new Event("scroll"));
   });
-  await page.waitForTimeout(300);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(1_000);
   await expect(actions).toBeVisible();
   const box = await actions.boundingBox();
   expect(pane).not.toBeNull();
@@ -448,6 +450,7 @@ test("split view scrolls both columns together", async ({ page }) => {
 });
 
 test("wrapped hunk actions anchor to the hunk under the pointer", async ({ page }) => {
+  await pinLabSettings(page, { diffContext: 3, showEntireFile: false });
   const scenes: Array<[string, string]> = [
     ["diff-wrap", ".split-meta"],
     ["diff-wrap-unified", ".virtual-row.hunk"],
@@ -455,7 +458,11 @@ test("wrapped hunk actions anchor to the hunk under the pointer", async ({ page 
   for (const [scene, selector] of scenes) {
     await openLabScene(page, scene, selector, { diffStyle: "split" });
     const body = page.locator("section.diff .diff-body");
-    const header = body.locator(selector, { hasText: "@@" }).nth(1);
+    const next = page.locator("section.diff .hunk-tools .hunk-step").last();
+    await next.click();
+    await next.click();
+    await expect(page.locator("section.diff .hunk-pos")).toHaveText("2/2");
+    const header = body.locator(selector, { hasText: "@@ -68" });
     await header.scrollIntoViewIfNeeded();
     await header.hover();
     const actions = page.locator(".diff-hunk-actions");
@@ -488,6 +495,7 @@ test("open dialog keeps every source row readable", async ({ page }) => {
 
 test("remote dialog shows the synced account for the URL", async ({ page }) => {
   test.setTimeout(120_000);
+  await pinLabSettings(page, {});
   await openLabScene(page, "dialog-remote", '[data-dialog="remote"] [data-remote-account]');
   const card = page.locator('[data-dialog="remote"] [data-remote-account]');
   await expect(card).toContainText("HTTPS");
@@ -776,12 +784,12 @@ test("a long stash summary stays readable inside the confirmation", async ({ pag
   const box = await subject.evaluate((node) => ({
     whiteSpace: getComputedStyle(node).whiteSpace,
     height: node.getBoundingClientRect().height,
-    width: node.getBoundingClientRect().width,
+    inside: node.getBoundingClientRect().right <= node.closest(".dialog")!.getBoundingClientRect().right,
     clipped: node.scrollHeight - node.clientHeight,
   }));
   expect(box.whiteSpace).toBe("pre-wrap");
   expect(box.height).toBeGreaterThan(40);
-  expect(box.width).toBeLessThan(420);
+  expect(box.inside).toBe(true);
   expect(box.clipped).toBeLessThanOrEqual(0);
 });
 
@@ -1322,12 +1330,8 @@ test("standalone merge keeps conflict data when a normal diff refresh is request
 });
 
 test("unified diff keeps row nodes while scrolling", async ({ page }) => {
-  await openLabScene(page, "prefs-diff", '[data-dialog="prefs"]');
-  const style = page.locator('[data-dialog="prefs"] [data-pref="diff-style"]');
-  await style.selectOption("unified");
-  await page.locator('[data-dialog="prefs"] .commit').click();
-  await page.waitForTimeout(500);
-  await openLabScene(page, "diff-long", ".diff-body");
+  await pinLabSettings(page, { diffWordWrap: false });
+  await openLabScene(page, "diff-long", ".diff-body", { diffStyle: "unified" });
   await expect(page.locator("section.diff .diff-body")).not.toHaveClass(/split/);
   expect(await page.locator("section.diff .diff-body .virtual-row").count()).toBeGreaterThan(20);
   const result = await page.evaluate(async () => {

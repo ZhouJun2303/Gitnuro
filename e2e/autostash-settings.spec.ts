@@ -7,7 +7,7 @@ for (const theme of ["apple", "light", "dark"]) {
   test(`automatic stash setting persists and controls new files (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const invoke = async (cmd: string, args = {}) => {
-      const response = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd, args } });
+      const response = await request.post("/__lab/invoke", { data: { cmd, args } });
       const payload = await response.json();
       expect(payload.ok).toBe(true);
       return payload.value;

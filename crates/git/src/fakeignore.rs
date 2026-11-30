@@ -219,10 +219,7 @@ fn excluded_dir(search: &gix::ignore::Search, dir: &[u8], case: Case) -> bool {
         .is_some_and(|hit| !hit.pattern.is_negative())
 }
 
-/// Patterns are capped so an agent prompt stays readable.
-const MAX_PROMPT_PATTERNS: usize = 60;
-
-/// Trimmed, non-comment lines of `.fakeignore`, in file order.
+/// Non-comment lines of `.fakeignore`, in file order.
 ///
 /// Empty when the file is missing, unreadable, or larger than [`MAX_BYTES`].
 pub(crate) fn patterns(root: &Path) -> Vec<String> {
@@ -238,9 +235,7 @@ pub(crate) fn patterns(root: &Path) -> Vec<String> {
     };
     String::from_utf8_lossy(&bytes)
         .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .take(MAX_PROMPT_PATTERNS)
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .map(str::to_string)
         .collect()
 }

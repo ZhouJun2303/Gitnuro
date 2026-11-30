@@ -158,6 +158,8 @@ test("independent windows update language immediately and retain merge edits", a
   const history = await context.newPage();
   const blob = await context.newPage();
   const merge = await context.newPage();
+  let releaseSave!: () => void;
+  const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
   try {
     await Promise.all([
       flow.goto("/?scene=operation-flow&view=flow&file=live"),
@@ -184,9 +186,7 @@ test("independent windows update language immediately and retain merge edits", a
     await expect(result).toHaveValue("Keep my independent merge draft\n");
 
     // A settings reply from before the switch must not restore the old language.
-    let releaseSave!: () => void;
     let saveArrived!: () => void;
-    const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
     const arrived = new Promise<void>((resolve) => { saveArrived = resolve; });
     await page.route("**/__lab/invoke", async (route) => {
       const body = route.request().postDataJSON();
@@ -213,6 +213,8 @@ test("independent windows update language immediately and retain merge edits", a
     const saved = await page.request.post("/__lab/invoke", { data: { cmd: "load_settings", args: {} } });
     expect((await saved.json()).value.locale).toBe("zh");
   } finally {
+    releaseSave();
+    await page.unrouteAll({ behavior: "wait" });
     await Promise.all([flow.close(), history.close(), blob.close(), merge.close()]);
   }
 });

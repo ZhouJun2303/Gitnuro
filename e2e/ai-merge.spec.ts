@@ -29,8 +29,8 @@ async function interceptLaunches(page: Page) {
       return route.fulfill({ json: { ok: true, value: null } });
     }
     if (cmd === "open_agent_desktop") {
-      launches.push({ kind: "desktop", path: args?.path ?? "", id: args?.app?.id ?? "", prompt: "" });
-      return route.fulfill({ json: { ok: true, value: null } });
+      launches.push({ kind: "desktop", path: args?.path ?? "", id: args?.app?.id ?? "", prompt: args?.prompt ?? "" });
+      return route.fulfill({ json: { ok: true, value: true } });
     }
     return route.fallback();
   });
@@ -47,7 +47,7 @@ for (const theme of themes) {
     const dialog = page.locator('[data-dialog="aiMerge"]');
     const source = dialog.locator("select[data-ai-merge-source]");
     const target = dialog.locator("select[data-ai-merge-target]");
-    const prompt = dialog.locator("textarea[data-ai-merge-prompt]");
+    const prompt = dialog.locator("textarea[data-agent-prompt]");
     const launch = dialog.locator("button[data-ai-merge-launch]");
     await expect(source).toHaveValue("topic");
     const initialTarget = await target.inputValue();
@@ -112,11 +112,15 @@ for (const theme of themes) {
     const desktop = page.locator('[data-ai-merge-agent][data-agent-kind="desktop"]');
     await expect(desktop.first()).toBeVisible();
     await desktop.first().check();
+    const promptBox = page.locator("[data-agent-prompt]");
+    await promptBox.fill((await promptBox.inputValue()) + "\n\nComplete this last line: 修复 fixbug。\n");
+    const desktopPrompt = await promptBox.inputValue();
     await page.locator("button[data-ai-merge-launch]").click();
     await expect.poll(() => launches.map((item) => item.kind)).toEqual(["terminal", "desktop"]);
     expect(launches[1].path.length).toBeGreaterThan(0);
     expect(launches[1].id.length).toBeGreaterThan(0);
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(phrase);
+    expect(launches[1].prompt).toBe(desktopPrompt);
+    await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toBe(desktopPrompt);
   });
 }
 

@@ -50,6 +50,14 @@ function row(page: Page, layout: Layout, side: "staged" | "unstaged", file: stri
     .filter({ has: page.getByText(side === "staged" ? "已暂存" : "未暂存", { exact: true }) });
 }
 
+async function filterUnstaged(page: Page, file: string) {
+  const pane = page.locator(".unstaged-pane");
+  await pane.locator(".search-toggle").click();
+  const filter = pane.locator(".pane-filter");
+  await filter.fill(file);
+  return filter;
+}
+
 async function holdWrites(page: Page, failFile?: string) {
   let release!: () => void;
   const gate = new Promise<void>((done) => { release = done; });
@@ -195,10 +203,7 @@ test("partial staging keeps working contents and shows the final side after queu
     await expect(row(page, "list", "staged", file)).toHaveCount(0);
     await expect(page.locator("[data-stage-pending]")).toHaveText("正在取消暂存…");
     expect(git("show", `:${file}`)).toBe("index version\n");
-    // The tracked folder is outside the initial virtual window on the unstaged side.
-    await page.locator(".unstaged-pane .file-list").evaluate((node) => {
-      node.scrollTop = (node.querySelector<HTMLElement>(".commit-window")?.offsetHeight ?? 0) / 2;
-    });
+    await filterUnstaged(page, file);
     await expect(row(page, "list", "unstaged", file)).toBeVisible();
     await row(page, "list", "unstaged", file).dblclick();
     await expect(row(page, "list", "staged", file)).toBeVisible();
@@ -295,10 +300,9 @@ test("renamed files keep their confirmed sides until the index result arrives", 
     } finally { held.release(); }
     await idle(page);
     await expect(row(page, "list", "staged", renamed)).toHaveCount(0);
-    await page.locator(".unstaged-pane .file-list").evaluate((node) => {
-      node.scrollTop = (node.querySelector<HTMLElement>(".commit-window")?.offsetHeight ?? 0) / 2;
-    });
+    const filter = await filterUnstaged(page, renamed);
     await expect(row(page, "list", "unstaged", renamed)).toBeVisible();
+    await filter.fill("");
     // Native path-limited reset may leave the old path's deletion staged.
     // The UI must show the actual result instead of guessing both boundaries.
     const cached = git("diff", "--cached", "--name-only").trim().split("\n").filter(Boolean);
@@ -342,9 +346,7 @@ test("tracked deletions can stage and unstage before the first write completes",
     const errors = await open(page, "dark", "list");
     const held = await holdWrites(page);
     try {
-      await page.locator(".unstaged-pane .file-list").evaluate((node) => {
-        node.scrollTop = (node.querySelector<HTMLElement>(".commit-window")?.offsetHeight ?? 0) / 2;
-      });
+      await filterUnstaged(page, file);
       await row(page, "list", "unstaged", file).dblclick();
       await expect(row(page, "list", "staged", file)).toBeVisible();
       await row(page, "list", "staged", file).dblclick();

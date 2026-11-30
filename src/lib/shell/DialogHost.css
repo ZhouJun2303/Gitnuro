@@ -483,24 +483,28 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: 8px;
-    align-items: end;
+    align-items: start;
   }
 
-.ai-merge-route select,
-.ai-merge-prompt {
-    width: 100%;
+.ai-merge-route > span {
+    margin-top: 26px;
   }
 
 .ai-merge-agents {
-    max-height: min(240px, 26vh);
+    max-height: min(148px, 24vh);
     overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
 
-textarea.ai-merge-prompt {
-    max-height: none;
+.ai-merge-agents > * {
+    flex: none;
+  }
+
+.ai-merge-agents .check span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
 /* Both agent dialogs show a fixed header and actions with one flexible prompt
@@ -512,65 +516,64 @@ textarea.ai-merge-prompt {
   }
 
 .dialog[data-dialog="aiMerge"] form {
-    overflow: auto;
+    overflow: hidden;
   }
 
 .dialog[data-dialog="aiMerge"] form > * {
     flex: none;
   }
 
-.dialog[data-dialog="aiMerge"] .ai-merge-prompt-label {
+.agent-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
+    overflow: auto;
+    padding: 3px;
+    scrollbar-gutter: stable;
+  }
+
+.dialog .agent-dialog-body,
+.dialog[data-dialog="aiMerge"] form > .agent-dialog-body {
+    flex: 1 1 auto;
+  }
+
+.agent-dialog-body > * {
+    flex: none;
+  }
+
+.agent-prompt-editor {
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
 
-.dialog[data-dialog="aiMerge"] textarea.ai-merge-prompt {
-    flex: 1 1 auto;
+.agent-prompt-pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+.dialog .agent-prompt-pages select {
+    width: auto;
+    max-width: 100%;
+  }
+
+.dialog .agent-dialog-body textarea {
+    width: 100%;
     min-height: 140px;
-    resize: none;
+    max-height: min(300px, 42vh);
+    resize: vertical;
   }
 
-.dialog[data-dialog="conflictAgent"] .conflict-agent {
-    overflow: hidden;
-  }
-
-.conflict-agent-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    padding-right: 2px;
-  }
-
-/* Let the body scroll instead of squeezing rows to a few pixels. */
-.conflict-agent-body > * {
+.dialog[data-dialog="aiMerge"] .composer-row.actions,
+.conflict-agent > .composer-row.actions {
     flex: none;
-  }
-
-.conflict-agent-body > .conflict-agent-prompt {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-
-/* On short windows the file list gives up rows before the prompt does. */
-.conflict-agent-body > .conflict-agent-tasks {
-    flex: 0 1 auto;
-    min-height: 84px;
-  }
-
-.conflict-agent-prompt > textarea {
-    flex: 1 1 auto;
-  }
-
-.conflict-agent .composer-row.actions {
-    flex: none;
+    flex-wrap: wrap;
+    position: static;
   }
 
 .workspace-list {
@@ -820,8 +823,10 @@ textarea.ai-merge-prompt {
     min-width: 0;
     min-height: 0;
     flex: 1;
-    overflow: auto;
+    overflow: hidden;
   }
+
+.conflict-agent > :not(.agent-dialog-body) { flex: none; }
 
 .conflict-agent-label {
     margin: 0;
@@ -838,9 +843,6 @@ textarea.ai-merge-prompt {
 
 .conflict-agent-list,
 .conflict-agent-tasks {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
     max-height: 150px;
     overflow: auto;
     margin: 0;
@@ -848,6 +850,11 @@ textarea.ai-merge-prompt {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--field);
+  }
+
+.conflict-agent-tasks {
+    padding: 0;
+    overflow-anchor: none;
   }
 
 .conflict-agent-option {
@@ -874,7 +881,7 @@ textarea.ai-merge-prompt {
     display: flex;
     align-items: baseline;
     gap: 8px;
-    min-height: 26px;
+    box-sizing: border-box;
     padding: 4px 8px;
     border-radius: var(--radius-sm);
     color: var(--text);
@@ -897,8 +904,6 @@ textarea.ai-merge-prompt {
   }
 
 .conflict-agent textarea {
-    min-height: 90px;
-    max-height: none;
     background: var(--field);
     color: var(--text);
     border: 1px solid var(--line);

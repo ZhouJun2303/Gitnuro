@@ -1,36 +1,41 @@
 import { expect, type Page } from "@playwright/test";
 import { scenes, type LabScene } from "../src/lib/lab/scenes";
 
-const pinnedSettings = new WeakMap<Page, Record<string, unknown>>();
+type PinnedSettings = { patch: Record<string, unknown>; values?: Record<string, unknown> };
+const pinnedSettings = new WeakMap<Page, PinnedSettings>();
 
 /** Keep locale and diff style in this page. Saves stay in memory, so `.lab/settings.json` is left alone. */
 export async function pinLabSettings(page: Page, patch: Record<string, unknown>) {
-  const first = !pinnedSettings.has(page);
-  pinnedSettings.set(page, { ...pinnedSettings.get(page), ...patch });
-  if (!first) return;
-  let settings: Record<string, unknown> | undefined;
+  const existing = pinnedSettings.get(page);
+  if (existing) {
+    Object.assign(existing.patch, patch);
+    if (existing.values) Object.assign(existing.values, patch);
+    return;
+  }
+  const settings: PinnedSettings = { patch: { ...patch } };
+  pinnedSettings.set(page, settings);
   await page.route("**/__lab/invoke", async (route) => {
     const raw = route.request().postData();
-    if (!raw) return route.continue();
+    if (!raw) return route.fallback();
     let body: { cmd?: string; args?: { values?: Record<string, unknown> } };
     try {
       body = JSON.parse(raw) as { cmd?: string; args?: { values?: Record<string, unknown> } };
     } catch {
-      return route.continue();
+      return route.fallback();
     }
     if (body.cmd === "load_settings") {
-      if (!settings) {
+      if (!settings.values) {
         const response = await route.fetch();
         const payload = await response.json();
-        settings = { ...(payload.value ?? {}), ...pinnedSettings.get(page) };
+        settings.values = { ...(payload.value ?? {}), ...settings.patch };
       }
-      return route.fulfill({ json: { ok: true, value: settings } });
+      return route.fulfill({ json: { ok: true, value: settings.values } });
     }
     if (body.cmd === "save_settings") {
-      settings = body.args?.values ?? settings;
-      return route.fulfill({ json: { ok: true, value: settings } });
+      settings.values = body.args?.values ?? settings.values;
+      return route.fulfill({ json: { ok: true, value: settings.values } });
     }
-    return route.continue();
+    return route.fallback();
   });
 }
 

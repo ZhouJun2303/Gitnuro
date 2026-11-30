@@ -73,7 +73,7 @@ for (const theme of ["apple", "light", "dark"]) {
     test(`double-click checkout preserves local work ${kind} (${theme})`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const scene = kind === "index" || kind === "conflict" ? `checkout-${kind}` : "checkout-dirty";
-      const restored = await request.post("http://127.0.0.1:1429/invoke", {
+      const restored = await request.post("/__lab/invoke", {
         data: { cmd: "lab_restore", args: { name: scene } },
       });
       expect((await restored.json()).ok).toBe(true);
@@ -156,7 +156,7 @@ for (const theme of ["apple", "light", "dark"]) {
   }
 
   test(`single-click branch locates history without checking out (${theme})`, async ({ page, request }) => {
-    const restored = await request.post("http://127.0.0.1:1429/invoke", {
+    const restored = await request.post("/__lab/invoke", {
       data: { cmd: "lab_restore", args: { name: "checkout-dirty" } },
     });
     expect((await restored.json()).ok).toBe(true);

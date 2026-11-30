@@ -305,27 +305,29 @@ struct TerminalLaunchPlan {
     raw_arg: &'static str,
     shell: String,
     flags: &'static str,
-    ask: &'static str,
+    ask: String,
 }
 
-/// `prompt` is accepted and ignored. Putting it in the shell line would run it through cmd.
-fn terminal_launch_plan(cli_id: &str, prompt: Option<&str>) -> TerminalLaunchPlan {
+fn terminal_launch_plan(cli_id: &str, brief: Option<&Path>) -> TerminalLaunchPlan {
     let mut shell = String::from(TERMINAL_SHELL);
-    let (flags, ask) = if let Some(prompt) = prompt {
-        let _prompt_stays_in_the_brief = prompt;
+    let (flags, ask) = if let Some(brief) = brief {
         shell.push_str(CONFLICT_SHELL_SUFFIX);
-        (conflict_cli_flags(cli_id), CONFLICT_AGENT_INSTRUCTION)
+        let ask = if cfg!(windows) && !cmd_safe_prompt_path(brief) {
+            CONFLICT_AGENT_INSTRUCTION.to_string()
+        } else {
+            format!("Read the complete conflict tasks in the Markdown file at {}. Stage each resolution. Do not commit, push, reset, or abort.", brief.display())
+        };
+        (conflict_cli_flags(cli_id), ask)
     } else {
-        ("", "")
+        ("", String::new())
     };
     TerminalLaunchPlan { raw_arg: TERMINAL_START, shell, flags, ask }
 }
 
-/// Only these ids add arguments. codex, grok, cursor-agent, gemini, and anything else get none.
+/// Options for a CLI that receives a conflict brief reference as a prompt.
 fn conflict_cli_flags(id: &str) -> &'static str {
     match id {
         "claude" => "--permission-mode acceptEdits",
-        "aider" => "--yes --message",
         _ => "",
     }
 }
@@ -334,7 +336,7 @@ fn conflict_cli_flags(id: &str) -> &'static str {
 fn process_args_from_plan(plan: &TerminalLaunchPlan) -> Vec<String> {
     let mut args: Vec<String> = plan.flags.split_whitespace().map(str::to_string).collect();
     if !plan.ask.is_empty() {
-        args.push(plan.ask.to_string());
+        args.push(plan.ask.clone());
     }
     args
 }
@@ -362,7 +364,7 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
     if let Some(brief) = brief {
         command.env("AWEGIT_CONFLICT_BRIEF", brief)
             .env("AWEGIT_CONFLICT_FLAGS", plan.flags)
-            .env("AWEGIT_CONFLICT_ASK", plan.ask);
+            .env("AWEGIT_CONFLICT_ASK", &plan.ask);
     }
     command.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -376,16 +378,19 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
     Ok(())
 }
 
-fn launch_terminal_cli(cli: &TerminalCli, repo: &Path, brief: Option<&Path>, prompt: &str) -> Result<(), String> {
+fn launch_terminal_cli(cli: &TerminalCli, repo: &Path, brief: Option<&Path>) -> Result<(), String> {
     let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
-    let plan = terminal_launch_plan(cli.tool_id(), brief.map(|_| prompt));
+    if let (Some(file), Some(flag)) = (brief, prompt_file_flag(cli.tool_id())) {
+        return launch_terminal_cli_file(cli, &tool, repo, file, flag, flag == "--message-file");
+    }
+    let plan = terminal_launch_plan(cli.tool_id(), brief);
     #[cfg(windows)]
     {
         if cli.launch.arguments().next().is_none() {
             let environment = cli.launch.resolved_environment()?;
             windows_terminal_at(&tool, repo, brief, &plan, &environment).map_err(|error| error.to_string())?;
         } else {
-            windows_configured_terminal(&tool, repo, &cli.launch, process_args_from_plan(&plan), brief)?;
+            windows_configured_terminal(Command::new(&tool), repo, &cli.launch, process_args_from_plan(&plan), brief.map(|path| ("AWEGIT_CONFLICT_BRIEF", path)))?;
         }
     }
     #[cfg(not(windows))]
@@ -399,23 +404,22 @@ fn launch_terminal_cli(cli: &TerminalCli, repo: &Path, brief: Option<&Path>, pro
 
 #[cfg(windows)]
 fn windows_configured_terminal(
-    tool: &Path,
+    mut command: Command,
     repo: &Path,
     launch: &AgentLaunch,
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
-    brief: Option<&Path>,
+    prompt_file: Option<(&str, &Path)>,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    let mut command = Command::new(tool);
     command.current_dir(repo)
         .args(launch.arguments())
         .args(args)
         .envs(launch.resolved_environment()?)
         .creation_flags(CREATE_NEW_CONSOLE);
-    if let Some(brief) = brief {
-        command.env("AWEGIT_CONFLICT_BRIEF", brief);
+    if let Some((name, file)) = prompt_file {
+        command.env(name, file);
     }
     command.spawn().map_err(|error| error.to_string())?;
     Ok(())
@@ -426,7 +430,7 @@ pub fn open_terminal_cli(cli: &TerminalCli, repo: &Path, prompt: Option<&str>) -
         let tool = cli.resolve(&terminal_cli_paths()).ok_or_else(|| "terminal-cli-missing".to_string())?;
         return launch_terminal_cli_prompt(cli, &tool, repo, prompt);
     }
-    launch_terminal_cli(cli, repo, None, "")
+    launch_terminal_cli(cli, repo, None)
 }
 
 /// File flag for a CLI that reads the prompt from a path. Every other id,
@@ -437,21 +441,6 @@ pub fn prompt_file_flag(id: &str) -> Option<&'static str> {
         "grok" => Some("--prompt-file"),
         _ => None,
     }
-}
-
-/// Both branches live in the script. The prompt text is never inlined.
-#[cfg(any(windows, test))]
-fn powershell_prompt_script() -> &'static str {
-    r#"$ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath $env:AWEGIT_TERMINAL_PROJECT
-if (-not [string]::IsNullOrEmpty($env:AWEGIT_PROMPT_FLAG)) {
-    & $env:AWEGIT_TERMINAL_CLI $env:AWEGIT_PROMPT_FLAG $env:AWEGIT_PROMPT_FILE
-} else {
-    $text = [string](Get-Content -LiteralPath $env:AWEGIT_PROMPT_FILE -Encoding UTF8 -Raw)
-    if ($text.StartsWith([char]0xFEFF)) { $text = $text.Substring(1) }
-    & $env:AWEGIT_TERMINAL_CLI $text
-}
-"#
 }
 
 fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String> {
@@ -467,74 +456,148 @@ fn unique_ai_merge_path(prefix: &str, extension: &str) -> Result<PathBuf, String
     Ok(dir.join(format!("{prefix}-{}-{nanos}-{n}.{extension}", std::process::id())))
 }
 
-/// UTF-8 with a leading BOM so Windows PowerShell 5 `Get-Content -Encoding UTF8` reads Chinese.
-/// The file is left in place; the terminal reads it after we return.
 fn write_prompt_file(prompt: &str) -> Result<PathBuf, String> {
-    let path = unique_ai_merge_path("prompt", "txt")?;
-    let mut bytes = Vec::with_capacity(prompt.len() + 3);
-    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-    bytes.extend_from_slice(prompt.as_bytes());
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    let path = unique_ai_merge_path("prompt", "md")?;
+    std::fs::write(&path, prompt.as_bytes()).map_err(|error| error.to_string())?;
     Ok(path)
 }
 
-fn launch_terminal_cli_prompt(cli: &TerminalCli, tool: &Path, repo: &Path, prompt: &str) -> Result<(), String> {
-    let flag = prompt_file_flag(cli.tool_id());
-    #[cfg(windows)]
-    if cli.launch.arguments().next().is_some() {
-        let args = if let Some(flag) = flag {
-            vec![OsString::from(flag), write_prompt_file(prompt)?.into_os_string()]
-        } else {
-            vec![OsString::from(prompt)]
-        };
-        return windows_configured_terminal(tool, repo, &cli.launch, args, None);
+fn prompt_file_instruction(path: &Path) -> String {
+    format!("Read and follow the complete instructions in the Markdown file at {} before making changes.", path.display())
+}
+
+fn cmd_safe_prompt_path(path: &Path) -> bool {
+    !path.to_string_lossy().contains(['%', '!', '^', '"', '\r', '\n'])
+}
+
+fn batch_prompt_file_instruction(path: &Path) -> String {
+    if !cmd_safe_prompt_path(path) {
+        return "Read and follow the complete instructions in the Markdown file named by AWEGIT_PROMPT_FILE before making changes.".into();
     }
-    let prompt_file = write_prompt_file(prompt)?;
-    #[cfg(windows)]
-    windows_terminal_cli_prompt(tool, repo, &prompt_file, flag, &cli.launch.resolved_environment()?)?;
-    #[cfg(not(windows))]
-    {
-        let command = terminal_shell(tool, repo, &cli.launch, None)?;
-        open_terminal_shell(repo, terminal_prompt_shell(command, &prompt_file, flag))?;
-    }
-    Ok(())
+    prompt_file_instruction(path)
+}
+
+fn fits_prompt_argument(prompt: &str, launch: &AgentLaunch) -> bool {
+    // Leave room for executable paths and quoting on Windows.
+    let profile_size: usize = launch.arguments().map(str::len).sum();
+    prompt.len().saturating_add(profile_size) <= 4_000
+}
+
+fn is_batch_launcher(tool: &Path) -> bool {
+    cfg!(windows) && tool.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
+    })
 }
 
 #[cfg(windows)]
-fn windows_terminal_cli_prompt(tool: &Path, repo: &Path, prompt_file: &Path, flag: Option<&str>, environment: &[(&str, OsString)]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
+fn windows_npm_prompt_command(shim: &Path) -> Option<Command> {
+    // Use npm's entry point directly so its batch trampoline cannot truncate
+    // a prompt. Leave customized wrappers on the file-based launch path.
+    const NPM_START: &str = "@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n";
+    const NODE_SETUP: &str = r#"IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=;%
+)"#;
+    const NODE_RUN: &str = r#"endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%""#;
 
-    let system_dir = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or("SystemRoot is missing")?
-        .join("System32");
-    let shell = system_dir.join("cmd.exe");
-    let powershell = system_dir.join("WindowsPowerShell").join("v1.0").join("powershell.exe");
-    let script = unique_ai_merge_path("prompt-script", "ps1")?;
-    std::fs::write(&script, powershell_prompt_script()).map_err(|error| error.to_string())?;
-    let mut command = Command::new(&shell);
-    // START allocates the console. Paths stay in AWEGIT_* so the prompt text is not a command-line argument.
-    command.args(["/D", "/E:ON", "/V:OFF", "/C"])
-        .raw_arg(r#"start "" "%AWEGIT_TERMINAL_POWERSHELL%" -NoExit -NoLogo -ExecutionPolicy Bypass -File "%AWEGIT_PROMPT_SCRIPT%""#)
-        .envs(environment.iter().map(|(name, value)| (*name, value)))
-        .env("AWEGIT_TERMINAL_POWERSHELL", &powershell)
-        .env("AWEGIT_PROMPT_SCRIPT", &script)
-        .env("AWEGIT_TERMINAL_PROJECT", repo)
-        .env("AWEGIT_TERMINAL_CLI", tool)
-        .env("AWEGIT_PROMPT_FILE", prompt_file)
-        .env("AWEGIT_PROMPT_FLAG", flag.unwrap_or(""))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .current_dir(system_dir);
-    awegit_git::hide_console(&mut command);
-    let status = command.status().map_err(|error| error.to_string())?;
-    if !status.success() {
-        return Err(format!("cmd.exe {status}"));
+    let dir = shim.parent()?;
+    let target = match shim.file_stem()?.to_str()?.to_ascii_lowercase().as_str() {
+        "claude" => r"node_modules\@anthropic-ai\claude-code\bin\claude.exe",
+        "codex" => r"node_modules\@openai\codex\bin\codex.js",
+        _ => return None,
+    };
+    if shim.metadata().ok()?.len() > 4_096 {
+        return None;
     }
-    Ok(())
+    let contents = std::fs::read_to_string(shim).ok()?.replace("\r\n", "\n");
+    let body = contents.strip_prefix(NPM_START)?.trim();
+    let forwarded = format!(r#""%dp0%\{target}""#);
+    let (prefix, suffix) = body.split_once(&forwarded)?;
+    if suffix.trim() != "%*" {
+        return None;
+    }
+    let entry = dir.join(target);
+    if !entry.is_file() {
+        return None;
+    }
+    if target.ends_with(".exe") && prefix.trim().is_empty() {
+        return Some(Command::new(entry));
+    }
+    let Some(setup) = prefix.trim_end().strip_suffix(NODE_RUN) else { return None };
+    if !target.ends_with(".js") || setup.trim() != NODE_SETUP {
+        return None;
+    }
+    let local_node = dir.join("node.exe");
+    let node = executable_file(&local_node).then_some(local_node).or_else(|| {
+        terminal_cli_paths().iter().filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("node.exe")).find(|path| executable_file(path))
+    })?;
+    let mut command = Command::new(node);
+    command.arg(entry);
+    Some(command)
+}
+
+fn launch_terminal_cli_prompt(cli: &TerminalCli, tool: &Path, repo: &Path, prompt: &str) -> Result<(), String> {
+    if prompt.contains('\0') {
+        return Err("Agent prompt contains NUL.".into());
+    }
+    if let Some(flag) = prompt_file_flag(cli.tool_id()) {
+        return launch_terminal_cli_file(cli, tool, repo, &write_prompt_file(prompt)?, flag, false);
+    }
+    #[cfg(windows)]
+    {
+        let batch = is_batch_launcher(tool);
+        let npm = if batch { windows_npm_prompt_command(tool) } else { None };
+        if batch && npm.is_none() {
+            // Batch shims forward arguments through cmd.exe, where line breaks
+            // and embedded quotes cannot round-trip as a positional prompt.
+            let file = write_prompt_file(prompt)?;
+            let instruction = batch_prompt_file_instruction(&file);
+            return windows_configured_terminal(Command::new(tool), repo, &cli.launch, [instruction], Some(("AWEGIT_PROMPT_FILE", &file)));
+        }
+        let command = npm.unwrap_or_else(|| Command::new(tool));
+        if fits_prompt_argument(prompt, &cli.launch) {
+            return windows_configured_terminal(command, repo, &cli.launch, [prompt], None);
+        }
+        let file = write_prompt_file(prompt)?;
+        windows_configured_terminal(command, repo, &cli.launch, [prompt_file_instruction(&file)], Some(("AWEGIT_PROMPT_FILE", &file)))
+    }
+    #[cfg(not(windows))]
+    {
+        let command = terminal_shell(tool, repo, &cli.launch, None)?;
+        let file = write_prompt_file(prompt)?;
+        let command = if fits_prompt_argument(prompt, &cli.launch) {
+            terminal_prompt_shell(command, &file)
+        } else {
+            append_shell_args(command, [prompt_file_instruction(&file)])
+        };
+        open_terminal_shell(repo, command)
+    }
+}
+
+fn launch_terminal_cli_file(cli: &TerminalCli, tool: &Path, repo: &Path, file: &Path, flag: &str, yes: bool) -> Result<(), String> {
+    let mut args = Vec::<OsString>::new();
+    if yes {
+        args.push("--yes".into());
+    }
+    if is_batch_launcher(tool) && !cmd_safe_prompt_path(file) {
+        if flag == "--message-file" {
+            args.push("--message".into());
+        }
+        args.push(batch_prompt_file_instruction(file).into());
+    } else {
+        args.push(flag.into());
+        args.push(file.into());
+    }
+    #[cfg(windows)]
+    return windows_configured_terminal(Command::new(tool), repo, &cli.launch, args, Some(("AWEGIT_PROMPT_FILE", file)));
+    #[cfg(not(windows))]
+    {
+        let command = terminal_shell(tool, repo, &cli.launch, None)?;
+        open_terminal_shell(repo, append_shell_args(command, args.iter().map(|arg| arg.to_string_lossy())))
+    }
 }
 
 /// `cd` and `exec` for macOS Terminal and Linux `bash -lc`. The prompt stays in the file.
@@ -586,21 +649,10 @@ fn terminal_shell(tool: &Path, repo: &Path, launch: &AgentLaunch, brief: Option<
 }
 
 #[cfg(any(test, not(windows)))]
-fn terminal_prompt_shell(mut command: String, prompt_file: &Path, flag: Option<&str>) -> String {
-    match flag {
-        Some(flag) => {
-            command.push(' ');
-            command.push_str(flag);
-            command.push(' ');
-            command.push_str(&shell_single_quote(&prompt_file.display().to_string()));
-        }
-        None => {
-            command.push_str(" \"$(/bin/cat ");
-            command.push_str(&shell_single_quote(&prompt_file.display().to_string()));
-            command.push_str(")\"");
-        }
-    }
-    command
+fn terminal_prompt_shell(command: String, prompt_file: &Path) -> String {
+    // A sentinel keeps the command substitution from dropping trailing newlines.
+    let file = shell_single_quote(&prompt_file.to_string_lossy());
+    format!("awegit_prompt=$(/bin/cat {file} && printf .) && {command} \"${{awegit_prompt%.}}\"")
 }
 
 #[cfg(target_os = "macos")]
@@ -1064,19 +1116,31 @@ fn open_desktop_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>, launch: Option<&AgentLaunch>) -> Result<(), String> {
+fn desktop_prompt_url(url: &str, text: &str, file: &Path) -> Option<String> {
+    if !url.starts_with("claude://code/new?") {
+        return None;
+    }
+    // Claude Code Desktop's q parameter pre-fills the initial message.
+    if text.len() <= 1_800 {
+        let inline = format!("{url}&q={}", encode_bytes(text, b""));
+        if inline.len() <= 1_800 {
+            return Some(inline);
+        }
+    }
+    let reference = format!("{url}&q={}", encode_bytes(&prompt_file_instruction(file), b""));
+    (reference.len() <= 1_800).then_some(reference)
+}
+
+fn spawn_agent_executable(exe: &Path, folder: &Path, prompt: Option<(&str, &Path)>, launch: &AgentLaunch) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
-    if launch.is_none() {
+    if prompt.is_none() && launch.args.is_empty() && launch.env.is_empty() {
         let mut command = Command::new("/usr/bin/open");
         command.arg("-a").arg(exe).arg(folder);
-        if let Some(extra) = extra {
-            command.arg(extra);
-        }
         let status = command.status().map_err(|error| error.to_string())?;
         if !status.success() {
             return Err("agent-desktop-missing".into());
         }
-        return Ok(());
+        return Ok(false);
     }
     #[cfg(target_os = "macos")]
     let executable = if exe.is_dir() { app_bundle_executable(exe)? } else { exe.to_path_buf() };
@@ -1084,18 +1148,49 @@ fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>, launc
     let executable = exe;
 
     let mut command = Command::new(executable);
+    command.envs(launch.resolved_environment()?);
     let mut includes_folder = false;
-    if let Some(launch) = launch {
-        command.envs(launch.resolved_environment()?);
-        for arg in launch.arguments() {
-            includes_folder |= arg.contains("{path}");
-            command.arg(arg.replace("{path}", &folder.to_string_lossy()));
+    let mut includes_prompt = false;
+    for arg in launch.arguments() {
+        let takes_prompt = arg.contains("{prompt}") || arg.contains("{promptFile}");
+        if takes_prompt && prompt.is_none() {
+            continue;
         }
+        includes_folder |= arg.contains("{path}");
+        includes_prompt |= takes_prompt;
+        let mut expanded = String::new();
+        for part in arg.split_inclusive('}') {
+            match (part.rsplit_once('{'), prompt) {
+                (Some((prefix, "path}")), _) => {
+                    expanded.push_str(prefix);
+                    expanded.push_str(&folder.to_string_lossy());
+                }
+                (Some((prefix, "promptFile}")), Some((_, file))) => {
+                    expanded.push_str(prefix);
+                    expanded.push_str(&file.to_string_lossy());
+                }
+                (Some((prefix, "prompt}")), Some((text, file))) => {
+                    expanded.push_str(prefix);
+                    if fits_prompt_argument(text, launch) && !is_batch_launcher(exe) {
+                        expanded.push_str(text);
+                    } else {
+                        expanded.push_str(&prompt_file_instruction(file));
+                    }
+                }
+                _ => expanded.push_str(part),
+            }
+        }
+        command.arg(expanded);
     }
     if !includes_folder {
         command.arg(folder);
     }
-    command.args(extra);
+    if let Some((_, file)) = prompt {
+        command.current_dir(folder).env("AWEGIT_PROMPT_FILE", file);
+        if !includes_prompt {
+            command.arg(file);
+        }
+    }
     #[cfg(windows)]
     {
         use std::process::Stdio;
@@ -1103,7 +1198,7 @@ fn spawn_agent_executable(exe: &Path, folder: &Path, extra: Option<&Path>, launc
         awegit_git::hide_console(&mut command);
     }
     command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
-    Ok(())
+    Ok(includes_prompt)
 }
 
 #[cfg(target_os = "macos")]
@@ -1120,61 +1215,69 @@ fn app_bundle_executable(bundle: &Path) -> Result<PathBuf, String> {
     Ok(bundle.join("Contents/MacOS").join(name))
 }
 
-/// Open one detected desktop on `folder`. `found` comes from the last scan.
-pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str) -> Result<(), String> {
-    open_agent_desktop_with(app, folder, found, None)
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDesktopOpened {
+    pub prefilled: bool,
+    pub prompt_file: Option<String>,
 }
 
-fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, extra: Option<&Path>) -> Result<(), String> {
+/// Open one detected desktop on `folder`. `found` comes from the last scan.
+pub fn open_agent_desktop(app: &AgentDesktop, folder: &Path, found: &str, prompt: Option<&str>) -> Result<AgentDesktopOpened, String> {
+    if prompt.is_some_and(|text| text.contains('\0')) {
+        return Err("Agent prompt contains NUL.".into());
+    }
+    let file = prompt.map(write_prompt_file).transpose()?;
+    let prefilled = open_agent_desktop_with(app, folder, found, prompt.zip(file.as_deref()))?;
+    Ok(AgentDesktopOpened { prefilled, prompt_file: file.map(|path| path.display().to_string()) })
+}
+
+fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, prompt: Option<(&str, &Path)>) -> Result<bool, String> {
     if !folder.is_dir() {
         return Err("agent-desktop-missing".into());
     }
     if !app.path.trim().is_empty() {
         let exe = configured_desktop_path(app).ok_or("agent-desktop-missing")?;
-        return spawn_agent_executable(&exe, folder, extra, Some(&app.launch));
+        return spawn_agent_executable(&exe, folder, prompt, &app.launch);
     }
     let found = found.trim();
     if found.is_empty() {
         return Err("agent-desktop-missing".into());
     }
     if found.starts_with("url:") {
-        return open_desktop_url(&agent_desktop_url(&app.url, folder)?);
+        let url = agent_desktop_url(&app.url, folder)?;
+        let prefill = prompt.and_then(|(text, file)| desktop_prompt_url(&url, text, file));
+        open_desktop_url(prefill.as_deref().unwrap_or(&url))?;
+        return Ok(prefill.is_some());
     }
     let exe = Path::new(found);
     if !exe.is_file() && !exe.is_dir() {
         return Err("agent-desktop-missing".into());
     }
-    spawn_agent_executable(exe, folder, extra, None)
+    spawn_agent_executable(exe, folder, prompt, &AgentLaunch::default())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictAgentOpened {
     pub brief_path: String,
-    pub instruction: String,
     pub opened: String,
+    pub paste_required: bool,
 }
 
 pub(crate) fn conflict_brief_path(repo: &Path, prompt: &str) -> Result<PathBuf, String> {
-    let brief = awegit_git::write_conflict_brief(repo, prompt).map_err(|error| error.to_string())?;
-    if brief.is_absolute() {
-        return Ok(brief);
-    }
-    match std::env::current_dir() {
-        Ok(cwd) => Ok(cwd.join(brief)),
-        Err(_) => Ok(brief),
-    }
+    awegit_git::write_conflict_brief(repo, prompt).map_err(|error| error.to_string())
 }
 
-fn opened_conflict_agent(brief: &Path, opened: String) -> ConflictAgentOpened {
+fn opened_conflict_agent(brief: &Path, opened: String, paste_required: bool) -> ConflictAgentOpened {
     ConflictAgentOpened {
         brief_path: brief.display().to_string(),
-        instruction: CONFLICT_AGENT_INSTRUCTION.to_string(),
         opened,
+        paste_required,
     }
 }
 
-/// Write the brief, then start the selected CLI or desktop app. The prompt is not a process argument.
+/// Save the reviewed brief before handing off to the selected agent.
 pub fn launch_conflict_agent(
     repo: &Path,
     prompt: &str,
@@ -1187,8 +1290,8 @@ pub fn launch_conflict_agent(
         "cli" => {
             let cli = cli.ok_or_else(|| "A CLI entry is required to launch a conflict agent.".to_string())?;
             let brief = conflict_brief_path(repo, prompt)?;
-            launch_terminal_cli(cli, repo, Some(&brief), prompt)?;
-            Ok(opened_conflict_agent(&brief, cli.name.clone()))
+            launch_terminal_cli(cli, repo, Some(&brief))?;
+            Ok(opened_conflict_agent(&brief, cli.name.clone(), false))
         }
         "desktop" => {
             let app = app.ok_or_else(|| "A desktop app is required to launch a conflict agent.".to_string())?;
@@ -1196,8 +1299,8 @@ pub fn launch_conflict_agent(
                 "A detected desktop target is required to launch a conflict agent.".to_string()
             })?;
             let brief = conflict_brief_path(repo, prompt)?;
-            open_agent_desktop_with(app, repo, found, Some(&brief))?;
-            Ok(opened_conflict_agent(&brief, app.name.clone()))
+            let prefilled = open_agent_desktop_with(app, repo, found, Some((prompt, &brief)))?;
+            Ok(opened_conflict_agent(&brief, app.name.clone(), !prefilled))
         }
         _ => Err("Conflict agent kind must be cli or desktop.".into()),
     }
@@ -1909,7 +2012,8 @@ mod tests {
         use super::{conflict_cli_flags, process_args_from_plan, terminal_launch_plan, CONFLICT_AGENT_INSTRUCTION};
 
         let prompt = "hostile prompt % & | < > ^ \" must not reach cmd";
-        let claude = terminal_launch_plan("claude", Some(prompt));
+        let brief = std::path::Path::new(r"D:\My Git\awegit\conflict-agent.md");
+        let claude = terminal_launch_plan("claude", Some(brief));
         assert_eq!(
             claude.shell,
             r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%" %AWEGIT_CONFLICT_FLAGS% "%AWEGIT_CONFLICT_ASK%""#
@@ -1922,7 +2026,8 @@ mod tests {
         assert!(!claude.raw_arg.contains("AWEGIT_CONFLICT"));
         assert_eq!(claude.raw_arg, r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#);
         assert_eq!(claude.flags, "--permission-mode acceptEdits");
-        assert_eq!(claude.ask, CONFLICT_AGENT_INSTRUCTION);
+        assert!(claude.ask.contains(brief.to_str().unwrap()));
+        assert!(!claude.shell.contains(brief.to_str().unwrap()));
         assert!(!claude.ask.contains("hostile"));
 
         let plain = terminal_launch_plan("claude", None);
@@ -1932,14 +2037,12 @@ mod tests {
         assert!(plain.ask.is_empty());
 
         assert_eq!(conflict_cli_flags("claude"), "--permission-mode acceptEdits");
-        assert_eq!(conflict_cli_flags("aider"), "--yes --message");
         assert_eq!(conflict_cli_flags("grok"), "");
         assert_eq!(conflict_cli_flags("codex"), "");
         assert_eq!(conflict_cli_flags("cursor-agent"), "");
         assert_eq!(conflict_cli_flags("gemini"), "");
-        assert_eq!(terminal_launch_plan("aider", Some(prompt)).flags, "--yes --message");
-        assert_eq!(terminal_launch_plan("grok", Some(prompt)).flags, "");
-        assert!(!terminal_launch_plan("grok", Some(prompt)).shell.contains(prompt));
+        assert_eq!(terminal_launch_plan("grok", Some(brief)).flags, "");
+        assert!(!terminal_launch_plan("grok", Some(brief)).shell.contains(prompt));
 
         assert!(CONFLICT_AGENT_INSTRUCTION.is_ascii());
         for ch in ['%', '&', '|', '<', '>', '^', '"'] {
@@ -1949,14 +2052,12 @@ mod tests {
         let claude_args = process_args_from_plan(&claude);
         assert_eq!(
             claude_args,
-            vec!["--permission-mode".to_string(), "acceptEdits".to_string(), CONFLICT_AGENT_INSTRUCTION.to_string()]
+            vec!["--permission-mode".to_string(), "acceptEdits".to_string(), claude.ask.clone()]
         );
         assert!(claude_args.iter().all(|arg| !arg.contains("hostile") && !arg.contains(prompt)));
-        let aider = terminal_launch_plan("aider", Some(prompt));
-        let aider_args = process_args_from_plan(&aider);
-        assert_eq!(aider_args[..2], ["--yes".to_string(), "--message".to_string()]);
-        assert_eq!(aider_args[2], CONFLICT_AGENT_INSTRUCTION);
-        assert_eq!(process_args_from_plan(&terminal_launch_plan("grok", Some(prompt))), vec![CONFLICT_AGENT_INSTRUCTION.to_string()]);
+        assert_eq!(process_args_from_plan(&terminal_launch_plan("grok", Some(brief))), vec![claude.ask]);
+        #[cfg(windows)]
+        assert_eq!(terminal_launch_plan("grok", Some(std::path::Path::new(r"D:\a%b!\brief.md"))).ask, CONFLICT_AGENT_INSTRUCTION);
     }
 
     #[test]
@@ -2024,56 +2125,211 @@ mod tests {
     }
 
     #[test]
-    fn prompt_file_flag_powershell_script_covers_flag_and_positional_branches() {
-        let script = super::powershell_prompt_script();
-        assert!(script.contains("$ErrorActionPreference = 'Stop'"));
-        assert!(script.contains("Set-Location -LiteralPath $env:AWEGIT_TERMINAL_PROJECT"));
-        let flag_at = script
-            .find("& $env:AWEGIT_TERMINAL_CLI $env:AWEGIT_PROMPT_FLAG $env:AWEGIT_PROMPT_FILE")
-            .expect("flag branch");
-        let read_at = script
-            .find("Get-Content -LiteralPath $env:AWEGIT_PROMPT_FILE -Encoding UTF8 -Raw")
-            .expect("positional read");
-        let strip_at = script.find("[char]0xFEFF").expect("strip one leading U+FEFF");
-        let positional_at = script.find("& $env:AWEGIT_TERMINAL_CLI $text").expect("positional branch");
-        assert!(flag_at < read_at && read_at < strip_at && strip_at < positional_at);
-        assert!(script.contains("IsNullOrEmpty($env:AWEGIT_PROMPT_FLAG)"));
-        assert!(script.contains("Substring(1)"));
-        assert!(!script[positional_at..].contains("AWEGIT_PROMPT_FLAG"));
-        assert!(!script[positional_at..].contains("AWEGIT_PROMPT_FILE"));
+    fn agent_prompt_file_preserves_complete_utf8_bytes() {
+        let prompt = "\u{5408}\u{5e76} fixbug\r\n\nSecond line.\n".repeat(8_000);
+        assert!(!super::fits_prompt_argument(&prompt, &Default::default()));
+        let file = super::write_prompt_file(&prompt).unwrap();
+        let other = super::write_prompt_file(&prompt).unwrap();
+        assert_ne!(file, other);
+        assert_eq!(std::fs::read(&file).unwrap(), prompt.as_bytes());
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(other).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn positional_prompt_shell_keeps_all_lines_and_trailing_newlines() {
+        let prompt = "\u{5408}\u{5e76} fixbug\r\n\nKeep \"quoted\" 'text' & %TEMP%\n\n";
+        let file = super::write_prompt_file(prompt).unwrap();
+        let command = super::terminal_prompt_shell("exec /usr/bin/printf '%s'".into(), &file);
+        let output = std::process::Command::new("sh").args(["-c", &command]).output().unwrap();
+        std::fs::remove_file(file).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, prompt.as_bytes());
     }
 
     #[test]
-    fn prompt_file_flag_file_starts_with_utf8_bom() {
-        let prompt = "请把两边的改动合并成一份。";
-        let path = super::write_prompt_file(prompt).unwrap();
-        let other = super::write_prompt_file(prompt).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        assert!(path.starts_with(std::env::temp_dir().join("awegit-ai-merge")));
-        assert_ne!(path, other);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&other);
-        let mut expected = vec![0xEF, 0xBB, 0xBF];
-        expected.extend_from_slice(prompt.as_bytes());
-        assert_eq!(bytes, expected);
+    fn claude_desktop_prefills_short_prompts_or_links_to_the_complete_file() {
+        let path = std::path::Path::new("a prompt.md");
+        let short = "\u{5408}\u{5e76} fixbug\n\n\"last\" & keep\n";
+        let url = "claude://code/new?folder=D%3A%5Cwork";
+        assert_eq!(super::desktop_prompt_url(url, short, path).unwrap(),
+            format!("{url}&q=%E5%90%88%E5%B9%B6%20fixbug%0A%0A%22last%22%20%26%20keep%0A"));
+        let long = super::desktop_prompt_url(url, &short.repeat(8_000), path).unwrap();
+        assert!(long.contains("a%20prompt.md"));
+        assert!(long.len() <= 1_800);
+        assert!(super::desktop_prompt_url("cursor://file/work", short, path).is_none());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn prompt_file_flag_shell_command_uses_flag_or_cat() {
-        let repo = std::path::Path::new("/work/my repo");
-        let tool = std::path::Path::new("/usr/local/bin/aider");
-        let file = std::path::Path::new("/tmp/awegit-ai-merge/prompt.txt");
-        let quoted_repo = super::shell_single_quote(&repo.display().to_string());
-        let quoted_tool = super::shell_single_quote(&tool.display().to_string());
-        let quoted_file = super::shell_single_quote(&file.display().to_string());
-        assert_eq!(super::shell_single_quote("a'b"), "'a'\"'\"'b'");
-        let command = super::terminal_shell(tool, repo, &Default::default(), None).unwrap();
-        let flagged = super::terminal_prompt_shell(command.clone(), file, Some("--message-file"));
-        assert_eq!(flagged, format!("cd -- {quoted_repo} && exec {quoted_tool} --message-file {quoted_file}"));
-        let positional = super::terminal_prompt_shell(command, file, None);
-        assert_eq!(positional, format!("cd -- {quoted_repo} && exec {quoted_tool} \"$(/bin/cat {quoted_file})\""));
-        assert!(!flagged.contains("请"));
-        assert!(!positional.contains("请"));
+    fn windows_npm_agent_launch_uses_the_cli_entry_point() {
+        use std::fs;
+
+        let directory = super::unique_ai_merge_path("npm-shim-test", "dir").unwrap();
+        let claude = directory.join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+        let codex = directory.join(r"node_modules\@openai\codex\bin\codex.js");
+        let node = directory.join("node.exe");
+        for entry in [&claude, &codex, &node] {
+            fs::create_dir_all(entry.parent().unwrap()).unwrap();
+            fs::write(entry, []).unwrap();
+        }
+
+        let header = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n";
+        let claude_shim = directory.join("claude.cmd");
+        let claude_body = r#""%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe"   %*"#;
+        fs::write(&claude_shim, format!("{header}{claude_body}\r\n")).unwrap();
+        let launch = super::windows_npm_prompt_command(&claude_shim).unwrap();
+        assert_eq!(launch.get_program(), claude.as_os_str());
+        assert_eq!(launch.get_args().len(), 0);
+        fs::write(&claude_shim, format!("{header}rem custom wrapper\r\n{claude_body}\r\n")).unwrap();
+        assert!(super::windows_npm_prompt_command(&claude_shim).is_none());
+
+        let codex_shim = directory.join("codex.cmd");
+        let codex_body = r#"
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=;%
+)
+
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\@openai\codex\bin\codex.js" %*
+"#;
+        fs::write(&codex_shim, format!("{header}{codex_body}")).unwrap();
+        let launch = super::windows_npm_prompt_command(&codex_shim).unwrap();
+        assert_eq!(launch.get_program(), node.as_os_str());
+        assert_eq!(launch.get_args().collect::<Vec<_>>(), [codex.as_os_str()]);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_agent_launch_preserves_multiline_prompts() {
+        use super::{AgentDesktop, AgentLaunch, TerminalCli};
+        use std::{fs, path::PathBuf, time::{Duration, Instant}};
+
+        let repo = super::unique_ai_merge_path("launch-test", "dir").unwrap();
+        fs::create_dir(&repo).unwrap();
+        let script = repo.join("capture arguments.ps1");
+        let marker = repo.join("capture.json");
+        fs::write(&script, r#"
+$ErrorActionPreference = 'Stop'
+$output = @{
+    argv = [Environment]::GetCommandLineArgs()
+    file = $env:AWEGIT_PROMPT_FILE
+    cwd = (Get-Location).Path
+}
+[IO.File]::WriteAllText('capture.tmp', (ConvertTo-Json $output -Compress))
+Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
+"#).unwrap();
+        let capture = || -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                if let Ok(data) = fs::read(&marker) {
+                    fs::remove_file(&marker).unwrap();
+                    let result: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                    assert_eq!(result["cwd"], repo.to_string_lossy().as_ref());
+                    return result;
+                }
+                assert!(Instant::now() < deadline, "agent did not record its arguments");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let launch = AgentLaunch {
+            args: format!("-NoProfile\n-NonInteractive\n-ExecutionPolicy\nBypass\n-File\n{}", script.display()),
+            env: String::new(),
+        };
+        let native = TerminalCli {
+            id: "fixture".into(), name: "Fixture".into(),
+            path: powershell.display().to_string(), launch: launch.clone(),
+        };
+        let short = "合并 fixbug\r\n\n保留字符串 \"value\" & %FIXTURE% ! \\ 最后一行\n";
+        super::open_terminal_cli(&native, &repo, Some(short)).unwrap();
+        let result = capture();
+        assert_eq!(result["argv"].as_array().unwrap().last().unwrap(), short);
+
+        let long = short.repeat(12_000);
+        super::open_terminal_cli(&native, &repo, Some(&long)).unwrap();
+        let result = capture();
+        let file = result["file"].as_str().unwrap();
+        assert!(result["argv"].as_array().unwrap().last().unwrap().as_str().unwrap().contains(file));
+        assert_eq!(fs::read(file).unwrap(), long.as_bytes());
+        fs::remove_file(file).unwrap();
+
+        for (id, flag) in [("aider", "--message-file"), ("grok", "--prompt-file")] {
+            let cli = TerminalCli { id: id.into(), ..native.clone() };
+            super::open_terminal_cli(&cli, &repo, Some(&long)).unwrap();
+            let result = capture();
+            let file = result["file"].as_str().unwrap();
+            let args = result["argv"].as_array().unwrap();
+            assert_eq!(&args[args.len() - 2..], [flag, file]);
+            assert_eq!(fs::read(file).unwrap(), long.as_bytes());
+            super::launch_terminal_cli(&cli, &repo, Some(std::path::Path::new(file))).unwrap();
+            let result = capture();
+            let args = result["argv"].as_array().unwrap();
+            assert_eq!(&args[args.len() - 2..], [flag, file]);
+            if id == "aider" {
+                assert_eq!(args[args.len() - 3], "--yes");
+            }
+            fs::remove_file(file).unwrap();
+        }
+
+        let shim = repo.join("fixture batch.cmd");
+        fs::write(&shim, format!("@echo off\r\n\"{}\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" %*\r\n", powershell.display(), script.display())).unwrap();
+        let batch = TerminalCli { path: shim.display().to_string(), launch: AgentLaunch::default(), ..native };
+        super::open_terminal_cli(&batch, &repo, Some(short)).unwrap();
+        let result = capture();
+        let file = result["file"].as_str().unwrap();
+        let instruction = result["argv"].as_array().unwrap().last().unwrap().as_str().unwrap();
+        assert_eq!(instruction, super::batch_prompt_file_instruction(std::path::Path::new(file)));
+        assert_eq!(fs::read(file).unwrap(), short.as_bytes());
+        fs::remove_file(file).unwrap();
+
+        let desktop = AgentDesktop {
+            id: "fixture".into(), name: "Fixture".into(), url: String::new(),
+            path: powershell.display().to_string(), launch: launch.clone(),
+        };
+        let opened = super::open_agent_desktop(&desktop, &repo, &desktop.path, Some(&long)).unwrap();
+        assert!(!opened.prefilled);
+        let result = capture();
+        let file = result["file"].as_str().unwrap();
+        assert_eq!(result["argv"].as_array().unwrap().last().unwrap(), file);
+        assert_eq!(opened.prompt_file.as_deref(), Some(file));
+        assert_eq!(fs::read(file).unwrap(), long.as_bytes());
+        fs::remove_file(file).unwrap();
+
+        let custom = AgentDesktop {
+            launch: AgentLaunch { args: format!("{}\n--input={{prompt}}\n{{path}}", launch.args), ..launch },
+            ..desktop
+        };
+        assert!(super::open_agent_desktop(&custom, &repo, &custom.path, Some(short)).unwrap().prefilled);
+        let result = capture();
+        assert_eq!(result["argv"].as_array().unwrap().iter().rev().nth(1).unwrap(), &format!("--input={short}"));
+        fs::remove_file(result["file"].as_str().unwrap()).unwrap();
+
+        let opened = super::open_agent_desktop(&custom, &repo, &custom.path, Some(&long)).unwrap();
+        let result = capture();
+        let file = opened.prompt_file.as_deref().unwrap();
+        assert_eq!(result["file"], file);
+        assert_eq!(result["argv"].as_array().unwrap().iter().rev().nth(1).unwrap(), &format!("--input={}", super::prompt_file_instruction(std::path::Path::new(file))));
+        assert_eq!(fs::read(file).unwrap(), long.as_bytes());
+        fs::remove_file(file).unwrap();
+        fs::remove_file(shim).unwrap();
+        fs::remove_file(script).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            match fs::remove_dir(&repo) {
+                Ok(()) => break,
+                Err(error) if error.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => panic!("could not remove the process fixture: {error}"),
+            }
+        }
     }
 
     #[test]
@@ -2165,7 +2421,7 @@ mod tests {
         let found = detected_agent_desktops(&profiles).unwrap();
         for profile in &profiles {
             assert_eq!(std::path::Path::new(&found[&profile.id]), launcher);
-            open_agent_desktop(profile, &repo, &found[&profile.id]).unwrap();
+            open_agent_desktop(profile, &repo, &found[&profile.id], None).unwrap();
             std::env::remove_var(format!("AWE_TEST_KEY_{}_{}", profile.id, std::process::id()));
         }
 
@@ -2190,7 +2446,7 @@ mod tests {
         let mut evidence = AgentEvidence::default();
         evidence.schemes.insert("codex".into(), launcher.display().to_string());
         assert_eq!(classify_agent_desktop(&missing, &evidence), None);
-        assert_eq!(open_agent_desktop(&missing, &repo, "url:codex://"), Err("agent-desktop-missing".into()));
+        assert_eq!(open_agent_desktop(&missing, &repo, "url:codex://", None), Err("agent-desktop-missing".into()));
         fs::remove_file(launcher).unwrap();
         fs::remove_dir(repo).unwrap();
     }

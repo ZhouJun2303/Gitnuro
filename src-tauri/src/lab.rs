@@ -238,7 +238,9 @@ fn layout() -> Result<Value, String> {
         "duplicate": text(repos.join("copies").join("full")),
         "pushbox": text(repos.join("pushbox")),
     });
-    layout["refspecs-patches"] = json!(text(repos.join("refspecs-patches")));
+    for name in ["refspecs-patches", "ai-merge-many", "ai-conflict-many"] {
+        layout[name] = json!(text(repos.join(name)));
+    }
     Ok(layout)
 }
 
@@ -406,7 +408,16 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "program_exists" => done(super::program_exists(req(args, "path")?)),
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
-        "open_agent_desktop" => Ok(Value::Null),
+        "open_agent_desktop" => {
+            let prompt: Option<String> = req(args, "prompt")?;
+            let mut prompt_file = None;
+            if let Some(prompt) = prompt {
+                let repo = super::repo_from(req(args, "path")?)?;
+                let file = crate::tools::conflict_brief_path(&repo, &prompt)?;
+                prompt_file = Some(file.display().to_string());
+            }
+            done(crate::tools::AgentDesktopOpened { prefilled: false, prompt_file })
+        }
         "conflict_agent_plan" => done_result(tauri::async_runtime::block_on({
             let template = args.get("template").and_then(|value| value.as_str()).map(str::to_string);
             super::conflict_agent_plan(req(args, "path")?, req(args, "locale")?, template, args.get("fakeignore").and_then(|value| value.as_bool()))
@@ -425,8 +436,8 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             let brief = crate::tools::conflict_brief_path(&repo, &prompt)?;
             done(crate::tools::ConflictAgentOpened {
                 brief_path: brief.display().to_string(),
-                instruction: crate::tools::CONFLICT_AGENT_INSTRUCTION.to_string(),
                 opened: "lab".into(),
+                paste_required: args.get("kind").and_then(Value::as_str) == Some("desktop"),
             })
         }
         "clipboard_text" => done("lab clipboard"),
@@ -602,11 +613,13 @@ pub fn run_lab() {
     awegit_git::set_trace(crate::perf::git);
     awegit_git::set_timing_trace(crate::perf::stage);
     crate::tasks::install_progress();
-    let listener = TcpListener::bind("127.0.0.1:1429").unwrap_or_else(|error| {
-        eprintln!("awegit-lab could not listen on 127.0.0.1:1429: {error}");
+    let port = std::env::var("AWEGIT_LAB_PORT").unwrap_or_else(|_| "1429".into());
+    let address = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&address).unwrap_or_else(|error| {
+        eprintln!("awegit-lab could not listen on {address}: {error}");
         std::process::exit(1);
     });
-    eprintln!("awegit-lab listening on 127.0.0.1:1429");
+    eprintln!("awegit-lab listening on {address}");
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         std::thread::spawn(move || {
