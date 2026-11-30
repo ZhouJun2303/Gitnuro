@@ -475,7 +475,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "app_info" => done(super::app_info()),
         "update_release_page" => done(super::updates::release_page()),
         "download_update" => Ok(Value::Null),
-        "conflict_sides" => done_result(super::conflict_sides(req(args, "path")?, req(args, "file")?)),
+        "conflict_sides" => done_result(super::read_conflict_sides(req(args, "path")?, req(args, "file")?, req(args, "layout")?)),
         "stash_patch" => done_result(super::stash_patch(req(args, "path")?, req(args, "rev")?)),
         "conflict_view" => done_result(super::conflict_view(req(args, "path")?, req(args, "file")?)),
         "compare_files" => done_result(super::compare_files(req(args, "path")?, req(args, "from")?, req(args, "to")?)),

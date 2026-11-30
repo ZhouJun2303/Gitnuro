@@ -1099,6 +1099,10 @@ export type Messages = {
     editingAllowed: string;
     mergeConflictMark: string;
     mergeEmpty: string;
+    mergeSelectLine: string;
+    mergeSwitchLayout: string;
+    mergeResize: string;
+    mergeConflictOverview: string;
     mergeTitle: string;
     mergeResolve: string;
     editResult: string;

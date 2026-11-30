@@ -1,91 +1,296 @@
 <script lang="ts">
-  import { getShell } from "./context";
-  import "./MergePanel.css";
-  import { onMount } from "svelte";
-  import MergePane from "./MergePane.svelte";
-  import type { ConflictParty } from "../status";
-  import { hunkIncludes, loadTextMerge, mergeTextReady } from "./dialogs.svelte";
+  import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getShell } from "./context";
+  import MergePane from "./MergePane.svelte";
+  import { MergeDocument, type MergeSourceSide } from "./mergeLayout";
+  import type { ConflictParty } from "../status";
+  import { loadTextMerge, mergeTextReady } from "./dialogs.svelte";
+  import "./MergePanel.css";
 
   const shell = getShell();
-  let fileLeft = $state(false);
-  let fileRight = $state(false);
-  let openFor = "";
+  const layoutKey = "awegit.mergeLayout";
+  let columns = $state(false);
+  let split = $state(60);
+  let stage = $state<HTMLDivElement>();
   let panel = $state<HTMLElement | null>(null);
-  let activeConflict = $state(0);
   let leftPane = $state<MergePane>();
   let rightPane = $state<MergePane>();
-  let basePane = $state<MergePane>();
   let resultPane = $state<MergePane>();
+  let fileSide = $state<MergeSourceSide | "">("");
+  let revision = $state(0);
+  let lastJump: { chunk: number; top: number } | undefined;
+  let source: HTMLElement | undefined;
   let scrollFrame = 0;
   const mirrored = new WeakMap<HTMLElement, { top: number; left: number }>();
 
-  function closePanel() { shell.closeTextMerge(); }
-
-  onMount(() => {
-    let disposed = false;
-    let off: (() => void) | undefined;
-    if (shell.inApp()) void getCurrentWindow().onCloseRequested((event) => {
-      if (shell.mergeDirty || shell.mergeApplying) { event.preventDefault(); closePanel(); }
-    }).then((value) => { if (disposed) value(); else off = value; });
-    return () => { disposed = true; off?.(); cancelAnimationFrame(scrollFrame); };
+  const model = $derived(shell.mergeDocument);
+  const rowHeight = $derived(shell.diffRowHeight);
+  const conflictTotal = $derived(model?.total ?? 0);
+  const conflictResolved = $derived.by(() => {
+    revision;
+    return shell.mergeEdited && shell.mergeManualReady ? conflictTotal : model?.resolved ?? 0;
   });
-
-  $effect(() => {
-    if (!shell.textMerge) {
-      openFor = "";
-      return;
-    }
-    if (shell.mergeFile === openFor) return;
-    openFor = shell.mergeFile;
-    fileLeft = false;
-    fileRight = false;
-    activeConflict = 0;
+  const unresolved = $derived(conflictTotal - conflictResolved);
+  const leftOn = $derived.by(() => {
+    revision;
+    return shell.mergeKind === "file" ? fileSide === "theirs" : !!model?.allSelected("theirs");
   });
-
-  $effect(() => {
-    if (shell.textMerge && panel) panel.focus();
+  const rightOn = $derived.by(() => {
+    revision;
+    return shell.mergeKind === "file" ? fileSide === "ours" : !!model?.allSelected("ours");
   });
-
-  const hunkIndexes = $derived(
-    shell.mergePieces
-      .map((piece, index) => (piece.kind === "hunk" ? index : -1))
-      .filter((index) => index >= 0),
-  );
-  const conflictTotal = $derived(hunkIndexes.length);
-  const conflictResolved = $derived(
-    hunkIndexes.filter((index) => {
-      const piece = shell.mergePieces[index];
-      return piece?.kind === "hunk" && piece.pick !== "none";
-    }).length,
-  );
-  const textLeft = $derived(
-    conflictTotal > 0 && shell.mergePieces.every((piece) => piece.kind !== "hunk" || hunkIncludes(piece.pick, "theirs")),
-  );
-  const textRight = $derived(
-    conflictTotal > 0 && shell.mergePieces.every((piece) => piece.kind !== "hunk" || hunkIncludes(piece.pick, "ours")),
-  );
-  const leftOn = $derived(shell.mergeKind === "file" ? fileLeft : textLeft);
-  const rightOn = $derived(shell.mergeKind === "file" ? fileRight : textRight);
-  const fileSide = $derived<"ours" | "theirs" | "">(fileLeft ? "theirs" : fileRight ? "ours" : "");
+  const manualPreview = $derived(shell.mergeEdited && !shell.mergeEditing
+    ? new MergeDocument([{ kind: "text", text: shell.mergeResult }], shell.mergeResult)
+    : null);
+  const canResolve = $derived(!shell.mergeLoading && (shell.mergeKind === "file"
+    ? fileSide !== ""
+    : !!model && !shell.mergeLarge && (shell.mergeEdited ? shell.mergeManualReady : unresolved === 0)));
+  const canSaveDraft = $derived(shell.mergeKind === "text" && !!model && !shell.mergeApplying);
   const view = $derived(shell.activeConflict);
   const leftParty = $derived(view?.theirs ?? null);
   const rightParty = $derived(view?.ours ?? null);
-  const unresolved = $derived(Math.max(0, conflictTotal - conflictResolved));
-  const canResolve = $derived(!shell.mergeLoading && (shell.mergeKind === "file"
-    ? fileSide !== ""
-    : !shell.mergeLarge && shell.mergePieces.length > 0 && (unresolved === 0 || (shell.mergeEdited && shell.mergeManualReady))));
   const mergeFiles = $derived(shell.conflictFiles);
   const currentFileAt = $derived(Math.max(0, mergeFiles.findIndex((entry) => entry.path === shell.mergeFile)));
   const currentFile = $derived(mergeFiles[currentFileAt]);
-  const canSaveDraft = $derived(shell.mergeKind === "text" && !shell.mergeLarge && shell.mergePieces.length > 0 && !shell.mergeApplying);
+  const minHeight = $derived(Math.min(leftPane?.height() ?? 0, rightPane?.height() ?? 0,
+    ...(resultPane && !manualPreview ? [resultPane.height()] : [])));
+
+  function closePanel() {
+    shell.closeTextMerge();
+  }
+
+  onMount(() => {
+    try { columns = localStorage.getItem(layoutKey) === "columns"; } catch { /* use the default */ }
+    const commitEdit = () => resultPane?.finishEdit();
+    shell.commitMergeEdit = commitEdit;
+    let disposed = false;
+    let off: (() => void) | undefined;
+    if (shell.inApp()) void getCurrentWindow().onCloseRequested((event) => {
+      commitEdit();
+      if (shell.mergeDirty || shell.mergeApplying) { event.preventDefault(); shell.closeTextMerge(); }
+    }).then((value) => { if (disposed) value(); else off = value; });
+    return () => {
+      disposed = true;
+      if (shell.commitMergeEdit === commitEdit) shell.commitMergeEdit = undefined;
+      off?.();
+      cancelAnimationFrame(scrollFrame);
+    };
+  });
+
+  $effect(() => {
+    shell.mergeFile;
+    fileSide = "";
+  });
+
+  $effect(() => {
+    const file = shell.mergeFile;
+    if (!file || !panel || currentFile?.path !== file) return;
+    panel.querySelector(".merge-file-nav-item.active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  });
+
+  $effect(() => {
+    if (shell.textMerge && panel) panel.focus({ preventScroll: true });
+  });
+
+  $effect(() => {
+    const current = model;
+    lastJump = undefined;
+    source = undefined;
+    if (!current) return;
+    void tick().then(() => {
+      if (current !== model) return;
+      setScroll(0, 0);
+      const first = current.conflicts[0];
+      if (first !== undefined) reveal(first);
+    });
+  });
+
+  function panes() {
+    return [leftPane, rightPane, manualPreview ? undefined : resultPane];
+  }
+
+  function setScroll(top: number, left?: number, origin?: HTMLElement) {
+    for (const pane of panes()) {
+      const element = pane?.element();
+      if (!element) continue;
+      if (element !== origin) {
+        const previousTop = element.scrollTop, previousLeft = element.scrollLeft;
+        if (previousTop !== top) element.scrollTop = top;
+        if (left !== undefined && previousLeft !== left) element.scrollLeft = left;
+        if (previousTop !== element.scrollTop || previousLeft !== element.scrollLeft) {
+          mirrored.set(element, { top: element.scrollTop, left: element.scrollLeft });
+        }
+      }
+      pane?.refreshViewport();
+    }
+  }
+
+  function syncScroll(target: HTMLElement) {
+    const expected = mirrored.get(target);
+    mirrored.delete(target);
+    if (expected && target.scrollTop === expected.top && target.scrollLeft === expected.left) return;
+    source = target;
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const origin = source;
+      source = undefined;
+      if (!origin?.isConnected) return;
+      if (lastJump?.top !== origin.scrollTop) lastJump = undefined;
+      setScroll(origin.scrollTop, origin.scrollLeft, origin);
+    });
+  }
+
+  function reveal(chunk: number) {
+    const current = rightPane?.element();
+    if (!model || !current) return;
+    const half = Math.floor((minHeight || current.clientHeight) / rowHeight / 2) * rowHeight;
+    const top = Math.max(0, model.start(chunk) * rowHeight - half);
+    setScroll(top);
+    lastJump = { chunk, top: current.scrollTop };
+  }
+
+  function jumpConflict(direction: -1 | 1) {
+    resultPane?.finishEdit();
+    const current = rightPane?.element();
+    if (!model || !current || !conflictTotal) return;
+    const middle = Math.floor((current.scrollTop + current.clientHeight / 2) / rowHeight);
+    const remembered = lastJump?.top === current.scrollTop ? lastJump.chunk : undefined;
+    let low = 0, high = conflictTotal;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const chunk = model.conflicts[mid];
+      const before = remembered !== undefined
+        ? direction > 0 ? chunk <= remembered : chunk < remembered
+        : direction > 0 ? model.start(chunk) <= middle : model.end(chunk) <= middle;
+      if (before) low = mid + 1;
+      else high = mid;
+    }
+    const chunk = model.conflicts[direction > 0 ? low : low - 1];
+    if (chunk !== undefined) reveal(chunk);
+  }
+
+  function overviewJump(line: number) {
+    resultPane?.finishEdit();
+    const chunk = model?.nearestConflict(line);
+    if (chunk !== undefined) reveal(chunk);
+  }
+
+  async function toggleLayout() {
+    resultPane?.finishEdit();
+    const top = rightPane?.element()?.scrollTop ?? 0;
+    columns = !columns;
+    try { localStorage.setItem(layoutKey, columns ? "columns" : "stacked"); } catch { /* layout still changes */ }
+    await tick();
+    setScroll(top);
+  }
+
+  function setSplit(value: number) {
+    split = Math.max(24, Math.min(76, value));
+  }
+
+  function moveSplit(event: PointerEvent) {
+    const separator = event.currentTarget as HTMLElement;
+    if (!separator.hasPointerCapture(event.pointerId)) return;
+    const bounds = stage?.getBoundingClientRect();
+    if (bounds && bounds.height > 0) setSplit((event.clientY - bounds.top) / bounds.height * 100);
+  }
+
+  function splitKey(event: KeyboardEvent) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    setSplit(split + (event.key === "ArrowUp" ? -4 : 4));
+  }
+
+  function changed(change: () => void) {
+    if (!model) return;
+    const current = model;
+    const viewport = rightPane?.element();
+    const top = viewport?.scrollTop ?? 0;
+    const at = current.at(Math.floor(top / rowHeight));
+    const oldStart = current.start(at);
+    change();
+    const shift = (current.start(at) - oldStart) * rowHeight;
+    shell.mergeDirty = true;
+    shell.mergeDraftSaved = false;
+    revision++;
+    if (shell.mergeEditing && !shell.mergeEdited) shell.mergeResult = current.text();
+    if (shift) void tick().then(() => {
+      if (current === model && viewport?.scrollTop === top) setScroll(top + shift);
+    });
+  }
+
+  function withEditedGuard(affected: boolean, run: () => void) {
+    if (!shell.mergeEdited && !affected) { run(); return; }
+    shell.ask(shell.tr("dialog.mergeOverwriteEdits"), shell.tr("dialog.mergeOverwriteEditsBody"), () => {
+      shell.mergeEdited = false;
+      shell.mergeEditing = false;
+      shell.mergeManualReady = false;
+      run();
+    }, [], { danger: true });
+  }
+
+  function headerPick(side: MergeSourceSide, event: Event) {
+    const on = side === "theirs" ? leftOn : rightOn;
+    if (shell.mergeKind === "file") {
+      if (!on) chooseFileSide(side);
+      else { fileSide = ""; shell.mergeDirty = true; }
+      return;
+    }
+    resultPane?.finishEdit();
+    const current = model;
+    if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = on;
+    if (!current?.total) return;
+    withEditedGuard(current.selectionOverwritesEdit(side, !on), () => {
+      changed(() => current.selectAll(side, !on));
+    });
+  }
+
+  function chooseHunk(index: number, side: MergeSourceSide, line?: number) {
+    resultPane?.finishEdit();
+    const current = model;
+    if (!current || shell.mergeApplying) return;
+    withEditedGuard(current.hasEdit(index), () => {
+      changed(() => current.toggle(index, side, line));
+    });
+  }
+
+  function editLine(index: number, line: number, value: string) {
+    const current = model;
+    if (!current || shell.mergeApplying) return;
+    changed(() => current.editLine(index, line, value));
+  }
+
+  function chooseFileSide(side: MergeSourceSide) {
+    fileSide = side;
+    shell.mergeDirty = true;
+    shell.mergeDraftSaved = false;
+  }
+
+  async function toggleEdit() {
+    resultPane?.finishEdit();
+    if (!shell.mergeEditing && !shell.mergeEdited && model) {
+      shell.mergeResult = model.text();
+      shell.mergeManualReady = mergeTextReady(shell.mergeResult);
+    }
+    shell.mergeEditing = !shell.mergeEditing;
+    await tick();
+    if (shell.mergeEditing) panel?.querySelector<HTMLTextAreaElement>(".merge-result-edit")?.focus();
+    else setScroll(rightPane?.element()?.scrollTop ?? 0);
+  }
+
+  function saveDraft() {
+    resultPane?.finishEdit();
+    shell.saveMergeDraft();
+  }
 
   function trapTab(event: KeyboardEvent) {
     if (event.key !== "Tab" || !panel) return;
-    const nodes = [...panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((node) => node.offsetParent !== null);
+    const nodes = [...panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((node) => node.tabIndex >= 0 && node.offsetParent !== null);
     if (nodes.length === 0) return;
-    const first = nodes[0];
-    const last = nodes[nodes.length - 1];
+    const first = nodes[0], last = nodes[nodes.length - 1];
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
@@ -95,71 +300,17 @@
     }
   }
 
-  function withEditedGuard(run: () => void) {
-    if (!shell.mergeEdited) {
-      run();
-      return;
-    }
-    shell.ask(shell.tr("dialog.mergeOverwriteEdits"), shell.tr("dialog.mergeOverwriteEditsBody"), () => {
-      shell.mergeEdited = false;
-      shell.mergeEditing = false;
-      shell.mergeManualReady = false;
-      run();
-    }, [], { danger: true });
+  function openMergeFile(file: string) {
+    if (!file || file === shell.mergeFile || shell.mergeApplying) return;
+    shell.guardMerge(() => void shell.openTextMerge(file));
   }
 
-  function withFileGuard(run: () => void) {
-    if (!shell.mergeDirty && !shell.mergeEdited) {
-      run();
-      return;
-    }
-    shell.ask(shell.tr("dialog.mergeOverwriteEdits"), shell.tr("dialog.mergeOverwriteEditsBody"), () => {
-      shell.mergeEdited = false;
-      shell.mergeEditing = false;
-      shell.mergeManualReady = false;
-      shell.mergeDirty = false;
-      run();
-    }, [], { danger: true });
+  function stepFile(delta: number) {
+    if (mergeFiles.length < 2) return;
+    const next = (currentFileAt + delta + mergeFiles.length) % mergeFiles.length;
+    const entry = mergeFiles[next];
+    if (entry) openMergeFile(entry.path);
   }
-
-  function onLeft(event: Event) {
-    if (shell.mergeKind === "file") {
-      shell.mergeDirty = true;
-      fileLeft = !fileLeft;
-      if (fileLeft) fileRight = false;
-      return;
-    }
-    const next = !leftOn;
-    // The confirm may be cancelled, so hold the browser's toggle until the state moves.
-    // With no hunks the derived check never changes, and the box would stay ticked.
-    if ((shell.mergeEdited || conflictTotal === 0) && event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = leftOn;
-    withEditedGuard(() => shell.takeMergeSide("theirs", next));
-  }
-
-  function onRight(event: Event) {
-    if (shell.mergeKind === "file") {
-      shell.mergeDirty = true;
-      fileRight = !fileRight;
-      if (fileRight) fileLeft = false;
-      return;
-    }
-    const next = !rightOn;
-    if ((shell.mergeEdited || conflictTotal === 0) && event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = rightOn;
-    withEditedGuard(() => shell.takeMergeSide("ours", next));
-  }
-
-  function chooseFileSide(side: "ours" | "theirs") {
-    shell.mergeDirty = true;
-    shell.mergeDraftSaved = false;
-    if (side === "theirs") {
-      fileLeft = true;
-      fileRight = false;
-    } else {
-      fileLeft = false;
-      fileRight = true;
-    }
-  }
-
   function stateText(state: ConflictParty["state"]) {
     if (state === "added") return shell.tr("chrome.sideAdded");
     if (state === "modified") return shell.tr("chrome.sideModified");
@@ -169,60 +320,6 @@
 
   function isoAt(at: number) {
     return at ? new Date(at * 1000).toISOString() : undefined;
-  }
-
-  function syncScroll(source: "base" | "left" | "right", event: Event) {
-    const target = event.currentTarget;
-    if (!(target instanceof HTMLElement)) return;
-    const expected = mirrored.get(target);
-    if (expected && Math.abs(target.scrollTop - expected.top) <= 1 && Math.abs(target.scrollLeft - expected.left) <= 1) {
-      mirrored.delete(target);
-      return;
-    }
-    mirrored.delete(target);
-    cancelAnimationFrame(scrollFrame);
-    scrollFrame = requestAnimationFrame(() => {
-      scrollFrame = 0;
-      const panes = [basePane, leftPane, rightPane];
-      for (const pane of panes) {
-        if (!pane) continue;
-        const other = pane.element();
-        if (other === target) continue;
-        other.scrollTop = target.scrollTop;
-        other.scrollLeft = target.scrollLeft;
-        mirrored.set(other, { top: other.scrollTop, left: other.scrollLeft });
-      }
-    });
-  }
-
-  async function revealHunk(index: number) {
-    const at = hunkIndexes.indexOf(index);
-    if (at >= 0) activeConflict = at;
-    await Promise.all([leftPane?.reveal(index), rightPane?.reveal(index), resultPane?.reveal(index)]);
-  }
-
-  function chooseHunk(index: number, side: "theirs" | "ours") {
-    withEditedGuard(() => { shell.toggleMergeSide(index, side); void revealHunk(index); });
-  }
-
-  function jumpConflict(delta: number) {
-    if (conflictTotal === 0) return;
-    const next = (activeConflict + delta + conflictTotal) % conflictTotal;
-    const index = hunkIndexes[next];
-    if (index == null) return;
-    void revealHunk(index);
-  }
-
-  function openMergeFile(file: string) {
-    if (!file || file === shell.mergeFile) return;
-    withFileGuard(() => void shell.openTextMerge(file));
-  }
-
-  function stepFile(delta: number) {
-    if (mergeFiles.length < 2) return;
-    const next = (currentFileAt + delta + mergeFiles.length) % mergeFiles.length;
-    const entry = mergeFiles[next];
-    if (entry) openMergeFile(entry.path);
   }
 
   function formatBytes(bytes: number) {
@@ -257,15 +354,14 @@
   }
 
   async function resolve() {
-    if (!canResolve || shell.mergeApplying) return;
+    resultPane?.finishEdit();
+    if (shell.mergeLoading || shell.mergeApplying || shell.mergeLarge) return;
     if (shell.mergeKind === "file") {
-      if (fileSide === "ours" || fileSide === "theirs") await shell.applyFileMerge(fileSide);
+      if (fileSide) await shell.applyFileMerge(fileSide);
     } else {
-      const text = shell.mergeEditing || shell.mergeEdited ? shell.mergeResult : shell.joinedPieces(shell.mergePieces);
-      await shell.applyTextMerge(text);
+      await shell.applyTextMerge();
     }
   }
-
 </script>
 
 {#if shell.textMerge}
@@ -293,37 +389,25 @@
             <button class="merge-file-nav-btn" type="button" aria-label={shell.tr("dialog.mergeNextFile")} onclick={() => stepFile(1)}>›</button>
           </div>
         {/if}
-        {#if shell.mergeKind === "text" && conflictTotal > 0}
-          <div class="merge-nav">
-            <span class="merge-count" class:done={conflictResolved === conflictTotal}>{conflictResolved}/{conflictTotal}</span>
-            <button class="merge-nav-btn" type="button" aria-label={shell.tr("menu.prevHunk")} onclick={() => jumpConflict(-1)}>‹</button>
-            <button class="merge-nav-btn" type="button" aria-label={shell.tr("menu.nextHunk")} onclick={() => jumpConflict(1)}>›</button>
-          </div>
-        {/if}
         <button class="merge-close" type="button" disabled={shell.mergeApplying} aria-label={shell.tr("chrome.close")} title={shell.tr("chrome.close")} onclick={() => closePanel()}>×</button>
       </header>
       <div class="merge-head">
-        {#if mergeFiles.length > 0}
+        {#if mergeFiles.length > 1}
           <nav class="merge-file-nav" aria-label={shell.tr("dialog.mergeFiles")}>
-            <div class="merge-file-nav-head">
-              <span>{shell.tr("dialog.mergeFiles")}</span>
-              <span>{mergeFiles.length}</span>
-            </div>
             <div class="merge-file-nav-list">
-              {#each mergeFiles as entry, index (entry.path)}
+              {#each mergeFiles as entry (entry.path)}
                 <button class="merge-file-nav-item" class:active={entry.path === shell.mergeFile} type="button" aria-current={entry.path === shell.mergeFile ? "true" : undefined} onclick={() => openMergeFile(entry.path)}>
                   <span class="merge-file-nav-status" class:binary={entry.binary} class:resolved={entry.kind === "resolved"} title={entry.kind === "resolved" ? shell.tr("dialog.mergeResolved") : entry.kind === "draft" ? shell.tr("dialog.mergeDraftSaved") : undefined}>{entry.kind === "resolved" ? "✓" : entry.kind === "draft" ? "✎" : entry.binary ? "◆" : "C"}</span>
                   <span class="merge-file-nav-name" title={entry.path}>{entry.path}</span>
-                  <span class="merge-file-nav-index">{index + 1}</span>
                 </button>
               {/each}
             </div>
           </nav>
         {/if}
-        <div class="merge-parties">
+        <div class="merge-parties" class:columns={columns && shell.mergeKind === "text"}>
           <div class="merge-party">
             <label class="merge-party-pick">
-              <input type="checkbox" checked={leftOn} disabled={shell.mergeLarge || shell.mergeApplying} aria-label={shell.tr("dialog.mergeKeepSide", { name: shell.mergeLeft })} onclick={onLeft} />
+              <input type="checkbox" checked={leftOn} disabled={shell.mergeApplying || (shell.mergeKind === "text" && !conflictTotal)} aria-label={shell.tr("dialog.mergeKeepSide", { name: shell.mergeLeft })} onclick={(event) => headerPick("theirs", event)} />
               <span>{shell.tr("dialog.mergeKeepSide", { name: shell.mergeLeft })}</span>
               {#if leftParty && leftParty.state !== "unchanged"}<span class="merge-party-state">{stateText(leftParty.state)}</span>{/if}
             </label>
@@ -342,9 +426,10 @@
               </div>
             {/if}
           </div>
+          {#if columns && shell.mergeKind === "text"}<div class="merge-party-result">{shell.tr("dialog.result")}</div>{/if}
           <div class="merge-party right">
             <label class="merge-party-pick">
-              <input type="checkbox" checked={rightOn} disabled={shell.mergeLarge || shell.mergeApplying} aria-label={shell.tr("dialog.mergeKeepSide", { name: shell.mergeRight })} onclick={onRight} />
+              <input type="checkbox" checked={rightOn} disabled={shell.mergeApplying || (shell.mergeKind === "text" && !conflictTotal)} aria-label={shell.tr("dialog.mergeKeepSide", { name: shell.mergeRight })} onclick={(event) => headerPick("ours", event)} />
               <span>{shell.tr("dialog.mergeKeepSide", { name: shell.mergeRight })}</span>
               {#if rightParty && rightParty.state !== "unchanged"}<span class="merge-party-state">{stateText(rightParty.state)}</span>{/if}
             </label>
@@ -362,11 +447,17 @@
                 {/if}
               </div>
             {/if}
+            {#if shell.mergeKind === "text" && conflictTotal > 0}
+              <div class="merge-nav">
+                <span class="merge-count" class:done={unresolved === 0} role="status">{conflictResolved}/{conflictTotal}</span>
+                <div class="merge-nav-buttons">
+                  <button class="merge-nav-btn" type="button" aria-label={shell.tr("menu.prevHunk")} title={shell.tr("menu.prevHunk")} disabled={shell.mergeApplying} onclick={() => jumpConflict(-1)}>↑</button>
+                  <button class="merge-nav-btn" type="button" aria-label={shell.tr("menu.nextHunk")} title={shell.tr("menu.nextHunk")} disabled={shell.mergeApplying} onclick={() => jumpConflict(1)}>↓</button>
+                </div>
+              </div>
+            {/if}
           </div>
         </div>
-        {#if shell.mergeKind === "text"}
-          <p class="merge-overview-hint">{shell.tr("dialog.mergeOverviewHint")}</p>
-        {/if}
       </div>
       {#if shell.mergeKind === "file"}
         <div class="merge-stage files">
@@ -378,41 +469,40 @@
           <p>{shell.tr("dialog.mergeLargeHint")}</p>
           <button class="pane-chip" type="button" disabled={shell.mergeApplying || shell.mergeLoading} onclick={() => void loadTextMerge(shell)}>{shell.tr("dialog.loadMerge")}</button>
         </div>
-      {:else if shell.mergePieces.length === 0 && !shell.mergeEditing}
+      {:else if !model && !shell.mergeEditing}
         <div class="merge-stage merge-loading-state" role="status">
           <p>{shell.mergeLoading ? shell.tr("chrome.reading") : shell.mergeError || shell.tr("chrome.noChanges")}</p>
         </div>
       {:else}
-        {#if shell.mergePieces.length > 0}
-          <div class="merge-top">
-            <div class="merge-column base">
-              <div class="merge-column-head"><span>{shell.tr("dialog.mergeBase")}</span><span class="merge-column-hint">{shell.tr("dialog.mergeBaseHint")}</span></div>
-              <MergePane side="base" bind:this={basePane} onpick={chooseHunk} onscroll={(event) => syncScroll("base", event)} />
+        <div class="merge-top" class:columns bind:this={stage} style:--merge-row={rowHeight + "px"} style:--merge-split={split + "fr"} style:--merge-rest={100 - split + "fr"}>
+          {#if model}
+            <div class="merge-column incoming">
+              <MergePane document={model} {revision} side="theirs" {rowHeight} {minHeight} bind:this={leftPane} onpick={chooseHunk} onscroll={syncScroll} />
             </div>
-            <div class="merge-column">
-              <div class="merge-column-head"><span>{shell.mergeLeft}</span><span class="merge-column-hint">{shell.tr("dialog.mergeIncoming")}</span></div>
-              <MergePane side="theirs" bind:this={leftPane} onpick={chooseHunk} onscroll={(event) => syncScroll("left", event)} />
+            <div class="merge-column current">
+              <MergePane document={model} {revision} side="ours" {rowHeight} {minHeight} bind:this={rightPane} onpick={chooseHunk} onscroll={syncScroll} onoverview={overviewJump} />
             </div>
-            <div class="merge-column">
-              <div class="merge-column-head"><span>{shell.mergeRight}</span><span class="merge-column-hint">{shell.tr("dialog.mergeCurrent")}</span></div>
-              <MergePane side="ours" bind:this={rightPane} onpick={chooseHunk} onscroll={(event) => syncScroll("right", event)} />
-            </div>
-          </div>
-        {:else}
-          <div class="merge-stage merge-loading-state" role="status">
-            <p>{shell.mergeLoading ? shell.tr("chrome.reading") : shell.mergeError || shell.tr("chrome.noChanges")}</p>
-          </div>
-        {/if}
-        <div class="merge-result-pane">
-          <div class="merge-result-head">
-            <span>{shell.tr("dialog.result")}</span>
-            {#if shell.mergeEditing}<span class="merge-result-mode">{shell.tr("dialog.editResult")}</span>{/if}
-          </div>
-          {#if shell.mergeEditing}
-            <textarea class="merge-result-edit" aria-label={shell.tr("dialog.result")} spellcheck="false" bind:value={shell.mergeResult} disabled={shell.mergeApplying} oninput={() => { shell.mergeEdited = true; shell.mergeManualReady = mergeTextReady(shell.mergeResult); shell.mergeDraftSaved = false; shell.mergeDirty = true; }}></textarea>
-          {:else}
-            <MergePane side="result" bind:this={resultPane} onpick={chooseHunk} />
+            {#if !columns}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The separator is a focusable splitter with arrow key controls.) -->
+              <div class="merge-divider" role="separator" tabindex="0" aria-label={shell.tr("dialog.mergeResize")} aria-orientation="horizontal" aria-valuemin={24} aria-valuemax={76} aria-valuenow={Math.round(split)}
+                onpointerdown={(event) => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
+                onpointermove={moveSplit} onkeydown={splitKey}></div>
+            {/if}
           {/if}
+          <div class="merge-result-pane" class:loading={!model}>
+            {#if !columns}
+              <div class="merge-result-head">
+                <span>{shell.tr("dialog.result")}</span>
+                {#if shell.mergeEditing}<span class="merge-result-mode">{shell.tr("dialog.editResult")}</span>{/if}
+              </div>
+            {/if}
+            {#if shell.mergeEditing}
+              <textarea class="merge-result-edit" aria-label={shell.tr("dialog.result")} spellcheck="false" wrap="off" bind:value={shell.mergeResult} disabled={shell.mergeApplying} oninput={() => { shell.mergeEdited = true; shell.mergeManualReady = mergeTextReady(shell.mergeResult); shell.mergeDraftSaved = false; shell.mergeDirty = true; }}></textarea>
+            {:else if model}
+              <MergePane document={manualPreview ?? model} {revision} side="result" {rowHeight} minHeight={manualPreview ? 0 : minHeight} bind:this={resultPane}
+                onpick={chooseHunk} onscroll={manualPreview ? undefined : syncScroll} onedit={manualPreview ? undefined : editLine} />
+            {/if}
+          </div>
         </div>
       {/if}
       {#if currentFile?.previousPath || conflictKindLabel()}
@@ -430,10 +520,16 @@
       {/if}
       {#if shell.mergeError}<p class="merge-error" role="alert">{shell.mergeError}</p>{/if}
       <footer class="merge-panel-foot">
+        {#if model}
+          <button class="text-button merge-layout-toggle" type="button" aria-label={shell.tr("dialog.mergeSwitchLayout")} title={shell.tr("dialog.mergeSwitchLayout")}
+            aria-pressed={columns} disabled={shell.mergeApplying} onclick={() => void toggleLayout()}>
+            <span class="merge-layout-icon" class:columns aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        {/if}
         {#if shell.mergeKind === "text" && !shell.mergeLarge}
           {#if unresolved > 0}
             <span class="merge-edit-hint merge-unresolved" role="status">{shell.tr("dialog.mergeUnresolved", { count: String(unresolved) })}</span>
-          {:else if shell.mergePieces.length > 0 || shell.mergeEdited}
+          {:else if model || shell.mergeEdited}
             <span class="merge-edit-hint">{shell.tr("dialog.editingAllowed")}</span>
           {/if}
         {/if}
@@ -443,16 +539,9 @@
             disabled={shell.mergeApplying}
             type="button"
             aria-pressed={shell.mergeEditing}
-            onclick={() => {
-              if (!shell.mergeEditing && !shell.mergeEdited) {
-                shell.mergeResult = shell.joinedPieces(shell.mergePieces);
-                shell.mergeManualReady = mergeTextReady(shell.mergeResult);
-              }
-              shell.mergeEditing = !shell.mergeEditing;
-              if (shell.mergeEditing) queueMicrotask(() => panel?.querySelector<HTMLTextAreaElement>(".merge-result-edit")?.focus());
-            }}
+            onclick={() => void toggleEdit()}
           >{shell.mergeEditing ? shell.tr("dialog.previewResult") : shell.tr("dialog.editResult")}</button>
-          <button class="text-button merge-draft-button" type="button" disabled={!canSaveDraft} onclick={() => shell.saveMergeDraft()}>{shell.mergeDraftSaved ? shell.tr("dialog.mergeDraftSaved") : shell.tr("dialog.mergeSaveDraft")}</button>
+          <button class="text-button merge-draft-button" type="button" disabled={!canSaveDraft} onclick={saveDraft}>{shell.mergeDraftSaved ? shell.tr("dialog.mergeDraftSaved") : shell.tr("dialog.mergeSaveDraft")}</button>
         {/if}
         {#if shell.progress && shell.mergeKind === "text" && unresolved === 0 && !shell.mergeLarge}
           <button class="text-button merge-continue" type="button" disabled={shell.mergeApplying || shell.conflicted} onclick={() => void shell.continueFlow()}>{shell.flowLabel()}</button>
@@ -485,7 +574,7 @@
             <div><dt>{shell.tr("dialog.mergeTime")}</dt><dd>{shell.forkWhen(party.commit.at)}</dd></div>
           </dl>
         {/if}
-        <button class="merge-file-choice" class:selected={side === "theirs" ? fileLeft : fileRight} type="button" disabled={shell.mergeApplying} onclick={() => chooseFileSide(side)}>
+        <button class="merge-file-choice" class:selected={side === fileSide} type="button" disabled={shell.mergeApplying} onclick={() => chooseFileSide(side)}>
           {shell.tr("dialog.mergeKeepSide", { name: party.label })}
         </button>
       {/if}

@@ -540,6 +540,7 @@ export type ConflictSides = {
   base?: string;
   /** Backend fingerprint used to reject writes after an external change. */
   version?: string;
+  combined?: string;
   ours: string;
   theirs: string;
   working: string;

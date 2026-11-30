@@ -105,6 +105,7 @@ export type MergePiece =
         baseLines?: number;
         oursLines?: number;
         theirsLines?: number;
+        markers?: [start: number, end: number];
       };
 
 export type MergeFileEntry = {

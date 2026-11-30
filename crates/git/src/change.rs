@@ -804,6 +804,18 @@ pub fn conflict_sides(repo: &Path, path: &str) -> Result<ConflictSides, Error> {
     })
 }
 
+/// Include unchanged lines so all three merge editors can use the same row index.
+pub fn conflict_combined_diff(repo: &Path, path: &str) -> Result<Option<String>, Error> {
+    let path = check_path(path)?;
+    let args = [
+        "--literal-pathspecs", "diff", "-c", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--no-renames", "--unified=200000", "--", path,
+    ];
+    let (output, capped) = run_capped(repo, &args, 2 * MAX_CONFLICT_TEXT_BYTES)?;
+    Ok((!capped && !output.stdout.is_empty())
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
 fn show_existing_stage(repo: &Path, path: &str, stage: u8, present: bool) -> Result<String, Error> {
     if !present {
         return Ok(String::new());

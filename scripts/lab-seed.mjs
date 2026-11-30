@@ -151,8 +151,7 @@ function dirtyBatch(repo, folder, count = FILL) {
   }
 }
 
-// Every entry is either shared context or one region both branches rewrite.
-// Together they merge into many separate conflict hunks in one file.
+// Include automatic changes between conflicts so both source line numbers can be checked.
 const manyHunkSpec = [
   {
     base: ['export const project = "base";'],
@@ -160,7 +159,13 @@ const manyHunkSpec = [
     main: ['export const project = "main";'],
   },
   {
-    stable: ["", 'import { readFile } from "node:fs/promises";', "", "// 02 · both sides replace one line"],
+    stable: ["", 'import { readFile } from "node:fs/promises";', "", "// Automatically merged from main"],
+    base: ["const retries = 1;"],
+    topic: ["const retries = 1;"],
+    main: ["const retries = 3;", "const logRetry = true;"],
+  },
+  {
+    stable: ["", "const read = readFile;", "", "// 02 · both sides replace one line"],
     base: ['export const mode = "base";'],
     topic: ['export const mode = "topic";'],
     main: ['export const mode = "main";'],
