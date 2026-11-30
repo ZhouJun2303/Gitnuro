@@ -18,7 +18,8 @@
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
   import { patchFiles } from "../patch-preview";
-  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergePromptLanguage, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
+  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergePromptLanguage, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
+  import AgentPicker from "./AgentPicker.svelte";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
   import AgentLaunchTest from "./AgentLaunchTest.svelte";
   import type { AiMergePromptLanguage } from "./types";
@@ -952,15 +953,12 @@
         {:else if shell.dialog === "aiMerge" && shell.aiMerge}
           {@const state = shell.aiMerge}
           {@const options = aiMergeBranchOptions(shell.refs)}
-          {@const desktops = shell.settings.agentDesktops.filter((app) => !!shell.settings.agentDesktopFound?.[app.id])}
-          {@const clis = shell.settings.terminalClis.filter((cli) => !!shell.settings.terminalCliFound?.[cli.id])}
+          {@const agent = state.agentPicker.selected}
           {@const sourceName = state.source.trim()}
           {@const targetName = state.target.trim()}
           {@const targetLocal = targetIsLocal(shell, targetName)}
           {@const repo = shell.repoPath() ?? ""}
           {@const dirty = !!repo && shell.pathsMatch(state.directory, repo) && ((shell.snapshot?.staged.length ?? 0) > 0 || !!shell.snapshot?.unstaged.some((file) => file.kind !== "untracked"))}
-          {@const desktopOn = state.agentKind === "desktop" && desktops.some((app) => app.id === state.agentId)}
-          {@const cliOn = state.agentKind === "cli" && clis.some((cli) => cli.id === state.agentId)}
           <h2>{shell.tr("dialog.aiMergeTitle")}</h2>
           <div class="agent-dialog-body">
           <div class="ai-merge-route">
@@ -974,33 +972,10 @@
           {#if shell.progress}<p class="empty" role="status">{shell.tr("dialog.aiMergeInProgress")}</p>{/if}
           {#if !state.checkedOut}<p class="empty" role="status">{shell.tr("dialog.aiMergeSituationCheckout")}</p>{/if}
           {#if dirty}<p class="empty" role="status">{shell.tr("dialog.aiMergeDirty")}</p>{/if}
-          <div class="ai-merge-agents">
-            <p>{shell.tr("dialog.aiMergeAgents")}</p>
-            {#if desktops.length === 0}
-              <p>{shell.tr("dialog.aiMergeNone")}</p>
-            {:else}
-              {#each desktops as app (app.id)}
-                <label class="check">
-                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="desktop" data-agent-id={app.id} checked={state.agentKind === "desktop" && state.agentId === app.id} disabled={loading} onchange={() => setAiMergeAgent(shell, "desktop", app.id)} />
-                  <span>{app.name.trim() || app.url.trim() || app.id}</span>
-                </label>
-              {/each}
-            {/if}
-          </div>
-          <div class="ai-merge-agents">
-            <p>{shell.tr("dialog.aiMergeClis")}</p>
-            {#if clis.length === 0}
-              <p>{shell.tr("dialog.aiMergeNone")}</p>
-            {:else}
-              {#each clis as cli (cli.id)}
-                <label class="check">
-                  <input type="radio" name="ai-merge-agent" data-ai-merge-agent data-agent-kind="cli" data-agent-id={cli.id} checked={state.agentKind === "cli" && state.agentId === cli.id} disabled={loading} onchange={() => setAiMergeAgent(shell, "cli", cli.id)} />
-                  <span>{cli.name.trim() || cli.path.trim() || cli.id}</span>
-                </label>
-              {/each}
-            {/if}
-          </div>
-          <p class="empty" data-ai-merge-note>{desktopOn ? shell.tr("dialog.aiMergeDesktopNote") : cliOn ? shell.tr("dialog.aiMergeCliNote") : shell.tr("dialog.aiMergeNoneHint")}</p>
+          <AgentPicker picker={state.agentPicker} disabled={loading} />
+          {#if agent}
+            <p class="empty" data-ai-merge-note>{shell.tr(agent.kind === "desktop" ? "dialog.aiMergeDesktopNote" : "dialog.aiMergeCliNote")}</p>
+          {/if}
           <label class="ai-merge-prompt-language">
             <span>{shell.tr("dialog.aiMergePromptLanguage")}</span>
             <select value={state.promptLanguage} disabled={loading} onchange={(event) => setAiMergePromptLanguage(shell, event.currentTarget.value as AiMergePromptLanguage)}>

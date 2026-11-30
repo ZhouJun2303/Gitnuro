@@ -164,7 +164,8 @@ for (const appearance of themes) {
       await expect(prompt).toHaveValue(last + lastEdit);
       await pages.selectOption("0");
       await expect(prompt).toHaveValue(firstEdit + first);
-      await dialog.locator('[data-agent-kind="desktop"]').first().check();
+      await dialog.getByRole("tab", { name: /Agent 桌面|Agent desktops/ }).click();
+      await expect(dialog.getByRole("radio", { checked: true })).toBeVisible();
       await launch.click();
       await expect.poll(() => desktopFile).toMatch(/\.md$/);
       await expect(dialog.locator("[data-ai-merge-prompt-file]")).toHaveText(desktopFile);
@@ -174,7 +175,8 @@ for (const appearance of themes) {
       await page.keyboard.insertText(" ");
       await expect(dialog.locator("[data-ai-merge-prompt-file]")).toHaveCount(0);
       await prompt.press("Backspace");
-      await dialog.locator('[data-agent-id="volume-cli-119"]').check();
+      await dialog.getByRole("tab", { name: /终端 CLI|Terminal CLIs/ }).click();
+      await expect(dialog.locator('[data-agent-id="volume-cli-119"]')).toBeChecked();
       await launch.click();
       await expect(dialog).toHaveCount(0);
       expect(launchCalls).toBe(2);
@@ -270,7 +272,8 @@ for (const appearance of themes) {
       expect(longestTask).toBeLessThan(350);
       await expect(confirm).toBeDisabled();
       await dialog.locator("[data-conflict-accept]").check();
-      await dialog.locator('[data-agent-kind="desktop"] input').first().check();
+      await dialog.getByRole("tab", { name: /Agent 桌面|Agent desktops/ }).click();
+      await expect(dialog.getByRole("radio", { checked: true })).toBeVisible();
       await confirm.click();
       await expect(dialog.locator(".conflict-agent-launched")).toBeVisible();
       expect(readFileSync(brief, "utf8")).toBe(reviewed);

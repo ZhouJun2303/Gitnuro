@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "../perf";
-  import type { AgentDesktop, TerminalCli } from "../status";
   import { onVirtualScroll, windowSlice } from "../view";
   import { getShell } from "./context";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
   import AgentLaunchTest from "./AgentLaunchTest.svelte";
+  import AgentPicker from "./AgentPicker.svelte";
+  import { AgentPickerState } from "./agent-picker.svelte";
   import { agentPromptUsesFile, splitAgentPrompt } from "./agent-prompt";
 
   type ConflictTask = {
@@ -27,16 +28,8 @@
     pasteRequired?: boolean;
   };
 
-  type AgentChoice = {
-    kind: "cli" | "desktop";
-    id: string;
-    name: string;
-    found: string;
-    cli: TerminalCli | null;
-    app: AgentDesktop | null;
-  };
-
   const shell = getShell();
+  const agentPicker = new AgentPickerState("conflictAgent", () => shell.settings);
   const kindKeys: Record<string, string> = {
     content: "dialog.conflictAgentKindContent",
     addAdd: "dialog.conflictAgentKindAddAdd",
@@ -68,39 +61,10 @@
   const scrollTasks = onVirtualScroll((top) => { taskTop = top; });
   let repo = "";
   let alive = false;
-  let pickedKey = $state("");
-  let picked = $state(false);
   let launched = $state<{ name: string; briefPath: string; pasteRequired: boolean; pasteFile: boolean } | null>(null);
 
-  const agents = $derived.by(() => {
-    const clis = shell.settings.terminalCliFound ?? {};
-    const apps = shell.settings.agentDesktopFound ?? {};
-    const choices: AgentChoice[] = [];
-    for (const cli of shell.settings.terminalClis) {
-      const found = clis[cli.id]?.trim() ?? "";
-      if (!found) continue;
-      choices.push({ kind: "cli", id: cli.id, name: cli.name.trim() || cli.path.trim() || cli.id, found, cli, app: null });
-    }
-    for (const app of shell.settings.agentDesktops) {
-      const found = apps[app.id]?.trim() ?? "";
-      if (!found) continue;
-      choices.push({ kind: "desktop", id: app.id, name: app.name.trim() || app.url.trim() || app.id, found, cli: null, app });
-    }
-    return choices;
-  });
-
-  const selectedKey = $derived.by(() => {
-    if (picked && agents.some((agent) => agentKey(agent) === pickedKey)) return pickedKey;
-    const first = agents.find((agent) => agent.kind === "cli") ?? agents[0];
-    return first ? agentKey(first) : "";
-  });
-  const chosen = $derived(agents.find((agent) => agentKey(agent) === selectedKey) ?? null);
   const context = $derived([operation, branch].filter(Boolean).join(" · "));
-  const canConfirm = $derived(!loading && tasks.length > 0 && accepted && !!chosen && !promptEmpty && !launching && !testingAgents && !launched);
-
-  function agentKey(agent: AgentChoice) {
-    return `${agent.kind}:${agent.id}`;
-  }
+  const canConfirm = $derived(!loading && tasks.length > 0 && accepted && !!agentPicker.selected && !promptEmpty && !launching && !testingAgents && !launched);
 
   function kindLabel(kind: string) {
     const camel = kind.trim().replace(/[-_\s/]+([a-zA-Z])/g, (_, char: string) => char.toUpperCase());
@@ -118,11 +82,6 @@
     return text;
   }
 
-  function choose(agent: AgentChoice) {
-    picked = true;
-    pickedKey = agentKey(agent);
-  }
-
   function editPrompt(page: number, text: string) {
     promptTouched = true;
     const pages = [...promptPages];
@@ -131,7 +90,7 @@
   }
 
   async function confirm() {
-    const agent = chosen;
+    const agent = agentPicker.selected;
     if (!canConfirm || !agent || !shell.viewing(repo)) return;
     const text = promptPages.join("");
     const pasteFile = agent.kind === "desktop" && agentPromptUsesFile(text);
@@ -147,8 +106,8 @@
         path: repo,
         prompt: text,
         kind: agent.kind,
-        cli: agent.cli,
-        app: agent.app,
+        cli: agent.kind === "cli" ? agent.profile : null,
+        app: agent.kind === "desktop" ? agent.profile : null,
         found: agent.found,
       });
       if (!alive || !shell.viewing(repo)) return;
@@ -193,20 +152,7 @@
     <p class="empty">{shell.tr("dialog.conflictAgentBody")}</p>
     {#if context}<p class="conflict-agent-context">{context}</p>{/if}
 
-    <p class="conflict-agent-label" id="conflict-agent-agents">{shell.tr("dialog.conflictAgentAgents")}</p>
-    {#if agents.length === 0}
-      <p class="empty">{shell.tr("dialog.conflictAgentNone")}</p>
-    {:else}
-      <div class="conflict-agent-list" role="radiogroup" aria-labelledby="conflict-agent-agents">
-        {#each agents as agent (agentKey(agent))}
-          <label class="check conflict-agent-option" data-conflict-agent data-agent-kind={agent.kind} data-agent-id={agent.id}>
-            <input type="radio" name="conflict-agent" value={agentKey(agent)} checked={selectedKey === agentKey(agent)} onchange={() => choose(agent)} />
-            <span class="conflict-agent-name">{agent.name}</span>
-            <span class="meta">{shell.tr(agent.kind === "cli" ? "dialog.conflictAgentCli" : "dialog.conflictAgentDesktop")}</span>
-          </label>
-        {/each}
-      </div>
-    {/if}
+    <AgentPicker picker={agentPicker} disabled={launching || testingAgents} />
 
     <p class="conflict-agent-label" id="conflict-agent-files">{shell.tr("dialog.conflictAgentTasks")}{#if tasks.length} ({tasks.length}){/if}</p>
     {#if loading}

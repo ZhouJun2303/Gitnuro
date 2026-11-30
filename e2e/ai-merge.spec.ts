@@ -8,6 +8,8 @@ const themes = [
 ] as const;
 
 const phraseFor = (locale: "zh" | "en") => (locale === "zh" ? "内容冲突" : "Content conflicts");
+const desktopTab = /Agent 桌面|Agent desktops/;
+const cliTab = /终端 CLI|Terminal CLIs/;
 
 type Launch = { kind: "terminal" | "desktop"; path: string; id: string; prompt: string };
 
@@ -105,9 +107,9 @@ for (const theme of themes) {
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: theme.name, locale: theme.locale });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme.name);
 
-    const cli = page.locator('[data-ai-merge-agent][data-agent-kind="cli"]');
-    await expect(cli.first()).toBeVisible();
-    await cli.first().check();
+    const dialog = page.locator('[data-dialog="aiMerge"]');
+    await expect(dialog.getByRole("tab", { name: cliTab })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByRole("radio").first()).toBeChecked();
     await page.getByRole("combobox", { name: /提示词语言|Prompt language/ }).selectOption(promptLocale);
     await page.locator("button[data-ai-merge-launch]").click();
     await expect.poll(() => launches.map((item) => item.kind)).toEqual(["terminal"]);
@@ -119,9 +121,8 @@ for (const theme of themes) {
 
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: theme.name, locale: theme.locale });
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    const desktop = page.locator('[data-ai-merge-agent][data-agent-kind="desktop"]');
-    await expect(desktop.first()).toBeVisible();
-    await desktop.first().check();
+    await dialog.getByRole("tab", { name: desktopTab }).click();
+    await expect(dialog.getByRole("radio").first()).toBeChecked();
     const promptBox = page.locator("[data-agent-prompt]");
     await promptBox.fill((await promptBox.inputValue()) + "\n\nComplete this last line: 修复 fixbug。\n");
     const desktopPrompt = await promptBox.inputValue();
@@ -131,6 +132,85 @@ for (const theme of themes) {
     expect(launches[1].id.length).toBeGreaterThan(0);
     expect(launches[1].prompt).toBe(desktopPrompt);
     await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toBe(desktopPrompt);
+  });
+
+  test(`${theme.name}: agent tabs remember each dialog's choices`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await pinLabSettings(page, {
+      terminalClis: [
+        { id: "first-cli", name: "First CLI", path: "first" },
+        { id: "second-cli", name: "Second CLI", path: "second" },
+      ],
+      terminalCliFound: { "first-cli": "C:/lab/first.exe", "second-cli": "C:/lab/second.exe" },
+      agentDesktops: [
+        { id: "first-desktop", name: "First Desktop", url: "first://open?folder={path}" },
+        { id: "second-desktop", name: "Second Desktop", url: "second://open?folder={path}" },
+      ],
+      agentDesktopFound: { "first-desktop": "url:first://", "second-desktop": "url:second://" },
+    });
+    const appearance = { theme: theme.name, locale: theme.locale };
+    const merge = page.locator('[data-dialog="aiMerge"]');
+    const conflict = page.locator('[data-dialog="conflictAgent"]');
+    const openMerge = () => openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', appearance);
+    const showConflict = page.locator(".pick-bar .conflict-agent-btn");
+    const launch = merge.locator("[data-ai-merge-launch]");
+
+    await openMerge();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme.name);
+    const mergeCli = merge.getByRole("tab", { name: cliTab });
+    const mergeDesktop = merge.getByRole("tab", { name: desktopTab });
+    await expect(mergeCli).toHaveAttribute("aria-selected", "true");
+    const cliPanel = merge.getByRole("tabpanel", { name: cliTab });
+    await expect(cliPanel.getByRole("radio")).toHaveCount(2);
+    await expect(merge.getByRole("radio", { name: "First Desktop" })).toHaveCount(0);
+    await cliPanel.getByRole("radio", { name: "Second CLI" }).check();
+
+    await mergeCli.press("ArrowLeft");
+    await expect(mergeDesktop).toBeFocused();
+    await expect(mergeDesktop).toHaveAttribute("aria-selected", "true");
+    const desktopPanel = merge.getByRole("tabpanel", { name: desktopTab });
+    await expect(desktopPanel.getByRole("radio")).toHaveCount(2);
+    await expect(merge.getByRole("radio", { name: "Second CLI" })).toHaveCount(0);
+    await desktopPanel.getByRole("radio", { name: "Second Desktop" }).check();
+    await page.keyboard.press("Escape");
+    await expect(merge).toHaveCount(0);
+
+    await openLabScene(page, "conflict", ".conflict-pane", appearance);
+    await showConflict.click();
+    const conflictCli = conflict.getByRole("tab", { name: cliTab });
+    const conflictDesktop = conflict.getByRole("tab", { name: desktopTab });
+    await expect(conflictCli).toHaveAttribute("aria-selected", "true");
+    await expect(conflict.getByRole("radio", { name: "First CLI" })).toBeChecked();
+    await conflict.getByRole("radio", { name: "Second CLI" }).check();
+    await conflictDesktop.click();
+    await expect(conflict.getByRole("radio", { name: "First Desktop" })).toBeChecked();
+    await conflict.getByRole("radio", { name: "Second Desktop" }).check();
+    await conflict.locator("[data-conflict-cancel]").click();
+    await showConflict.click();
+    await expect(conflictDesktop).toHaveAttribute("aria-selected", "true");
+    await expect(conflict.getByRole("radio", { name: "Second Desktop" })).toBeChecked();
+    await conflictCli.click();
+    await expect(conflict.getByRole("radio", { name: "Second CLI" })).toBeChecked();
+
+    await openMerge();
+    await expect(mergeDesktop).toHaveAttribute("aria-selected", "true");
+    await expect(desktopPanel.getByRole("radio", { name: "Second Desktop" })).toBeChecked();
+    await mergeCli.click();
+    await expect(cliPanel.getByRole("radio", { name: "Second CLI" })).toBeChecked();
+    await mergeDesktop.click();
+
+    await pinLabSettings(page, { agentDesktopFound: { "first-desktop": "url:first://" } });
+    await openMerge();
+    await expect(mergeDesktop).toHaveAttribute("aria-selected", "true");
+    await expect(desktopPanel.getByRole("radio", { name: "First Desktop" })).toBeChecked();
+
+    await pinLabSettings(page, { agentDesktopFound: {} });
+    await openMerge();
+    await expect(mergeDesktop).toHaveAttribute("aria-selected", "true");
+    await expect(desktopPanel).toContainText(/还没有检测到可用工具|No tools detected/);
+    await expect(launch).toBeDisabled();
+    await mergeCli.click();
+    await expect(launch).toBeEnabled();
   });
 }
 

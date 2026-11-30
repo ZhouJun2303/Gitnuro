@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] AI 合并和 AI 解决冲突使用「Agent 桌面」和「终端 CLI」页签，各自记住上次选中的页签及每个页签的工具。实现见本条所在提交 `feat: AI 合并与冲突解决记住 Agent 页签和选项`。回归见 `e2e/ai-merge.spec.ts` 的 `agent tabs remember each dialog's choices`，覆盖三套主题。
+
 - [x] Windows 下 Grok CLI 通过显式 `cmd.exe` 启动交互会话，Cursor.exe 启动时打开目标工作区，提示词通过剪贴板交接。Debug 版的 AI 合并和 AI 解决冲突支持用「你好」测试全部已检测到的 Agent。修复见本条所在提交 `fix: 修复 Grok 和 Cursor 启动并添加 Debug 测试按钮`。回归见 `windows_grok_cmd_preserves_positional_prompts`、`windows_cursor_opens_the_repo_and_honors_explicit_prompt_args` 和 `e2e/agent-launch-test.spec.ts`。
 
 - [x] Debug 版两个 AI 面板的 Agent 启动测试为每个程序新建仓库外的临时目录，隔离对测试目录的写入。修复见本条所在提交 `fix: 在临时目录测试 Agent 启动`。回归见 `agent_launch_test_keeps_cli_and_desktop_writes_outside_the_checkout` 和 `e2e/agent-launch-test.spec.ts`。

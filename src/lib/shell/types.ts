@@ -1,4 +1,5 @@
 import type { Locale } from "../i18n";
+import type { AgentPickerState } from "./agent-picker.svelte";
 
 export type Mode = "sample" | "loading" | "live" | "error";
 
@@ -84,8 +85,7 @@ export type AiMergeState = {
   rulesRead: number;
   rulesPending: boolean;
   rulesError: string;
-  agentKind: "" | "desktop" | "cli";
-  agentId: string;
+  agentPicker: AgentPickerState;
 };
 
 export type RemoteRefspecs = { fetch: string[]; push: string[] };

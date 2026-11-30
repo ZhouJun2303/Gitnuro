@@ -691,10 +691,10 @@ export type Messages = {
     agentTestHint: string;
     agentTestResult: string;
     agentTestPaste: string;
-    aiMergeAgents: string;
-    aiMergeClis: string;
-    aiMergeNone: string;
-    aiMergeNoneHint: string;
+    agentPickerLabel: string;
+    agentPickerDesktops: string;
+    agentPickerClis: string;
+    agentPickerEmpty: string;
     aiMergeCliNote: string;
     aiMergeDesktopNote: string;
     aiMergeDirectory: string;
@@ -1212,8 +1212,6 @@ export type Messages = {
     restoreConflictBody: string;
     conflictAgentTitle: string;
     conflictAgentBody: string;
-    conflictAgentAgents: string;
-    conflictAgentNone: string;
     conflictAgentTasks: string;
     conflictAgentPrompt: string;
     agentPromptPageLabel: string;
@@ -1233,8 +1231,6 @@ export type Messages = {
     conflictAgentCliMissing: string;
     conflictAgentDesktopMissing: string;
     conflictAgentEmpty: string;
-    conflictAgentCli: string;
-    conflictAgentDesktop: string;
     conflictAgentBinary: string;
     conflictAgentFakeignore: string;
     conflictAgentFakeignoreHint: string;
