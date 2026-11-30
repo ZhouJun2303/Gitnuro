@@ -2,7 +2,7 @@ import { onMount, tick } from "svelte";
 import { invoke } from "../perf";
 import { cancelReads, isReadSuperseded, STATUS_READS } from "../read-scheduler";
 import { commits, diffs, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
-import { branchGroup, changedRanges, formatWhen, gravatarUrl, laneColors, markTokens, numberedDiff, rowAtUnit, sameHistory, splitDiff, windowSlice, type GraphCell, type SplitRow } from "../view";
+import { branchGroup, changedRanges, formatWhen, gravatarUrl, markTokens, numberedDiff, rowAtUnit, sameHistory, splitDiff, windowSlice, type SplitRow } from "../view";
 import {
     badge,
     type BlameLine,
@@ -422,12 +422,6 @@ export async function previewCherry(shell: ShellState, rev: string, record: bool
     }
   }
 
-export function toggleFold(shell: ShellState, id: string) {
-    const owner = (shell.mode === "sample" ? shell.sampleFold : shell.liveFold).owner.get(id);
-    if (!owner) return;
-    shell.expandedMerges = shell.expandedMerges.includes(owner) ? shell.expandedMerges.filter((item) => item !== owner) : [...shell.expandedMerges, owner];
-  }
-
 export function showSideRefs(shell: ShellState) {
     const restore = shell.sideView === "search" && shell.commitSearch.trim() !== "";
     shell.sideView = "refs";
@@ -550,33 +544,6 @@ export function plainRefLabels(shell: ShellState, labels: string[]) {
       const kind = shell.refKind(label);
       return kind !== "local" && kind !== "remote";
     });
-  }
-
-export function laneTone(shell: ShellState, row: GraphCell[] | undefined) {
-    const node = row?.find((cell) => cell?.role.split(" ").includes("node"));
-    return node ? laneColors[node.color] : undefined;
-  }
-
-function nodeColor(row: GraphCell[] | undefined) {
-    const node = row?.find((cell) => cell?.role.split(" ").includes("node"));
-    return node ? node.color : null;
-  }
-
-/** Lane color of the selected commit, or of the current branch tip when nothing is selected. */
-export function activeLaneColor(shell: ShellState): number | null {
-    const sample = shell.mode === "sample";
-    const rows = sample ? shell.sampleShownGraph.rows : shell.liveGraph.rows;
-    const items = sample ? shell.sampleShown : shell.historyItems;
-    let index = shell.selectedCommit ? items.findIndex((row) => row.id === shell.selectedCommit) : -1;
-    if (index < 0) {
-      if (sample) index = shell.sampleShown.findIndex((row) => row.badges.includes("main"));
-      else if (shell.currentBranch?.name) {
-        const name = shell.currentBranch.name;
-        index = shell.historyItems.findIndex((row) => row.refs.includes(name));
-      }
-    }
-    if (index < 0 || index >= rows.length) return null;
-    return nodeColor(rows[index]);
   }
 
 /** Revisions the history should walk while “checked branches only” is on. */
@@ -1201,18 +1168,16 @@ export function stepCommitMatch(shell: ShellState, delta: number) {
   }
 
 function expandToCommit(shell: ShellState, id: string) {
-    const expanded = new Set(shell.expandedMerges);
-    let changed = false;
-    for (let guard = 0; guard < 8; guard += 1) {
-      const fold = shell.liveFold;
-      if (!fold?.hidden.has(id)) break;
-      const owner = fold.owner.get(id);
-      if (!owner || expanded.has(owner)) break;
-      expanded.add(owner);
-      changed = true;
-      shell.expandedMerges = [...expanded];
+    let path = shell.hiddenMergePath(id);
+    if (!path) return;
+    const { all, toggled } = shell.mergeCollapse;
+    const next = new Set(toggled);
+    while (path) {
+      if (all) next.add(path.merge);
+      else next.delete(path.merge);
+      path = path.outer;
     }
-    return changed;
+    shell.mergeCollapse = { all, toggled: next };
   }
 
 function nextFrame() {
@@ -1365,6 +1330,7 @@ export async function locateRef(shell: ShellState, name: string) {
             await revealCommit(shell, tip);
             return;
           }
+          expandToCommit(shell, tip);
           await shell.selectCommit(tip);
           await tick();
           if (current() && shell.selectedCommit === tip) shell.scrollToCommit(tip);
@@ -1387,6 +1353,7 @@ export async function locateRef(shell: ShellState, name: string) {
         if (!sameHistory(shell.commitsLive, found.commits)) shell.commitsLive = found.commits;
         await tick();
         if (!waiting()) return;
+        expandToCommit(shell, found.id);
         await shell.selectCommit(found.id);
         await tick();
         if (current() && shell.selectedCommit === found.id) shell.scrollToCommit(found.id);
@@ -1402,6 +1369,7 @@ export async function locateStash(shell: ShellState, stash: { name: string; id?:
     shell.openHistory();
     const id = stash.id || stash.name;
     await shell.withWork(shell.tr("chrome.locating", { name: stash.name }), async () => {
+      expandToCommit(shell, id);
       await tick();
       await shell.selectCommit(id);
       await tick();

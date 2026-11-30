@@ -114,7 +114,20 @@ export function fileMenu(shell: ShellState, file: Row, side: Side) {
     ];
   }
 
-export function commitMenu(shell: ShellState, commit: { id: string; summary: string }) {
+function mergeFoldItem(shell: ShellState, id: string): MenuItem {
+    return { label: shell.tr(shell.mergeCollapsed(id) ? "menu.unfold" : "menu.fold"), run: () => shell.toggleFold(id) };
+  }
+
+export function mergeGraphMenu(shell: ShellState, id: string): MenuItem[] {
+    return [
+      mergeFoldItem(shell, id),
+      { sep: true, label: "" },
+      { label: shell.tr("chrome.expandAll"), run: () => shell.setMergeCollapseAll(false) },
+      { label: shell.tr("chrome.collapseAll"), run: () => shell.setMergeCollapseAll(true) },
+    ];
+  }
+
+export function commitMenu(shell: ShellState, commit: { id: string; summary: string; parents?: readonly string[] }) {
     const locked = shell.mode !== "live";
     if (!shell.commitSelection.has(commit.id, shell.selectedCommit)) {
       if (shell.mode === "sample") shell.selectSample(commit.id);
@@ -152,7 +165,7 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: shell.tr("menu.interactiveRebase"), disabled: locked || !!shell.progress, run: () => { shell.selectedCommit = commit.id; shell.openRebase(); } },
       { label: shell.tr("menu.exportPatch"), disabled: locked, run: () => shell.openPatchExport(commit.id) },
       { label: shell.tr("menu.copySha"), run: () => shell.copyText(commit.id) },
-      { label: shell.mergeOpen(commit.id) ? shell.tr("menu.fold") : shell.tr("menu.unfold"), disabled: !shell.mergeOwner(commit.id), run: () => shell.toggleFold(commit.id) },
+      ...((commit.parents?.length ?? 0) > 1 ? [mergeFoldItem(shell, commit.id)] : []),
       { label: shell.tr("menu.openWeb"), disabled: !shell.commitWeb(commit.id), run: () => void openUrl(shell.commitWeb(commit.id)) },
       ...(shell.historyFilter ? [{ label: shell.tr("menu.restoreFile"), disabled: locked, run: () => shell.mutate({ action: "restoreFile", rev: commit.id, file: shell.historyFilter }) }] : []),
       ...shell.commandItems("commit"),

@@ -113,7 +113,7 @@ test("reveal scrolls to a loaded commit and grows history when it is below the p
       allBranches: false,
       graphSolo: "main",
       graphBranches: ["main"],
-      expandedMerges: [],
+      hiddenMergePath: () => undefined,
       section: "changes",
       selectedCommit: null,
       settings: { commitSort: "date" },

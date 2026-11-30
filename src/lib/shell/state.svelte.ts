@@ -17,7 +17,8 @@ import { broadcastLocale, onLocaleChange } from "../i18n/sync";
 import { confirmAppearance, isAppearance, onAppearanceChange, pendingAppearance, rememberAppearance, resolveAppearance, type Appearance } from "../appearance";
 import { commitTypesOf, isBuiltinCommitType, isCommentary, isCommitType, joinSubject, splitSubject, subjectFitsConvention, typeMessageKey, type CommitType } from "./commitMessage";
 import { configureShortcuts, shortcut, shortcutLabel, typing } from "../keys";
-import { branchGroup, changedRanges, commitGraph, commitHaystacks, commitHitIndexes, foldedMerges, formatWhen, gravatarUrl, hitContains, laneColors, laneCommits, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type GraphCell, type SplitRow } from "../view";
+import { branchGroup, changedRanges, commitHaystacks, commitHitIndexes, formatWhen, gravatarUrl, hitContains, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type SplitRow } from "../view";
+import { CommitGraph, expandedHistory, foldHistory, graphParents, mergeCollapsed, sameGraphPrefix, type MergeCollapse } from "../commitGraph";
 import {
     badge,
     type AppInfo,
@@ -55,7 +56,7 @@ import {
   } from "../status";
 import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
-import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, toggleFold, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, laneTone, activeLaneColor, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, takeMergeSide, toggleMergeSide, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, pickHunk, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
@@ -105,16 +106,7 @@ function commitSizePath(path: string) {
 /** Ids below this belong only to error rows. Notices use small negatives (-101…-106). */
 const ERROR_ENTRY_ID = -1_000_000;
 
-/** Histories up to this length are drawn in one pass. Longer ones continue across frames. */
-const GRAPH_SYNC_LIMIT = 1500;
-
-/** Folded merges decide how many parents each lane follows, so a resumed graph needs the same set. */
-function sameNames(left: Set<string>, right: Set<string>) {
-  if (left === right) return true;
-  if (left.size !== right.size) return false;
-  for (const name of left) if (!right.has(name)) return false;
-  return true;
-}
+const GRAPH_INITIAL_ROWS = 256;
 
 function standaloneView(): "" | "history" | "blob" | "merge" {
   if (typeof window === "undefined") return "";
@@ -1051,9 +1043,11 @@ export class ShellState {
   restoreHistoryFilter(path: string) {
     let allBranches = false;
     let branches: string[] = [];
+    let collapseAllMerges = false;
     try {
       const raw = localStorage.getItem(this.historyFilterKey(path));
       const saved = raw ? JSON.parse(raw) : null;
+      collapseAllMerges = saved?.collapseAllMerges === true;
       if (saved && typeof saved.allBranches === "boolean" && Array.isArray(saved.branches)
         && saved.branches.every((name: unknown) => typeof name === "string")) {
         allBranches = saved.allBranches;
@@ -1063,6 +1057,9 @@ export class ShellState {
     this.allBranches = allBranches;
     this.graphBranches = branches;
     this.graphSolo = null;
+    if (this.mergeCollapse.all !== collapseAllMerges) {
+      this.mergeCollapse = collapseAllMerges ? { all: true, toggled: new Set() } : expandedHistory;
+    }
   }
 
   rememberHistoryFilter() {
@@ -1070,7 +1067,7 @@ export class ShellState {
     if (!path || this.mode !== "live") return;
     const key = this.historyFilterKey(path);
     const branches = this.allBranches ? [] : this.graphBranches.length ? this.graphBranches : this.graphSolo ? [this.graphSolo] : [];
-    const value = JSON.stringify({ allBranches: this.allBranches, branches });
+    const value = JSON.stringify({ allBranches: this.allBranches, branches, collapseAllMerges: this.mergeCollapse.all });
     const stored = `${key}\n${value}`;
     if (stored === this.storedHistoryFilter) return;
     try {
@@ -1128,28 +1125,8 @@ export class ShellState {
   patchSplits = new Map<string, { lines: DiffLine[]; rows: SplitRow[]; columns: { left: number; right: number }; whitespace: boolean; marks: boolean }>();
 
 
-  /** Plain cache. The row arrays stay off `$state` so a long graph is not deeply proxied. */
-  graphItems: CommitRow[] | null = null;
-
-
-  graphRows: GraphCell[][] = [];
-
-
-  graphWidth = 1;
-
-
-  graphColumns: Array<string | null> = [];
-
-
-  /** Rows actually laid out; `graphItems` may already hold newer commits. */
-  graphCount = 0;
-
-
-  graphStraight: Set<string> | null = null;
-
-
-  /** Plain counter: the graph effect must not read the signal it writes. */
-  graphEpoch = 0;
+  /** The graph owns plain rows so pagination can append without copying or proxying them. */
+  private historyGraphCache: { items: CommitRow[]; collapse: MergeCollapse; sparse: boolean; graph: CommitGraph } | null = null;
 
 
   graphVersion = $state(0);
@@ -1316,7 +1293,7 @@ export class ShellState {
   pendingCheckout = $state("");
 
 
-  expandedMerges = $state<string[]>([]);
+  mergeCollapse = $state.raw<MergeCollapse>(expandedHistory);
 
 
   contentHits = $state<{ id: string; shortId: string; summary: string }[] | null>(null);
@@ -2253,15 +2230,11 @@ export class ShellState {
   ]);
 
 
-  sampleFold = $derived(foldedMerges(this.sampleRows, this.expandedMerges));
-
-
-  sampleGraph = $derived(commitGraph(laneCommits(this.sampleRows, this.sampleFold.straight)));
+  sampleFold = $derived(foldHistory(this.sampleRows, this.mergeCollapse));
 
 
   sampleShown = $derived.by(() => {
-    const hidden = this.sampleFold.hidden;
-    const open = hidden.size === 0 ? this.sampleRows : this.sampleRows.filter((row) => !hidden.has(row.id));
+    const open = this.sampleFold.rows;
     const query = this.sideView === "search" ? this.commitSearch.trim().toLowerCase() : "";
     if (!query) return open;
     const rows = this.commitSearchScope === "branch" ? open.filter((row) => row.badges.includes("main")) : open;
@@ -2274,7 +2247,12 @@ export class ShellState {
   });
 
 
-  sampleShownGraph = $derived(commitGraph(laneCommits(this.sampleShown, this.sampleFold.straight)));
+  sampleShownGraph = $derived.by(() => {
+    const items = this.sampleShown;
+    const graph = new CommitGraph();
+    graph.extend(items, items.length, graphParents(items, this.mergeCollapse, this.sideView === "search"));
+    return graph;
+  });
 
 
   sampleTree = $derived([...new Set(commits.flatMap((commit) => commit.files.map((file) => file.path)))]);
@@ -2498,25 +2476,30 @@ export class ShellState {
   shownCommits = $derived(this.commitsLive);
 
 
-  liveFold = $derived(foldedMerges(this.commitsLive, this.expandedMerges));
+  liveFold = $derived(foldHistory(this.commitsLive, this.mergeCollapse));
 
 
   historyItems = $derived.by(() => {
+    const rows = this.liveFold.rows;
     const stashes = this.refs?.stashes ?? [];
-    const hidden = this.liveFold.hidden;
-    let rows = hidden.size === 0 ? this.shownCommits : this.shownCommits.filter((row) => !hidden.has(row.id));
-    if (stashes.length === 0 && hidden.size === 0) return rows;
-    if (stashes.length > 0) {
-      rows = rows.slice();
-      for (const stash of stashes) {
-        const parent = stash.parent;
-        if (!parent) continue;
-        const extra: CommitRow = { id: stash.id || stash.name, shortId: stash.name, summary: stash.summary, author: "", when: "", parents: [parent], refs: ["stash"], lane: 0, at: 0, email: "", unpushed: true };
-        const at = rows.findIndex((row) => row.id === parent || row.id.startsWith(parent));
-        if (at >= 0) rows.splice(at, 0, extra);
-      }
+    if (stashes.length === 0 || rows.length === 0) return rows;
+    const byParent = new Map<string, CommitRow[]>();
+    const idLength = rows[0].id.length;
+    for (const stash of stashes) {
+      const sha = stash.parent;
+      const parent = sha && (sha.length < idLength ? rows.find((row) => row.id.startsWith(sha))?.id : sha);
+      if (!parent) continue;
+      const siblings = byParent.get(parent) ?? [];
+      siblings.push({ id: stash.id || stash.name, shortId: stash.name, summary: stash.summary, author: "", when: "", parents: [parent], refs: ["stash"], lane: 0, at: 0, email: "", unpushed: true });
+      byParent.set(parent, siblings);
     }
-    return rows;
+    const visible: CommitRow[] = [];
+    for (const row of rows) {
+      const siblings = byParent.get(row.id);
+      if (siblings) for (const stash of siblings) visible.push(stash);
+      visible.push(row);
+    }
+    return visible;
   });
 
 
@@ -2625,14 +2608,21 @@ export class ShellState {
   shownDiffLines = $derived(numberedDiff(this.diffLines));
 
 
+  historyGraphSparse = $derived(Boolean(this.historyFilter || this.worktreeHistory?.base || (this.sideView === "search" && this.commitSearch.trim())));
+
+
   liveGraph = $derived.by(() => {
     const items = this.historyItems;
-    if (items.length > GRAPH_SYNC_LIMIT && this.graphVersion > 0 && this.graphItems === items) {
-      return { rows: this.graphRows, width: this.graphWidth, columns: this.graphColumns };
-    }
-    const limit = items.length > GRAPH_SYNC_LIMIT ? Math.min(items.length, 400) : items.length;
-    const built = commitGraph(laneCommits(items, this.liveFold.straight), undefined, limit);
-    return { rows: built.rows, width: built.width, columns: built.columns };
+    const collapse = this.mergeCollapse;
+    const sparse = this.historyGraphSparse;
+    const previous = this.historyGraphCache;
+    const reuse = previous && previous.collapse === collapse && previous.sparse === sparse
+      && (previous.items === items || (!sparse && sameGraphPrefix(previous.items, items, previous.graph.rows.length)));
+    const graph = reuse ? previous.graph : new CommitGraph();
+    const parents = graphParents(items, collapse, sparse);
+    graph.extend(items, Math.min(GRAPH_INITIAL_ROWS, items.length), parents);
+    this.historyGraphCache = { items, collapse, sparse, graph };
+    return { items, graph, parents };
   });
 
 
@@ -5505,18 +5495,43 @@ export class ShellState {
 
 
   toggleFold(id: string) {
-    return toggleFold(this, id);
+    const toggled = new Set(this.mergeCollapse.toggled);
+    if (!toggled.delete(id)) toggled.add(id);
+    this.applyMergeCollapse({ all: this.mergeCollapse.all, toggled });
   }
 
 
-  mergeOwner(id: string) {
-    return (this.mode === "sample" ? this.sampleFold : this.liveFold).owner.get(id) ?? "";
+  setMergeCollapseAll(all: boolean) {
+    this.applyMergeCollapse(all ? { all, toggled: new Set() } : expandedHistory);
+    this.rememberHistoryFilter();
   }
 
 
-  mergeOpen(id: string) {
-    const owner = this.mergeOwner(id);
-    return owner !== "" && this.expandedMerges.includes(owner);
+  mergeCollapsed(id: string) {
+    return mergeCollapsed(this.mergeCollapse, id);
+  }
+
+
+  hiddenMergePath(id: string) {
+    const hidden = (this.mode === "sample" ? this.sampleFold : this.liveFold).hiddenBy;
+    if (hidden.size === 0) return undefined;
+    const path = hidden.get(id);
+    if (path) return path;
+    const parent = this.refs?.stashes.find((row) => (row.id || row.name) === id)?.parent;
+    if (!parent) return undefined;
+    const sha = parent.length < (this.commitsLive[0]?.id.length ?? 0)
+      ? this.commitsLive.find((row) => row.id.startsWith(parent))?.id
+      : parent;
+    return sha ? hidden.get(sha) : undefined;
+  }
+
+
+  private applyMergeCollapse(collapse: MergeCollapse) {
+    this.mergeCollapse = collapse;
+    const owner = this.selectedCommit ? this.hiddenMergePath(this.selectedCommit)?.first : undefined;
+    if (!owner) return;
+    if (this.mode === "sample") this.selectSample(owner);
+    else void this.selectCommit(owner);
   }
 
 
@@ -5869,17 +5884,6 @@ export class ShellState {
 
 
 
-  /** Color of the commit dot, so a branch chip matches the line it sits on. */
-  laneTone(row: GraphCell[] | undefined) {
-    return laneTone(this, row);
-  }
-
-
-  activeLaneColor() {
-    return activeLaneColor(this);
-  }
-
-
   exactRefs() {
     return exactRefs(this);
   }
@@ -5962,7 +5966,7 @@ export class ShellState {
 
 
 
-  commitMenu(commit: { id: string; summary: string }): MenuItem[] {
+  commitMenu(commit: { id: string; summary: string; parents?: readonly string[] }): MenuItem[] {
     return commitMenu(this, commit);
   }
 
@@ -6240,7 +6244,7 @@ export class ShellState {
 
 
 
-  repositoryViews = new Map<string, Pick<ShellState, "snapshot" | "refs" | "commitsLive" | "progress" | "mergeState" | "mergeProgressAutoSummary" | "signOff" | "selectedPath" | "selectedSide" | "selectedCommit" | "commitDetail" | "commitFiles" | "historyFile" | "historyFilter" | "historyFillPending" | "historyRefreshPending" | "worktreeHistory" | "sideTop" | "historyTop" | "fileTop" | "stagedTop" | "combinedTop" | "commitScrollTop" | "commitListTop" | "diffTop" | "historyDiffTop" | "selectedIndex" | "statusRevision" | "statusObservedRevision" | "stageStatusUnverified" | "contextRevision">>();
+  repositoryViews = new Map<string, Pick<ShellState, "snapshot" | "refs" | "commitsLive" | "progress" | "mergeState" | "mergeProgressAutoSummary" | "signOff" | "selectedPath" | "selectedSide" | "selectedCommit" | "commitDetail" | "commitFiles" | "historyFile" | "historyFilter" | "mergeCollapse" | "historyFillPending" | "historyRefreshPending" | "worktreeHistory" | "sideTop" | "historyTop" | "fileTop" | "stagedTop" | "combinedTop" | "commitScrollTop" | "commitListTop" | "diffTop" | "historyDiffTop" | "selectedIndex" | "statusRevision" | "statusObservedRevision" | "stageStatusUnverified" | "contextRevision">>();
 
   /** Watcher events for a repository that is not on screen. Capped with the view cache. */
   repoWatchNotes = new Map<string, WatchNote>();
@@ -6254,6 +6258,7 @@ export class ShellState {
       mergeState: this.mergeState, mergeProgressAutoSummary: this.mergeProgressAutoSummary, signOff: this.signOff,
       selectedPath: this.selectedPath, selectedSide: this.selectedSide, selectedCommit: this.selectedCommit,
       commitDetail: this.commitDetail, commitFiles: this.commitFiles, historyFile: this.historyFile, historyFilter: this.historyFilter,
+      mergeCollapse: this.mergeCollapse,
       historyFillPending: this.historyFillPending, historyRefreshPending: this.historyRefreshPending,
       worktreeHistory: this.worktreeHistory,
       sideTop: this.sideTop, historyTop: this.historyTop, fileTop: this.fileTop, stagedTop: this.stagedTop, combinedTop: this.combinedTop,
@@ -6330,7 +6335,7 @@ export class ShellState {
         this.historyRefreshPending = false;
         this.resetCommitView();
         this.selectedPath = null; this.selectedCommit = null; this.commitDetail = null; this.commitFiles = [];
-        this.contentHits = null; this.expandedMerges = [];
+        this.contentHits = null; this.mergeCollapse = expandedHistory;
         this.drops = []; this.comparePair = null; this.historyTab = "commit";
         this.detailQuery = ""; this.searchOpen.detail = false;
         this.sideTop = 0; this.historyTop = 0;
@@ -8531,54 +8536,19 @@ export class ShellState {
     });
     $effect(() => {
       const visible = this.section === "history" || this.standalone === "history";
-      if (!visible) return;
-      const straight = this.liveFold.straight;
-      const items = this.historyItems;
-      if (items.length <= GRAPH_SYNC_LIMIT) {
-        this.graphItems = null;
-        this.graphRows = [];
-        this.graphCount = 0;
-        this.graphStraight = null;
-        return;
-      }
-      const commits = laneCommits(items, straight);
-      let count = 0;
-      let resume: { columns: Array<string | null>; count: number; rows: GraphCell[][] } | undefined;
-      // Appending older pages keeps the lanes already drawn; only the new tail is laid out.
-      const previous = this.graphItems;
-      if (this.graphVersion > 0 && previous && this.graphStraight && sameNames(this.graphStraight, straight)) {
-        const built = Math.min(this.graphCount, previous.length, items.length);
-        let prefix = built > 0;
-        for (let index = 0; index < built; index += 1) {
-          if (previous[index].id !== items[index].id) { prefix = false; break; }
-        }
-        if (prefix) {
-          count = built;
-          resume = { columns: this.graphColumns.slice(), count, rows: this.graphRows.slice() };
-        }
-      }
-      const publish = (rows: GraphCell[][], width: number, columns: Array<string | null>, laidOut: number) => {
-        this.graphRows = rows;
-        this.graphWidth = width;
-        this.graphColumns = columns;
-        this.graphItems = items;
-        this.graphCount = laidOut;
-        this.graphStraight = straight;
-        this.graphVersion = ++this.graphEpoch;
-      };
-      let frame = 0;
-      let first = count === 0;
+      if (!visible || this.mode !== "live" || this.reflogOn) return;
+      const { items, graph, parents } = this.liveGraph;
+      if (graph.rows.length >= items.length) return;
       const pump = () => {
-        if (count >= commits.length) return;
-        const next = Math.min(commits.length, count + (first ? 2000 : 5000));
-        first = false;
-        const built = commitGraph(commits, resume, next);
-        count = next;
-        resume = { columns: built.columns, count, rows: built.rows };
-        publish(built.rows, built.width, built.columns, count);
-        if (count < commits.length) frame = requestAnimationFrame(pump);
+        const deadline = performance.now() + 5;
+        const end = Math.min(items.length, graph.rows.length + 5_000);
+        do {
+          graph.extend(items, Math.min(end, graph.rows.length + 128), parents);
+        } while (graph.rows.length < end && performance.now() < deadline);
+        this.graphVersion++;
+        if (graph.rows.length < items.length) frame = requestAnimationFrame(pump);
       };
-      pump();
+      let frame = requestAnimationFrame(pump);
       return () => cancelAnimationFrame(frame);
     });
     $effect(() => {

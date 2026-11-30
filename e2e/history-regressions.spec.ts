@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { CommitGraph, expandedHistory, foldHistory, graphParents, rowGraph } from "../src/lib/commitGraph";
+import { openLabScene } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/?scene=clean");
@@ -88,89 +90,137 @@ for (const kind of ["tree", "blob", "history"] as const) {
   }
 }
 
-test("history graph frames match a complete build across merge boundaries", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const modulePath = "/src/lib/view.ts";
-    const { commitGraph } = await import(/* @vite-ignore */ modulePath);
-    const commits = Array.from({ length: 12000 }, (_, i) => ({ id: `c${i}`, parents: i < 11999 ? [`c${i + 1}`] : [] }));
-    commits[1999].parents.push("c7001");
-    commits[6999].parents.push("c9000");
-    const complete = commitGraph(commits);
-    let frame = commitGraph(commits, undefined, 2000);
-    frame = commitGraph(commits, { ...frame, count: 2000 }, 7000);
-    frame = commitGraph(commits, { ...frame, count: 7000 });
-    return { complete, frame };
-  });
-  expect(result.frame).toEqual(result.complete);
+test("history graph frames match a complete build across merge boundaries", () => {
+  const commits = Array.from({ length: 25_000 }, (_, i) => ({ id: `c${i}`, parents: i < 24_999 ? [`c${i + 1}`] : [] }));
+  commits[1999].parents.push("c7001");
+  commits[6999].parents.push("c9000");
+  const complete = new CommitGraph();
+  complete.extend(commits);
+
+  const frame = new CommitGraph();
+  frame.extend(commits.slice(0, 2000));
+  const before = frame.rows[1999];
+  frame.extend(commits.slice(0, 7000));
+  frame.extend(commits);
+  expect(frame.rows[1999]).toBe(before);
+  expect(frame.rows).toEqual(complete.rows);
 });
 
-test("history graph draws a reused branch lane through the merge row", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const modulePath = "/src/lib/view.ts";
-    const { commitGraph, rowGraph } = await import(/* @vite-ignore */ modulePath);
-    const commits = [
-      { id: "tip", parents: ["merge", "side"] },
-      { id: "merge", parents: ["main", "side"] },
-      { id: "main", parents: ["root"] },
-      { id: "root", parents: [] },
-      { id: "side", parents: [] },
-    ];
-    const { rows } = commitGraph(commits);
-    const marks = rows.map((row: unknown[]) => rowGraph(row));
-    const ends = (mark: { lines: { d: string }[]; curves: { d: string }[] }) => {
-      const down: number[] = [];
-      const up: number[] = [];
-      for (const path of [...mark.lines, ...mark.curves]) {
-        const nums = (path.d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-        if (nums.length < 4) continue;
-        if (nums[1] === -1) up.push(nums[0]);
-        if (nums[nums.length - 1] === 29) down.push(nums[nums.length - 2]);
-      }
-      return { up, down };
-    };
-    const broken: string[] = [];
-    for (let index = 0; index + 1 < marks.length; index++) {
-      const next = ends(marks[index + 1]).up;
-      for (const x of ends(marks[index]).down) if (!next.includes(x)) broken.push(`${commits[index].id}:${x}`);
-    }
-    return {
-      broken,
-      lines: marks[1].lines.map((line: { d: string }) => line.d),
-      curves: marks[1].curves.map((curve: { d: string }) => curve.d),
-    };
-  });
-  expect(result.broken).toEqual([]);
-  expect(result.lines).toContain("M 18 -1 L 18 29");
-  expect(result.curves).toContain("M 6 14 C 6 22, 18 22, 18 29");
+test("history graph draws a reused branch lane through the merge row", () => {
+  const graph = new CommitGraph();
+  graph.extend([
+    { id: "tip", parents: ["main", "other", "branch"] },
+    { id: "branch", parents: ["branchBase", "main"] },
+    { id: "other", parents: ["root"] },
+    { id: "main", parents: ["root"] },
+    { id: "branchBase", parents: ["root"] },
+    { id: "root", parents: [] },
+  ]);
+  for (let index = 0; index + 1 < graph.rows.length; index++) {
+    const below = graph.rows[index].lines.filter((line) => line.bottom >= 0).map((line) => [line.bottom, line.color]);
+    const above = graph.rows[index + 1].lines.filter((line) => line.top >= 0).map((line) => [line.top, line.color]);
+    expect(above).toEqual(expect.arrayContaining(below));
+  }
+  expect(rowGraph(graph.rows[1], 30)).toEqual({ width: 48, x: 24, height: 30, strokes: [
+    { color: 0, d: "M0 0V30" },
+    { color: 1, d: "M12 0V30" },
+    { color: 2, d: "M24 0V30" },
+    { color: 0, d: "M24 15C0 15 0 20 0 30" },
+  ] });
+  expect(rowGraph(graph.rows[5], 30).strokes).toEqual([
+    { color: 0, d: "M0 0V15" },
+    { color: 1, d: "M12 0C12 15 5 15 0 15" },
+    { color: 2, d: "M24 0C24 15 5 15 0 15" },
+  ]);
 });
 
-test("history fold skips linear ancestors and reuses merge analysis when toggled", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const modulePath = "/src/lib/view.ts";
-    const { foldedMerges } = await import(/* @vite-ignore */ modulePath);
-    let walks = 0;
-    const parents = (ids: string[]) => new Proxy(ids, {
-      get(target, key, receiver) {
-        if (key === Symbol.iterator) walks += 1;
-        return Reflect.get(target, key, receiver);
-      },
-    });
-    const linear = Array.from({ length: 25000 }, (_, i) => ({ id: `c${i}`, parents: parents(i < 24999 ? [`c${i + 1}`] : []) }));
-    foldedMerges(linear, []);
-    const linearWalks = walks;
-    const commits = [
-      { id: "merge", parents: parents(["main", "side"]) },
-      { id: "side", parents: parents(["root"]) },
-      { id: "main", parents: parents(["root"]) },
-      { id: "root", parents: parents([]) },
-    ];
-    const closed = foldedMerges(commits, []);
-    const before = walks;
-    const open = foldedMerges(commits, ["merge"]);
-    return { linearWalks, reused: walks === before, closed: [...closed.hidden], open: [...open.hidden], owner: open.owner.get("side") };
-  });
-  expect(result).toEqual({ linearWalks: 0, reused: true, closed: ["side"], open: [], owner: "merge" });
+test("history graph moves a surviving lane across the full row", () => {
+  const graph = new CommitGraph();
+  graph.extend([
+    { id: "merge", parents: ["left-root", "right-root"] },
+    { id: "left-root", parents: [] },
+    { id: "right-root", parents: [] },
+  ]);
+  expect(rowGraph(graph.rows[1], 23).strokes).toEqual([
+    { color: 0, d: "M0 0V11.5" },
+    { color: 1, d: "M12 0C12 18 0 5 0 23" },
+  ]);
+  expect(graph.rows[2]).toMatchObject({ column: 0, color: 1 });
 });
+
+test("history fold keeps shared ancestors visible in long histories", () => {
+  const tail = Array.from({ length: 25_000 }, (_, i) => ({ id: `c${i}`, parents: i < 24_999 ? [`c${i + 1}`] : [] }));
+  const commits = [
+    { id: "tip", parents: ["merge", "other"] },
+    { id: "merge", parents: ["main", "side"] },
+    { id: "side", parents: ["shared"] },
+    { id: "other", parents: ["shared"] },
+    { id: "main", parents: ["c0"] },
+    { id: "shared", parents: ["c0"] },
+    ...tail,
+  ];
+  expect(foldHistory(commits, expandedHistory).rows).toBe(commits);
+  const collapse = { all: false, toggled: new Set(["merge"]) };
+  const { rows, hiddenBy } = foldHistory(commits, collapse);
+  expect([...hiddenBy].map(([id, path]) => [id, path.first])).toEqual([["side", "merge"]]);
+  const graph = new CommitGraph();
+  graph.extend(rows, rows.length, graphParents(rows, collapse, false));
+  expect(graph.rows[1].lines).toHaveLength(2);
+  expect(graph.rows).toHaveLength(commits.length - 1);
+});
+
+test("history fold identifies nested merges to open on a hidden commit's path", () => {
+  const commits = [
+    { id: "outer", parents: ["main", "inner"] },
+    { id: "inner", parents: ["shared", "hidden"] },
+    { id: "main", parents: ["shared"] },
+    { id: "hidden", parents: ["shared"] },
+    { id: "shared", parents: [] },
+  ];
+  const all = { all: true, toggled: new Set<string>() };
+  const { rows, hiddenBy } = foldHistory(commits, all);
+  expect(rows.map((row) => row.id)).toEqual(["outer", "main", "shared"]);
+  const path = hiddenBy.get("hidden");
+  expect(path).toMatchObject({ merge: "inner", first: "outer", outer: { merge: "outer" } });
+  expect(foldHistory(commits, { ...all, toggled: new Set([path!.merge, path!.first]) }).rows).toBe(commits);
+});
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`history graph opens expanded and folds from the merge node (${theme})`, async ({ page }) => {
+    await openLabScene(page, "history-graph", ".graph-toggle", { theme, locale: "en" });
+    const history = page.locator(".history");
+    const merge = history.locator(".commit-row").filter({ has: page.getByText("merge graph", { exact: true }) });
+    const side = history.locator(".commit-row").filter({ has: page.getByText("record the graph branch", { exact: true }) });
+    const toggle = merge.locator(".graph-toggle");
+    await expect(side).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle.locator("path")).toHaveAttribute("d", "M3.5 5.25L7 8.75L10.5 5.25");
+    await expect(toggle.locator("circle")).toHaveAttribute("r", "5.75");
+    await expect(merge.locator(".graph-svg path").first()).toHaveCSS("stroke-width", "1.5px");
+    await expect(side.locator(".graph-node")).toHaveAttribute("r", "1.7");
+
+    await toggle.click();
+    await expect(side).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle.locator("path")).toHaveAttribute("d", "M5.25 3.5L8.75 7L5.25 10.5");
+    await toggle.press("Enter");
+    await expect(side).toBeVisible();
+
+    await side.getByText("record the graph branch", { exact: true }).click();
+    await expect(side).toHaveClass(/selected/);
+    await toggle.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Collapse All", exact: true }).click();
+    await expect(side).toHaveCount(0);
+    await expect(merge).toHaveClass(/selected/);
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(side).toHaveCount(0);
+    await toggle.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand All", exact: true }).click();
+    await expect(side).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+}
 
 for (const kind of ["blame", "content"] as const) {
   for (const change of ["repository", "reopened", "selection", "newer", "current"] as const) {

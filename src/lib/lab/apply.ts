@@ -146,6 +146,7 @@ async function showCommitBySummary(shell: ShellState, summary: string) {
   await shell.loadContext();
   const target = shell.commitsLive.find((row) => row.summary === summary);
   if (target) await shell.selectCommit(target.id);
+  return target;
 }
 
 async function fillSurface(shell: ShellState, id: string) {
@@ -237,6 +238,11 @@ async function fillSurface(shell: ShellState, id: string) {
     return showChange(shell, "README.md", "unstaged");
   }
   if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
+  if (id === "history-graph") {
+    const merge = await showCommitBySummary(shell, "merge graph");
+    if (merge) shell.scrollToCommit(merge.id);
+    return;
+  }
   if (id === "history-multiselect" || id === "cherry-many-confirm") {
     await showHistory(shell);
     const commits = shell.commitsLive.slice(0, 3);
