@@ -220,7 +220,6 @@ for (const appearance of themes) {
     try {
       await openLabScene(page, "ai-conflict-many", '[data-dialog="conflictAgent"]', appearance);
       await expect.poll(() => requests).toBe(1);
-      await dialog.locator("[data-conflict-accept]").check();
       await prompt.fill("Early draft");
       await expect(confirm).toBeDisabled();
       await page.keyboard.press("Escape");
@@ -270,8 +269,6 @@ for (const appearance of themes) {
       await record(page, appearance.theme, "conflict", { tasks: planTasks, promptBytes, planMs, mounted: await rows.count() });
       const longestTask = await page.evaluate(() => Math.max(0, ...((window as Window & { aiLongTasks?: number[] }).aiLongTasks ?? [])));
       expect(longestTask).toBeLessThan(350);
-      await expect(confirm).toBeDisabled();
-      await dialog.locator("[data-conflict-accept]").check();
       await dialog.getByRole("tab", { name: /Agent 桌面|Agent desktops/ }).click();
       await expect(dialog.getByRole("radio", { checked: true })).toBeVisible();
       await confirm.click();

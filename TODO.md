@@ -6,6 +6,12 @@
 
 ## 最近完成
 
+- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口，普通文件用独立 IDE 窗口打开。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft`、`cursor_file_open_uses_a_fresh_window_and_temporary_profile` 和 `e2e/conflict-agent.spec.ts`。
+
+- [x] 集成设置为每个 Agent 桌面端和 CLI 保存独立启用状态。右键菜单及 AI 工具选择仅显示已启用且检测到的条目。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `agent_profile_switches_round_trip_without_losing_detection` 和 `e2e/tool-detection.spec.ts` 的 `Agent switches persist and hide only disabled profiles`，覆盖三套主题。
+
+- [x] 侧栏工作树逐项标记「干净」或「未提交改动」，包括外部新增文件和暂存修改。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`，覆盖三套主题。
+
 - [x] AI 合并和 AI 解决冲突使用「Agent 桌面」和「终端 CLI」页签，各自记住上次选中的页签及每个页签的工具。实现见本条所在提交 `feat: AI 合并与冲突解决记住 Agent 页签和选项`。回归见 `e2e/ai-merge.spec.ts` 的 `agent tabs remember each dialog's choices`，覆盖三套主题。
 
 - [x] Windows 下 Grok CLI 通过显式 `cmd.exe` 启动交互会话，Cursor.exe 启动时打开目标工作区，提示词通过剪贴板交接。Debug 版的 AI 合并和 AI 解决冲突支持用「你好」测试全部已检测到的 Agent。修复见本条所在提交 `fix: 修复 Grok 和 Cursor 启动并添加 Debug 测试按钮`。回归见 `windows_grok_cmd_preserves_positional_prompts`、`windows_cursor_opens_the_repo_and_honors_explicit_prompt_args` 和 `e2e/agent-launch-test.spec.ts`。

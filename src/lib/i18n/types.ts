@@ -949,6 +949,9 @@ export type Messages = {
     agentDesktopDirect: string;
     agentDesktopPath: string;
     agentDesktopPathHint: string;
+    agentEnable: string;
+    agentEnabled: string;
+    agentDisabled: string;
     agentLaunchOptions: string;
     agentLaunchResolvedPath: string;
     agentLaunchProtocol: string;
@@ -1219,7 +1222,6 @@ export type Messages = {
     agentCopyPrompt: string;
     agentCopyPromptFile: string;
     agentPastePromptFile: string;
-    conflictAgentAccept: string;
     conflictAgentCancel: string;
     conflictAgentConfirm: string;
     conflictAgentWorking: string;

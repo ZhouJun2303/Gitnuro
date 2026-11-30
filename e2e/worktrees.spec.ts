@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openLabScene } from "./helpers";
@@ -33,6 +33,32 @@ test.beforeEach(async ({ request }) => {
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`worktree sidebar shows file status for each checkout (${theme})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const locale = theme === "dark" ? "en" : "zh";
+    const dirty = locale === "zh" ? "未提交改动" : "Uncommitted changes";
+    const clean = locale === "zh" ? "干净" : "Clean";
+    const status = (name: string) => row(page, name).locator("[data-worktree-status]");
+    await openLabScene(page, "worktree-tabs", '[data-worktree-path$="/detached"]', { theme, locale });
+    await expect(row(page, "worktree")).toHaveAttribute("aria-current", "true");
+    await expect(status("worktree")).toHaveText(clean);
+    await expect(status("topic")).toHaveText(dirty);
+    await expect(status("detached")).toHaveText(clean);
+    await expect(status("missing")).toHaveCount(0);
+
+    const referencedCheckout = resolve(checkouts, "detached");
+    const loose = resolve(referencedCheckout, "new.txt");
+    writeFileSync(loose, "untracked change\n");
+    await expect(status("detached")).toHaveText(dirty, { timeout: 20_000 });
+    git(referencedCheckout, "add", "new.txt");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(status("detached")).toHaveText(dirty);
+    git(referencedCheckout, "reset", "HEAD", "--", "new.txt");
+    unlinkSync(loose);
+    writeFileSync(resolve(referencedCheckout, "ignored.txt"), "ignored by Git\n");
+    await expect(status("detached")).toHaveText(clean, { timeout: 20_000 });
+  });
+
   test(`one-click worktree merge reuses tabs (${theme})`, async ({ page }) => {
     test.setTimeout(90_000);
     await openLabScene(page, "worktree-tabs", '[data-worktree-path$="/detached"]', { theme, locale: "zh" });

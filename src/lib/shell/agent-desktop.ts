@@ -2,18 +2,17 @@ import { invoke } from "../perf";
 import type { AgentDesktop } from "../status";
 import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
+import { availableAgents } from "./agent-profiles";
 
-/** Parent menu for agent desktops the last scan actually found. Hidden until then. */
+/** Parent menu for enabled desktops the last scan found. */
 export function agentDesktopMenu(shell: ShellState, path: string): MenuItem | null {
-  const found = shell.settings.agentDesktopFound;
-  if (!found) return null;
-  const installed = shell.settings.agentDesktops.filter((app) => found[app.id]);
+  const installed = availableAgents(shell.settings.agentDesktops, shell.settings.agentDesktopFound);
   if (installed.length === 0) return null;
   return {
     label: shell.tr("menu.agentGui"),
-    children: installed.map((app) => ({
+    children: installed.map(({ profile: app, found }) => ({
       label: app.name.trim() || app.url.trim() || app.id,
-      run: () => void openAgentDesktop(shell, path, app, found[app.id] ?? ""),
+      run: () => void openAgentDesktop(shell, path, app, found),
     })),
   };
 }

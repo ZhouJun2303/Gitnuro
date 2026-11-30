@@ -47,7 +47,6 @@
   let loading = $state(true);
   let launching = $state(false);
   let testingAgents = $state(false);
-  let accepted = $state(false);
   let promptPages = $state.raw<string[]>([""]);
   let promptTouched = $state(false);
   const promptEmpty = $derived(!promptPages.some((page) => /\S/.test(page)));
@@ -64,7 +63,7 @@
   let launched = $state<{ name: string; briefPath: string; pasteRequired: boolean; pasteFile: boolean } | null>(null);
 
   const context = $derived([operation, branch].filter(Boolean).join(" · "));
-  const canConfirm = $derived(!loading && tasks.length > 0 && accepted && !!agentPicker.selected && !promptEmpty && !launching && !testingAgents && !launched);
+  const canConfirm = $derived(!loading && tasks.length > 0 && !!agentPicker.selected && !promptEmpty && !launching && !testingAgents && !launched);
 
   function kindLabel(kind: string) {
     const camel = kind.trim().replace(/[-_\s/]+([a-zA-Z])/g, (_, char: string) => char.toUpperCase());
@@ -188,10 +187,6 @@
 
     <AgentPromptEditor id="conflict-agent-prompt" label={shell.tr("dialog.conflictAgentPrompt")} pages={promptPages} disabled={launching || !!launched} onedit={editPrompt} />
   </div>
-  <label class="check conflict-agent-accept">
-    <input type="checkbox" data-conflict-accept bind:checked={accepted} />
-    {shell.tr("dialog.conflictAgentAccept")}
-  </label>
   {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
   <div class="composer-row actions">
     <AgentLaunchTest path={shell.repoPath() ?? ""} disabled={launching} bind:testing={testingAgents} />

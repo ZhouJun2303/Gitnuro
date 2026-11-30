@@ -33,7 +33,7 @@ async function openConflict(page: Page, theme: (typeof themes)[number], launches
 }
 
 for (const theme of themes) {
-  test(`conflict AI resolve confirms before launch (${theme.theme})`, async ({ page }) => {
+  test(`conflict AI resolve hands off directly from the review (${theme.theme})`, async ({ page }) => {
     test.setTimeout(150_000);
     const launches: LaunchArgs[] = [];
     await openConflict(page, theme, launches);
@@ -50,12 +50,11 @@ for (const theme of themes) {
     expect(launches).toEqual([]);
     await expect.poll(() => page.evaluate(() => document.activeElement?.matches("[data-conflict-cancel]") ?? false)).toBe(true);
     const confirm = dialog.locator("[data-conflict-confirm]");
-    await expect(confirm).toBeDisabled();
     await expect(dialog.locator("[data-conflict-task]").filter({ hasText: "src/both-sides.ts" }).first()).toBeVisible({ timeout: 60_000 });
     const promptBox = dialog.locator("[data-agent-prompt]");
     await expect(promptBox).toHaveValue(new RegExp(phrase), { timeout: 60_000 });
 
-    await dialog.locator("[data-conflict-accept]").check();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
     await expect(confirm).toBeEnabled();
     expect(launches).toEqual([]);
     const prompt = await promptBox.inputValue();

@@ -55,7 +55,7 @@ for (const theme of themes) {
       await prompt.fill("reviewed task draft");
       const button = dialog.locator("[data-agent-launch-test]");
       const start = launches.length;
-      if (kind === "conflictAgent") await expect(dialog.locator("[data-conflict-confirm]")).toBeDisabled();
+      if (kind === "conflictAgent") await expect(dialog.locator("[data-conflict-confirm]")).toBeEnabled();
       await button.click();
       const result = dialog.locator("[data-agent-test-result]");
       await expect(result).toContainText(/3\/4|3 of 4/);

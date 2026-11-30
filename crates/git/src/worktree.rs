@@ -139,6 +139,31 @@ pub fn list(repo: &Path) -> Result<Vec<WorktreeRow>, Error> {
     Ok(parse_list(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// Read the checkout without refreshing its on-disk index.
+pub fn is_dirty(path: &Path, common: &Path) -> Result<bool, Error> {
+    let checkout = crate::open_repo(path)?;
+    if checkout.is_bare() || !same_path(checkout.common_dir(), common) {
+        return Err(Error::Git(format!("Invalid worktree checkout: {}", path.display())));
+    }
+    with_read(|| has_uncommitted_changes(path))
+}
+
+fn has_uncommitted_changes(path: &Path) -> Result<bool, Error> {
+    let status = run_env(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+            "--no-renames",
+        ],
+        &[("GIT_OPTIONAL_LOCKS", "0")],
+    )?;
+    Ok(!status.stdout.is_empty())
+}
+
 pub(crate) fn detached_heads(repo: &Path) -> Result<Vec<String>, Error> {
     let common = common_dir(repo)?;
     let linked = registry_directories(&common);
@@ -263,18 +288,7 @@ pub(crate) fn validate_merge(
             "Finish the Git operation in the source worktree first / 请先结束源工作树中正在进行的 Git 操作".into(),
         ));
     }
-    let changes = run_env(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ],
-        &[("GIT_OPTIONAL_LOCKS", "0")],
-    )?;
-    if !changes.stdout.is_empty() {
+    if has_uncommitted_changes(root)? {
         return Err(Error::Git(
             "Commit the source worktree changes before merging / 请先提交源工作树的改动，再合并".into(),
         ));

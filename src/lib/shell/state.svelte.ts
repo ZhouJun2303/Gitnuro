@@ -59,7 +59,7 @@ import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, to
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, takeMergeSide, toggleMergeSide, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, pickHunk, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
-import { statusPathBefore, type AgentLaunchOptions, type StatusFingerprint } from "../status";
+import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
 import { enqueueStage, projectStages, stageActions, type PendingStage } from "./staging";
 import { areasFor, patchActions, repositoryKey, type RefreshArea } from "../operation-policy";
@@ -6517,7 +6517,7 @@ export class ShellState {
     void this.savePrefs(false);
   }
 
-  setTerminalCliField(id: string, field: "name" | "path" | keyof AgentLaunchOptions, value: string) {
+  setTerminalCliField<K extends Exclude<keyof TerminalCli, "id">>(id: string, field: K, value: TerminalCli[K]) {
     const cli = this.settings.terminalClis.find((item) => item.id === id);
     if (!cli || (cli[field] ?? "") === value) return;
     const updated = { ...cli, [field]: value };
@@ -6570,7 +6570,7 @@ export class ShellState {
     void this.savePrefs(false);
   }
 
-  setAgentDesktopField(id: string, field: "name" | "url" | "path" | keyof AgentLaunchOptions, value: string) {
+  setAgentDesktopField<K extends Exclude<keyof AgentDesktop, "id">>(id: string, field: K, value: AgentDesktop[K]) {
     const app = this.settings.agentDesktops.find((item) => item.id === id);
     if (!app || (app[field] ?? "") === value) return;
     const updated = { ...app, [field]: value };

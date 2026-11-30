@@ -3,6 +3,7 @@
   import { getShell } from "./context";
   import "./Sidebar.css";
   import { branchGroup, onVirtualScroll, windowSlice } from "../view";
+  import { invoke } from "../perf";
   import { localBranchMenu, remoteBranchMenu } from "./branch-menu";
   import { liveSideRows, type SideRow } from "./sideRows";
   import { beginWorktree, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
@@ -14,6 +15,8 @@
   const sideRows = $derived(shell.mode === "live" && shell.refs ? liveSideRows(shell, limits) : []);
   const sideWindow = $derived(windowSlice(sideRows, shell.sideTop, shell.rowSide, 60, 80));
   const onSideScroll = onVirtualScroll((top) => (shell.sideTop = top));
+  const worktreePaths = $derived(shell.refs?.worktrees.filter((row) => !row.bare && !row.missing).map((row) => row.path).join("\0"));
+  let worktreeStatus = $state.raw<{ repo: string; dirty: Record<string, boolean> } | null>(null);
   let sideScroll = $state<HTMLDivElement | null>(null);
   let searchToggleEl = $state<HTMLButtonElement | null>(null);
   let searchMenuEl = $state<HTMLElement | null>(null);
@@ -26,6 +29,32 @@
     locateTimer = 0;
   }
   onDestroy(clearLocate);
+
+  $effect(() => {
+    const repo = shell.repoPath();
+    if (!repo || shell.mode !== "live" || shell.sideView !== "refs" ||
+        !shell.settings.showWorktrees || !shell.sideOpen("worktrees") || !worktreePaths) return;
+    let active = true;
+    let pending = false;
+    const refreshWorktrees = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      const dirty = await invoke<Record<string, boolean>>("worktree_statuses", { path: repo }).catch(() => null);
+      pending = false;
+      if (active && (worktreeStatus?.repo !== repo || !shell.same(worktreeStatus.dirty, dirty))) {
+        worktreeStatus = dirty && { repo, dirty };
+      }
+    };
+    void refreshWorktrees();
+    // A sibling worktree can change without sending a notification for the open checkout.
+    const timer = window.setInterval(refreshWorktrees, 8000);
+    window.addEventListener("focus", refreshWorktrees);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshWorktrees);
+    };
+  });
 
   function locate(event: MouseEvent, name: string) {
     clearLocate();
@@ -384,10 +413,12 @@
       {#snippet worktreeRow(row: WorktreeRow)}
         {@const current = shell.viewing(row.path)}
         {@const marks = worktreeMarks(shell, row)}
+        {@const dirty = row.bare || row.missing || worktreeStatus?.repo !== shell.repoPath() ? undefined : worktreeStatus?.dirty[row.path]}
+        {@const status = dirty === undefined ? "" : shell.tr(dirty ? "worktree.dirtyBadge" : "worktree.cleanBadge")}
         <div class="side nested" class:current class:selected={shell.sideSelected === "worktree:" + row.path}
           role="group" oncontextmenu={(event) => shell.openMenu(event, worktreeMenu(shell, row))}>
           <button class="file-select" type="button" data-worktree-path={row.path} aria-current={current ? "true" : undefined}
-            title={[row.path, ...marks, row.locked, row.prunable].filter(Boolean).join(" · ")}
+            title={[row.path, ...marks, status, row.locked, row.prunable].filter(Boolean).join(" · ")}
             onclick={(event) => {
               shell.sideSelected = "worktree:" + row.path;
               if (event.detail === 0) void openWorktree(shell, row);
@@ -395,6 +426,11 @@
             <span class="twist"></span>{@render glyph(current ? "check" : "worktree")}
             <span class="name">{worktreeName(shell, row)}</span>
             {#if marks.length}<span class="worktree-note">{marks.at(-1)}</span>{/if}
+            {#if status}
+              <span class="worktree-status" data-worktree-status={dirty ? "dirty" : "clean"}>
+                <span class="submodule-dot {dirty ? 'warn' : 'ok'}" aria-hidden="true"></span>{status}
+              </span>
+            {/if}
             {#if shell.pendingReference(row.path)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
           </button>
         </div>

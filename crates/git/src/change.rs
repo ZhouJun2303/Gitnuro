@@ -2283,6 +2283,7 @@ pub fn launch_diff_tool(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
+        false,
     )
 }
 
@@ -2310,6 +2311,7 @@ pub fn launch_diff_pair(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
+        false,
     )
 }
 
@@ -2334,6 +2336,7 @@ pub fn launch_merge_tool(repo: &Path, template: &str, file: &str) -> Result<(), 
             ("{working}", &working),
             ("{file}", &working),
         ],
+        false,
     )
 }
 
@@ -2348,12 +2351,13 @@ pub fn launch_editor(repo: &Path, template: &str, file: &str, line: u32) -> Resu
         template,
         path,
         &[("{file}", &absolute), ("{line}", &line)],
+        true,
     )
 }
 
 pub fn launch_folder_editor(repo: &Path, template: &str) -> Result<(), Error> {
     let absolute = repo.display().to_string();
-    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")])
+    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")], false)
 }
 
 fn stage_bytes(repo: &Path, path: &str, stage: u8) -> Vec<u8> {
@@ -2431,6 +2435,7 @@ fn launch_template(
     template: &str,
     file: &str,
     vars: &[(&str, &str)],
+    open_file: bool,
 ) -> Result<(), Error> {
     let raw = template.trim();
     if raw.is_empty() {
@@ -2452,6 +2457,13 @@ fn launch_template(
             None,
         ));
     }
+    let cursor_args;
+    let rest = if open_file && is_cursor_editor(program) {
+        cursor_args = cursor_file_arguments(rest);
+        cursor_args.as_slice()
+    } else {
+        rest
+    };
     match classify_program(program) {
         ToolLaunch::Missing => Err(tool_failure("missing", program, raw, &command, file, None)),
         ToolLaunch::Directory => Err(tool_failure(
@@ -2474,6 +2486,25 @@ fn launch_template(
             .map(|_| ())
             .map_err(|source| tool_failure("spawn", program, raw, &command, file, Some(&source))),
     }
+}
+
+fn is_cursor_editor(program: &str) -> bool {
+    Path::new(program).file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        ["cursor", "cursor.exe", "cursor.cmd"].iter().any(|cursor| name.eq_ignore_ascii_case(cursor))
+    })
+}
+
+fn cursor_file_arguments(args: &[String]) -> Vec<String> {
+    // Open a separate IDE window so its editor state is independent of Agent sessions.
+    let mut isolated = vec!["--classic".to_string(), "--new-window".to_string()];
+    if !args.iter().any(|arg| arg == "--profile" || arg.starts_with("--profile=") || arg == "--profile-temp") {
+        isolated.push("--profile-temp".into());
+    }
+    isolated.extend(args.iter().filter(|arg| {
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+        !matches!(flag, "-r" | "--reuse-window" | "-n" | "--new-window" | "--classic" | "--no-classic" | "--glass" | "--no-glass")
+    }).cloned());
+    isolated
 }
 
 enum ToolLaunch {
@@ -2772,6 +2803,22 @@ mod porcelain_tests {
     use super::{
         commit_subject_allowed, count_hunk_markers, porcelain_z_paths, status_record_paths,
     };
+
+    #[test]
+    fn cursor_file_open_uses_a_fresh_window_and_temporary_profile() {
+        let args = ["--reuse-window=true", "--glass", "-g", "D:/My Git/src/lib.rs:23"].map(str::to_string);
+        assert!(super::is_cursor_editor("D:/My Cursor/Cursor.exe"));
+        assert!(super::is_cursor_editor("D:/My Cursor/resources/app/bin/cursor.cmd"));
+        assert!(!super::is_cursor_editor("D:/My Cursor/Code.exe"));
+        assert_eq!(
+            super::cursor_file_arguments(&args),
+            ["--classic", "--new-window", "--profile-temp", "-g", "D:/My Git/src/lib.rs:23"]
+        );
+        assert_eq!(
+            super::cursor_file_arguments(&["--profile=Custom".into()]),
+            ["--classic", "--new-window", "--profile=Custom"]
+        );
+    }
 
     #[test]
     fn configured_types_replace_the_builtin_rule() {

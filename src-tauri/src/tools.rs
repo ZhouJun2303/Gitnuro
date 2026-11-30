@@ -108,6 +108,8 @@ impl AgentLaunch {
 pub struct TerminalCli {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     #[serde(default)]
     pub path: String,
     #[serde(flatten)]
@@ -153,7 +155,7 @@ const TERMINAL_CLI_PRESETS: &[TerminalCliPreset] = &[
 pub fn default_terminal_clis() -> Vec<TerminalCli> {
     TERMINAL_CLI_PRESETS
         .iter()
-        .map(|preset| TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into(), launch: AgentLaunch::default() })
+        .map(|preset| TerminalCli { id: preset.id.into(), name: preset.name.into(), disabled: false, path: preset.command.into(), launch: AgentLaunch::default() })
         .collect()
 }
 
@@ -200,7 +202,7 @@ pub fn adopt_terminal_cli_presets(clis: &mut Vec<TerminalCli>) {
         if clis.iter().any(|cli| cli.id == preset.id) {
             continue;
         }
-        clis.push(TerminalCli { id: preset.id.into(), name: preset.name.into(), path: preset.command.into(), launch: AgentLaunch::default() });
+        clis.push(TerminalCli { id: preset.id.into(), name: preset.name.into(), disabled: false, path: preset.command.into(), launch: AgentLaunch::default() });
     }
 }
 
@@ -803,6 +805,8 @@ fn open_terminal_shell(repo: &Path, line: String) -> Result<(), String> {
 pub struct AgentDesktop {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     #[serde(default)]
     pub url: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -822,6 +826,8 @@ struct AgentProbe {
     files: &'static [&'static [&'static str]],
 }
 
+const CODEX_DESKTOP_URL: &str = "codex://threads/new?path={path}";
+
 const AGENT_DESKTOP_PROBES: &[AgentProbe] = &[
     AgentProbe {
         id: "claude-desktop", name: "Claude Desktop", url: "claude://code/new?folder={path}",
@@ -829,7 +835,7 @@ const AGENT_DESKTOP_PROBES: &[AgentProbe] = &[
         files: &[&["local", "AnthropicClaude", "claude.exe"], &["abs", "/Applications/Claude.app"]],
     },
     AgentProbe {
-        id: "codex-desktop", name: "Codex Desktop", url: "codex://threads/new?path={path}",
+        id: "codex-desktop", name: "Codex Desktop", url: CODEX_DESKTOP_URL,
         schemes: &["codex"], appx: &["OpenAI.Codex"],
         files: &[&["local", "Programs", "Codex", "Codex.exe"], &["programs", "Codex", "Codex.exe"], &["abs", "/Applications/Codex.app"]],
     },
@@ -933,7 +939,7 @@ pub fn default_agent_desktops() -> Vec<AgentDesktop> {
     AGENT_DESKTOP_PROBES
         .iter()
         .map(|probe| AgentDesktop {
-            id: probe.id.into(), name: probe.name.into(), url: probe.url.into(), path: String::new(), launch: AgentLaunch::default(),
+            id: probe.id.into(), name: probe.name.into(), disabled: false, url: probe.url.into(), path: String::new(), launch: AgentLaunch::default(),
         })
         .collect()
 }
@@ -1259,27 +1265,81 @@ fn open_desktop_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn desktop_prompt_url(url: &str, text: &str, file: &Path) -> Option<String> {
-    if !url.starts_with("claude://code/new?") {
+fn desktop_prompt_url(url: &str, text: &str, file: &Path, limit: usize) -> Option<String> {
+    let parameter = if url.starts_with("claude://code/new?") {
+        "q"
+    } else if url.starts_with("codex://threads/new?") {
+        "prompt"
+    } else {
         return None;
-    }
-    // Claude Code Desktop's q parameter pre-fills the initial message.
-    if text.len() <= 1_800 {
-        let inline = format!("{url}&q={}", encode_bytes(text, b""));
-        if inline.len() <= 1_800 {
+    };
+    let prefix = format!("{url}&{parameter}=");
+    prefill_url(&prefix, text, file, limit, |value| encode_bytes(value, b""))
+}
+
+fn prefill_url(prefix: &str, text: &str, file: &Path, limit: usize, encode: impl Fn(&str) -> String) -> Option<String> {
+    if text.len() <= limit {
+        let inline = format!("{prefix}{}", encode(text));
+        if inline.len() <= limit {
             return Some(inline);
         }
     }
-    let reference = format!("{url}&q={}", encode_bytes(&prompt_file_instruction(file), b""));
-    (reference.len() <= 1_800).then_some(reference)
+    let reference = format!("{prefix}{}", encode(&prompt_file_instruction(file)));
+    (reference.len() <= limit).then_some(reference)
+}
+
+fn cursor_draft_urls(folder: &Path, text: &str, file: &Path) -> Result<Option<[String; 2]>, String> {
+    // Cursor routes prompt links by workspace name. A uniquely named workspace also
+    // distinguishes linked worktrees with the same directory name.
+    let workspace = unique_ai_merge_path("awegit-cursor", "code-workspace")?;
+    let name = workspace.file_stem().ok_or("agent-desktop-missing")?.to_string_lossy();
+    let prefix = format!("cursor://anysphere.cursor-deeplink/prompt?workspace={}&text=", encode_bytes(&name, b""));
+    // Cursor's URI parser decodes the query before the extension decodes each value.
+    let Some(draft) = prefill_url(&prefix, text, file, 8_000, |value| {
+        encode_bytes(&encode_bytes(value, b""), b"")
+    }) else {
+        return Ok(None);
+    };
+    let project = agent_desktop_url("cursor://file/{path}?windowId=_blank", &workspace)?;
+    let contents = serde_json::json!({ "folders": [{ "path": folder }] });
+    std::fs::write(&workspace, contents.to_string()).map_err(|error| error.to_string())?;
+    Ok(Some([project, draft]))
+}
+
+fn is_codex_desktop_executable(exe: &Path) -> bool {
+    cfg!(windows) && exe.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("ChatGPT.exe") ||
+            (name.eq_ignore_ascii_case("Codex.exe") && !exe.parent().and_then(Path::file_name)
+                .is_some_and(|parent| parent.eq_ignore_ascii_case("resources")))
+    })
 }
 
 fn agent_executable_command(exe: &Path, folder: &Path, prompt: Option<(&str, &Path)>, launch: &AgentLaunch) -> Result<(Command, bool), String> {
     let mut command = Command::new(exe);
     command.envs(launch.resolved_environment()?);
+    let cursor = is_cursor_executable(exe);
+    if cursor {
+        command.arg("--classic");
+        // Replace the usual open-folder arguments with a workspace and its draft link.
+        if launch.arguments().all(|arg| matches!(arg, "--classic" | "--new-window" | "-n" | "{path}")) {
+            if let Some((text, file)) = prompt {
+                if let Some(urls) = cursor_draft_urls(folder, text, file)? {
+                    command.args(["--open-url", "--"]).args(urls);
+                    command.current_dir(folder).env("AWEGIT_PROMPT_FILE", file);
+                    return Ok((command, true));
+                }
+            }
+            if !launch.arguments().any(|arg| matches!(arg, "--new-window" | "-n")) {
+                command.arg("--new-window");
+            }
+        }
+    }
     let mut includes_folder = false;
     let mut includes_prompt = false;
     for arg in launch.arguments() {
+        if cursor && arg == "--classic" {
+            continue;
+        }
         let takes_prompt = arg.contains("{prompt}") || arg.contains("{promptFile}");
         if takes_prompt && prompt.is_none() {
             continue;
@@ -1310,17 +1370,27 @@ fn agent_executable_command(exe: &Path, folder: &Path, prompt: Option<(&str, &Pa
         }
         command.arg(expanded);
     }
-    if !includes_folder {
+    // Codex uses the link for both the project and the draft. A second positional
+    // path can open another draft, and the bundled resources/codex.exe is the CLI.
+    let codex_draft = if !includes_prompt && is_codex_desktop_executable(exe) {
+        let url = agent_desktop_url(CODEX_DESKTOP_URL, folder)?;
+        prompt.and_then(|(text, file)| desktop_prompt_url(&url, text, file, 12_000))
+    } else {
+        None
+    };
+    let prefilled = includes_prompt || codex_draft.is_some();
+    if let Some(url) = codex_draft {
+        command.arg(url);
+    } else if !includes_folder {
         command.arg(folder);
     }
     if let Some((_, file)) = prompt {
         command.current_dir(folder).env("AWEGIT_PROMPT_FILE", file);
-        // Cursor treats positional paths as files/folders to open. The prompt is on the clipboard.
-        if !includes_prompt && !is_cursor_executable(exe) {
+        if !prefilled && !cursor && !is_codex_desktop_executable(exe) {
             command.arg(file);
         }
     }
-    Ok((command, includes_prompt))
+    Ok((command, prefilled))
 }
 
 fn spawn_agent_executable(exe: &Path, folder: &Path, prompt: Option<(&str, &Path)>, launch: &AgentLaunch) -> Result<bool, String> {
@@ -1341,7 +1411,7 @@ fn spawn_agent_executable(exe: &Path, folder: &Path, prompt: Option<(&str, &Path
 
     #[cfg(target_os = "macos")]
     let executable = executable.as_path();
-    let (mut command, includes_prompt) = agent_executable_command(executable, folder, prompt, launch)?;
+    let (mut command, prefilled) = agent_executable_command(executable, folder, prompt, launch)?;
     #[cfg(windows)]
     {
         use std::process::Stdio;
@@ -1349,7 +1419,7 @@ fn spawn_agent_executable(exe: &Path, folder: &Path, prompt: Option<(&str, &Path
         awegit_git::hide_console(&mut command);
     }
     command.spawn().map_err(|_| "agent-desktop-missing".to_string())?;
-    Ok(includes_prompt)
+    Ok(prefilled)
 }
 
 #[cfg(target_os = "macos")]
@@ -1400,8 +1470,16 @@ fn open_agent_desktop_with(app: &AgentDesktop, folder: &Path, found: &str, promp
         if let Some(exe) = cursor_protocol_executable(app, handler).filter(|exe| exe.is_file()) {
             return spawn_agent_executable(exe, folder, prompt, &AgentLaunch::default());
         }
+        let exe = Path::new(handler);
+        if prompt.is_some() && app.url.trim() == CODEX_DESKTOP_URL && exe.is_absolute() &&
+            is_codex_desktop_executable(exe) && exe.is_file()
+        {
+            if let Ok(true) = spawn_agent_executable(exe, folder, prompt, &AgentLaunch::default()) {
+                return Ok(true);
+            }
+        }
         let url = agent_desktop_url(&app.url, folder)?;
-        let prefill = prompt.and_then(|(text, file)| desktop_prompt_url(&url, text, file));
+        let prefill = prompt.and_then(|(text, file)| desktop_prompt_url(&url, text, file, 1_800));
         open_desktop_url(prefill.as_deref().unwrap_or(&url))?;
         return Ok(prefill.is_some());
     }
@@ -2259,17 +2337,17 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(TerminalCli { id: "mine".into(), name: "Mine".into(), path: "my-cli".into(), launch: Default::default() }.resolve(std::slice::from_ref(&directory)), None);
+            assert_eq!(TerminalCli { id: "mine".into(), name: "Mine".into(), disabled: false, path: "my-cli".into(), launch: Default::default() }.resolve(std::slice::from_ref(&directory)), None);
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let previous = std::env::var_os("PATH");
         std::env::set_var("PATH", &directory);
-        let cli = |id: &str, path: &str| TerminalCli { id: id.into(), name: id.into(), path: path.into(), launch: Default::default() };
+        let cli = |id: &str, path: &str| TerminalCli { id: id.into(), name: id.into(), disabled: false, path: path.into(), launch: Default::default() };
         let found = detected_terminal_clis(&[
             cli("mine", "my-cli"),
             cli("missing", "no-such-cli"),
             cli("direct", &launcher.display().to_string()),
-            TerminalCli { id: "named".into(), name: "my-cli".into(), path: String::new(), launch: Default::default() },
+            TerminalCli { id: "named".into(), name: "my-cli".into(), disabled: false, path: String::new(), launch: Default::default() },
         ]);
         match previous {
             Some(value) => std::env::set_var("PATH", value),
@@ -2292,7 +2370,7 @@ mod tests {
         let custom = terminal_clis_from_json(serde_json::json!([
             { "id": "mine", "name": "Mine", "path": "C:/tools/mine.exe" },
         ]));
-        assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), path: "C:/tools/mine.exe".into(), launch: Default::default() }]);
+        assert_eq!(custom, vec![super::TerminalCli { id: "mine".into(), name: "Mine".into(), disabled: false, path: "C:/tools/mine.exe".into(), launch: Default::default() }]);
     }
 
     #[test]
@@ -2336,12 +2414,43 @@ mod tests {
         let path = std::path::Path::new("a prompt.md");
         let short = "\u{5408}\u{5e76} fixbug\n\n\"last\" & keep\n";
         let url = "claude://code/new?folder=D%3A%5Cwork";
-        assert_eq!(super::desktop_prompt_url(url, short, path).unwrap(),
+        assert_eq!(super::desktop_prompt_url(url, short, path, 1_800).unwrap(),
             format!("{url}&q=%E5%90%88%E5%B9%B6%20fixbug%0A%0A%22last%22%20%26%20keep%0A"));
-        let long = super::desktop_prompt_url(url, &short.repeat(8_000), path).unwrap();
+        let long = super::desktop_prompt_url(url, &short.repeat(8_000), path, 1_800).unwrap();
         assert!(long.contains("a%20prompt.md"));
         assert!(long.len() <= 1_800);
-        assert!(super::desktop_prompt_url("cursor://file/work", short, path).is_none());
+        assert!(super::desktop_prompt_url("cursor://file/work", short, path, 1_800).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_codex_desktop_opens_a_draft_in_the_selected_checkout() {
+        use super::{agent_executable_command, agent_desktop_url, desktop_prompt_url, AgentLaunch, CODEX_DESKTOP_URL};
+        use std::path::Path;
+
+        let repo = Path::new(r"D:\My Git\工作树 & fix");
+        let file = Path::new(r"D:\My Git\合并任务.md");
+        let prompt = "Merge 合并\nKeep \"A\" & B.";
+        let url = agent_desktop_url(CODEX_DESKTOP_URL, repo).unwrap();
+        assert_eq!(url, "codex://threads/new?path=D%3A%5CMy%20Git%5C%E5%B7%A5%E4%BD%9C%E6%A0%91%20%26%20fix");
+        let draft = format!("{url}&prompt=Merge%20%E5%90%88%E5%B9%B6%0AKeep%20%22A%22%20%26%20B.");
+        assert_eq!(desktop_prompt_url(&url, prompt, file, 1_800), Some(draft.clone()));
+        for name in ["Codex.exe", "ChatGPT.exe"] {
+            let exe = Path::new(name);
+            let launch = AgentLaunch::default();
+            let (command, prefilled) = agent_executable_command(exe, repo, Some((prompt, file)), &launch).unwrap();
+            assert!(prefilled);
+            assert_eq!(command.get_current_dir(), Some(repo));
+            assert_eq!(command.get_args().collect::<Vec<_>>(), [std::ffi::OsStr::new(&draft)]);
+
+            let long = prompt.repeat(1_000);
+            let (command, prefilled) = agent_executable_command(exe, repo, Some((&long, file)), &launch).unwrap();
+            assert!(prefilled);
+            let arg = command.get_args().next().unwrap().to_str().unwrap();
+            assert_eq!(arg, format!("{url}&prompt={}", super::encode_bytes(&super::prompt_file_instruction(file), b"")));
+            assert_eq!(command.get_args().count(), 1);
+        }
+        assert!(!super::is_codex_desktop_executable(Path::new(r"D:\Codex\resources\codex.exe")));
     }
 
     #[cfg(windows)]
@@ -2427,7 +2536,7 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
             env: String::new(),
         };
         let native = TerminalCli {
-            id: "fixture".into(), name: "Fixture".into(),
+            id: "fixture".into(), name: "Fixture".into(), disabled: false,
             path: powershell.display().to_string(), launch: launch.clone(),
         };
         let short = "合并 fixbug\r\n\n保留字符串 \"value\" & %FIXTURE% ! \\ 最后一行\n";
@@ -2471,7 +2580,7 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
         fs::remove_file(file).unwrap();
 
         let desktop = AgentDesktop {
-            id: "fixture".into(), name: "Fixture".into(), url: String::new(),
+            id: "fixture".into(), name: "Fixture".into(), disabled: false, url: String::new(),
             path: powershell.display().to_string(), launch: launch.clone(),
         };
         let opened = super::open_agent_desktop(&desktop, &repo, &desktop.path, Some(&long)).unwrap();
@@ -2618,7 +2727,7 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
     fn agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol() {
         use super::{classify_agent_desktop, probe_files, probe_for, AgentDesktop, AgentEvidence};
         let app = |id: &str, url: &str| AgentDesktop {
-            id: id.into(), name: id.into(), url: url.into(), path: String::new(), launch: Default::default(),
+            id: id.into(), name: id.into(), disabled: false, url: url.into(), path: String::new(), launch: Default::default(),
         };
         let mut evidence = AgentEvidence::default();
         evidence.schemes.insert("claude".into(), String::new());
@@ -2650,7 +2759,7 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
 
     #[cfg(windows)]
     #[test]
-    fn windows_cursor_opens_the_repo_and_honors_explicit_prompt_args() {
+    fn windows_cursor_opens_an_ide_workspace_and_prefills_a_draft() {
         use super::{agent_executable_command, cursor_exe_from_cli_dir, cursor_protocol_executable, AgentDesktop, AgentLaunch};
         use std::{fs, path::Path};
 
@@ -2662,26 +2771,56 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
         fs::write(&exe, []).unwrap();
         assert_eq!(cursor_exe_from_cli_dir(&bin).as_ref(), Some(&exe));
         let app = AgentDesktop {
-            id: "cursor".into(), name: "Cursor".into(), url: "cursor://file/{path}".into(),
+            id: "cursor".into(), name: "Cursor".into(), disabled: false, url: "cursor://file/{path}".into(),
             path: String::new(), launch: AgentLaunch::default(),
         };
         assert_eq!(cursor_protocol_executable(&app, &exe.to_string_lossy()), Some(exe.as_path()));
 
         let repo = Path::new(r"D:\My Git\合并工作区");
         let file = Path::new(r"D:\My Git\prompt.md");
-        let prompt = Some(("你好", file));
-        let (command, prefilled) = agent_executable_command(&exe, repo, prompt, &app.launch).unwrap();
-        assert_eq!(command.get_program(), exe.as_os_str());
-        assert_eq!(command.get_current_dir(), Some(repo));
-        assert_eq!(command.get_args().collect::<Vec<_>>(), [repo.as_os_str()]);
+        let (command, prefilled) = agent_executable_command(&exe, repo, None, &app.launch).unwrap();
+        assert_eq!(command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
+            ["--classic", "--new-window", repo.to_str().unwrap()]);
         assert!(!prefilled);
+
+        let short = "你好\r\nKeep C++ &option=100% and %20";
+        let long = short.repeat(5_000);
+        let folder_args = AgentLaunch { args: "--new-window\n{path}".into(), ..AgentLaunch::default() };
+        for (text, expected, launch) in [
+            (short, short.to_string(), &app.launch),
+            (long.as_str(), super::prompt_file_instruction(file), &folder_args),
+        ] {
+            let (command, prefilled) = agent_executable_command(&exe, repo, Some((text, file)), launch).unwrap();
+            assert!(prefilled);
+            assert_eq!(command.get_program(), exe.as_os_str());
+            assert_eq!(command.get_current_dir(), Some(repo));
+            let args = command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
+            assert_eq!(&args[..3], ["--classic", "--open-url", "--"]);
+            assert_eq!(args.len(), 5);
+
+            let project = tauri::Url::parse(args[3]).unwrap();
+            assert_eq!(project.host_str(), Some("file"));
+            assert_eq!(project.query(), Some("windowId=_blank"));
+            let workspace = tauri::Url::parse(&format!("file://{}", project.path())).unwrap().to_file_path().unwrap();
+            let contents = fs::read_to_string(&workspace).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&contents).unwrap(), serde_json::json!({"folders": [{"path": repo}]}));
+
+            let draft = tauri::Url::parse(args[4]).unwrap();
+            assert_eq!(draft.host_str(), Some("anysphere.cursor-deeplink"));
+            assert_eq!(draft.path(), "/prompt");
+            let query = draft.query_pairs().collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(query["workspace"], workspace.file_stem().unwrap().to_str().unwrap());
+            assert_eq!(query["text"], super::encode_bytes(&expected, b""));
+            fs::remove_file(workspace).unwrap();
+        }
+
         let launch = AgentLaunch {
             args: "--new-window\n{path}\n--input={prompt}\n{promptFile}".into(),
             env: String::new(),
         };
-        let (command, prefilled) = agent_executable_command(&exe, repo, prompt, &launch).unwrap();
+        let (command, prefilled) = agent_executable_command(&exe, repo, Some(("你好", file)), &launch).unwrap();
         let args = command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!(args, ["--new-window", repo.to_str().unwrap(), "--input=你好", file.to_str().unwrap()]);
+        assert_eq!(args, ["--classic", "--new-window", repo.to_str().unwrap(), "--input=你好", file.to_str().unwrap()]);
         assert!(prefilled);
         fs::remove_dir_all(install).unwrap();
     }

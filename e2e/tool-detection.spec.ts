@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentDesktop, TerminalCli } from "../src/lib/status";
-import { pinLabSettings } from "./helpers";
+import { openLabScene, pinLabSettings } from "./helpers";
 
 const commonTools = [
   { name: "Beyond Compare", path: "c:/program files/beyond compare 4/BCompare.exe", diffArgs: '"{left}" "{right}"', mergeArgs: '"{ours}" "{theirs}" "{base}" "{working}"' },
@@ -317,6 +317,77 @@ for (const theme of themes) {
     await expect(submenu.getByRole("menuitem")).toHaveText([/打开终端|Open terminal/, "Codex CLI", "Codex CLI Work"]);
     await submenu.getByRole("menuitem", { name: "Codex CLI Work" }).click();
     await expect.poll(() => openedCli).toMatchObject({ name: "Codex CLI Work", path: "codex", args: "--profile\nsecond profile", env: cliEnv });
+  });
+}
+
+for (const theme of themes) {
+  test(`${theme.name}: Agent switches persist and hide only disabled profiles`, async ({ page }) => {
+    test.setTimeout(60_000);
+    await pinLabSettings(page, {
+      agentDesktops: [
+        { id: "cursor", name: "Cursor", url: "cursor://file/{path}" },
+        { id: "custom-desktop", name: "Cursor Work", url: "", path: "C:/lab/Cursor.exe" },
+      ],
+      agentDesktopFound: { cursor: "C:/lab/Cursor.exe", "custom-desktop": "C:/lab/Cursor.exe" },
+      terminalClis: [
+        { id: "codex", name: "Codex", path: "codex" },
+        { id: "custom-cli", name: "Codex Work", path: "codex" },
+      ],
+      terminalCliFound: { codex: "C:/lab/codex.exe", "custom-cli": "C:/lab/codex.exe" },
+    });
+    const appearance = { theme: theme.name, locale: theme.locale };
+    const prefs = page.locator('[data-dialog="prefs"]');
+    const cursorRow = prefs.locator('[data-agent="cursor"]');
+    const cliRow = prefs.locator('[data-cli="custom-cli"]');
+    const cursor = cursorRow.getByRole("switch");
+    const cli = cliRow.getByRole("switch");
+    const done = prefs.getByRole("button", { name: /^(完成|Done)$/ });
+    const project = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
+    const menu = page.locator('[data-layer="menu"]');
+    const submenu = page.locator('[data-layer="submenu"]');
+    const showSubmenu = async (name: RegExp) => {
+      await menu.getByRole("menuitem", { name }).press("ArrowRight");
+      return submenu.getByRole("menuitem");
+    };
+
+    await openTools(page, "diff", theme);
+    await expect(cursor).toBeChecked();
+    await expect(cli).toBeChecked();
+    await cursor.uncheck();
+    await cli.uncheck();
+    await done.click();
+    await expect(prefs).toHaveCount(0);
+
+    await openLabScene(page, "tab-copy-path", ".chrome-tabs", appearance);
+    await project.click({ button: "right" });
+    await expect(await showSubmenu(/^AgentGUI( ›)?$/)).toHaveText(["Cursor Work"]);
+    await page.keyboard.press("Escape");
+    await expect(await showSubmenu(/^(终端|Terminal)( ›)?$/)).toHaveText([/打开终端|Open terminal/, "Codex"]);
+
+    await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', appearance);
+    const aiMerge = page.locator('[data-dialog="aiMerge"]');
+    await aiMerge.getByRole("tab", { name: /Agent 桌面|Agent desktops/ }).click();
+    await expect(aiMerge.getByRole("radio")).toHaveCount(1);
+    await expect(aiMerge.getByRole("radio", { name: "Cursor Work" })).toBeChecked();
+    await aiMerge.getByRole("tab", { name: /终端 CLI|Terminal CLIs/ }).click();
+    await expect(aiMerge.getByRole("radio")).toHaveCount(1);
+    await expect(aiMerge.getByRole("radio", { name: "Codex", exact: true })).toBeChecked();
+
+    await openTools(page, "diff", theme);
+    await expect(cursor).not.toBeChecked();
+    await expect(cli).not.toBeChecked();
+    await expect(cursorRow.locator(".cli-location code")).toHaveText("C:/lab/Cursor.exe");
+    await expect(cliRow.locator(".cli-location code")).toHaveText("C:/lab/codex.exe");
+    await cursor.check();
+    await cli.check();
+    await done.click();
+    await expect(prefs).toHaveCount(0);
+
+    await openLabScene(page, "tab-copy-path", ".chrome-tabs", appearance);
+    await project.click({ button: "right" });
+    await expect(await showSubmenu(/^AgentGUI( ›)?$/)).toHaveText(["Cursor", "Cursor Work"]);
+    await page.keyboard.press("Escape");
+    await expect(await showSubmenu(/^(终端|Terminal)( ›)?$/)).toHaveText([/打开终端|Open terminal/, "Codex", "Codex Work"]);
   });
 }
 

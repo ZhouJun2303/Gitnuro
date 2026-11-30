@@ -6,6 +6,7 @@
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
   import { agentDesktopMenu } from "./agent-desktop";
+  import { availableAgents } from "./agent-profiles";
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
@@ -54,14 +55,13 @@
   function terminalMenu(path: string): MenuItem {
     const plain = { label: shell.tr("chrome.terminal"), disabled: shell.mode !== "live", run: () => openTerminal(path) };
     if (plain.disabled) return plain;
-    const found = shell.settings.terminalCliFound;
-    const installed = shell.settings.terminalClis.filter((cli) => found?.[cli.id]);
+    const installed = availableAgents(shell.settings.terminalClis, shell.settings.terminalCliFound);
     if (installed.length === 0) return plain;
     return {
       label: plain.label,
       children: [
         { label: shell.tr("shortcuts.terminal"), run: plain.run },
-        ...installed.map((cli) => ({ label: cli.name.trim() || cli.path.trim() || cli.id, run: () => openTerminal(path, cli) })),
+        ...installed.map(({ profile: cli }) => ({ label: cli.name.trim() || cli.path.trim() || cli.id, run: () => openTerminal(path, cli) })),
       ],
     };
   }

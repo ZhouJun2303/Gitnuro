@@ -1,4 +1,5 @@
 import type { AgentDesktop, Settings, TerminalCli } from "../status";
+import { availableAgents } from "./agent-profiles";
 
 export type AgentKind = "desktop" | "cli";
 
@@ -22,17 +23,13 @@ function readPreferences(key: string): AgentPickerPreferences {
   }
 }
 
-function detectedAgents(settings: Settings): Record<AgentKind, AgentOption[]> {
-  const desktop = settings.agentDesktops.flatMap<AgentOption>((profile) => {
-    const found = settings.agentDesktopFound?.[profile.id]?.trim();
-    const name = profile.name.trim() || profile.url.trim() || profile.id;
-    return found ? [{ kind: "desktop", profile, name, found }] : [];
-  });
-  const cli = settings.terminalClis.flatMap<AgentOption>((profile) => {
-    const found = settings.terminalCliFound?.[profile.id]?.trim();
-    const name = profile.name.trim() || profile.path.trim() || profile.id;
-    return found ? [{ kind: "cli", profile, name, found }] : [];
-  });
+function agentOptions(settings: Settings): Record<AgentKind, AgentOption[]> {
+  const desktop = availableAgents(settings.agentDesktops, settings.agentDesktopFound).map<AgentOption>(({ profile, found }) => ({
+    kind: "desktop", profile, found, name: profile.name.trim() || profile.url.trim() || profile.id,
+  }));
+  const cli = availableAgents(settings.terminalClis, settings.terminalCliFound).map<AgentOption>(({ profile, found }) => ({
+    kind: "cli", profile, found, name: profile.name.trim() || profile.path.trim() || profile.id,
+  }));
   return { desktop, cli };
 }
 
@@ -40,7 +37,7 @@ export class AgentPickerState {
   private readonly key: string;
   private preferences = $state.raw<AgentPickerPreferences>({});
 
-  options = $derived.by(() => detectedAgents(this.settings()));
+  options = $derived.by(() => agentOptions(this.settings()));
   tab = $derived.by(() => {
     if (this.preferences.tab) return this.preferences.tab;
     return this.options.desktop.length > 0 && this.options.cli.length === 0 ? "desktop" : "cli";

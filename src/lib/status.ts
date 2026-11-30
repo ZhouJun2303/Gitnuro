@@ -248,6 +248,7 @@ export type AgentLaunchOptions = {
 export type TerminalCli = AgentLaunchOptions & {
   id: string;
   name: string;
+  disabled?: boolean;
   /** A command on PATH or an absolute executable path. Empty launches `name`. */
   path: string;
 };
@@ -256,6 +257,7 @@ export type TerminalCli = AgentLaunchOptions & {
 export type AgentDesktop = AgentLaunchOptions & {
   id: string;
   name: string;
+  disabled?: boolean;
   url: string;
   /** Absolute launcher path, used in place of the URL when set. */
   path?: string;

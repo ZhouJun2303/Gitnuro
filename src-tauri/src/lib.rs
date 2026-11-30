@@ -623,6 +623,32 @@ fn linked_worktree_paths(paths: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
+async fn worktree_statuses(
+    path: Option<String>,
+) -> Result<std::collections::BTreeMap<String, bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(path)?;
+        ensure_worktree_lab_repo(&repo)?;
+        let common = awegit_git::worktree::common_dir(&repo).map_err(|error| error.to_string())?;
+        reads::shared(format!("worktree-status:{}", awegit_git::repo_key(&common)), || {
+            let rows = awegit_git::worktree::list(&repo).map_err(|error| error.to_string())?;
+            let statuses = rows.into_iter()
+                .filter(|row| !row.bare && !row.missing)
+                .filter_map(|row| {
+                    let path = Path::new(&row.path);
+                    lab::ensure_lab_path(path).ok()?;
+                    let dirty = awegit_git::worktree::is_dirty(path, &common).ok()?;
+                    Some((row.path, dirty))
+                })
+                .collect();
+            Ok(statuses)
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn worktree_details(path: Option<String>, target: String) -> Result<awegit_git::worktree::WorktreeDetails, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -1987,8 +2013,8 @@ $directory = (Get-Location).Path
         args: format!("-NoProfile\n-NonInteractive\n-ExecutionPolicy\nBypass\n-File\n{}", probe.display()),
         env: format!("TEST_AGENT_CAPTURE={}", capture.display()),
     };
-    let cli = tools::TerminalCli { id: "fixture".into(), name: "Fixture".into(), path: powershell.clone(), launch: launch.clone() };
-    let app = tools::AgentDesktop { id: "fixture".into(), name: "Fixture".into(), path: powershell.clone(), url: String::new(), launch };
+    let cli = tools::TerminalCli { id: "fixture".into(), name: "Fixture".into(), disabled: false, path: powershell.clone(), launch: launch.clone() };
+    let app = tools::AgentDesktop { id: "fixture".into(), name: "Fixture".into(), disabled: false, path: powershell.clone(), url: String::new(), launch };
 
     let directory = Some(repo.display().to_string());
     let prompt = Some("你好".into());
@@ -3072,9 +3098,8 @@ fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<Strin
         return awegit_git::launch_editor(&repo, &tool, &file, line).map_err(|error| error.to_string());
     }
     let full = repo.join(&file);
-    let spec = format!("{}:{line}", full.display());
-    for bin in ["cursor", "code"] {
-        if std::process::Command::new(bin).arg("-g").arg(&spec).spawn().is_ok() {
+    for editor in [r#"cursor -g "{file}:{line}""#, r#"code -g "{file}:{line}""#] {
+        if awegit_git::launch_editor(&repo, editor, &file, line).is_ok() {
             return Ok(());
         }
     }
@@ -3509,6 +3534,7 @@ pub fn run() {
             repository_refs,
             submodule_remote_status,
             linked_worktree_paths,
+            worktree_statuses,
             worktree_details,
             worktree_compare,
             worktree_prune_preview,

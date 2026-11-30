@@ -2368,6 +2368,31 @@ mod tests {
     }
 
     #[test]
+    fn agent_profile_switches_round_trip_without_losing_detection() {
+        let dir = TempSettings::new();
+        let mut settings = load_at(&dir.path).unwrap();
+        let desktop = &mut settings.agent_desktops[0];
+        let cli = &mut settings.terminal_clis[0];
+        assert!(!desktop.disabled && !cli.disabled);
+        desktop.disabled = true;
+        cli.disabled = true;
+        settings.agent_desktop_found = Some(BTreeMap::from([(desktop.id.clone(), "url:claude://".into())]));
+        settings.terminal_cli_found = Some(BTreeMap::from([(cli.id.clone(), "C:/bin/claude.cmd".into())]));
+
+        save_at(&dir.path, &settings).unwrap();
+        let mut loaded = load_at(&dir.path).unwrap();
+        assert!(loaded.agent_desktops[0].disabled && loaded.terminal_clis[0].disabled);
+        assert_eq!(loaded.agent_desktop_found, settings.agent_desktop_found);
+        assert_eq!(loaded.terminal_cli_found, settings.terminal_cli_found);
+
+        loaded.agent_desktops[0].disabled = false;
+        loaded.terminal_clis[0].disabled = false;
+        save_at(&dir.path, &loaded).unwrap();
+        let enabled = load_at(&dir.path).unwrap();
+        assert!(!enabled.agent_desktops[0].disabled && !enabled.terminal_clis[0].disabled);
+    }
+
+    #[test]
     fn settings_corrupt_file_without_a_backup_is_kept_and_defaults_are_written() {
         let dir = TempSettings::new();
         std::fs::write(&dir.path, b"[]").unwrap();

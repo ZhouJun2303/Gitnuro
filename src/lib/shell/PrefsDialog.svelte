@@ -130,6 +130,13 @@
   onblur={() => (shell.prefSliderDragging = false)}
  />
 
+{#snippet agentSwitch(name: string, disabled: boolean, update: (disabled: boolean) => void)}
+  <label class="cli-toggle">
+    <input type="checkbox" role="switch" aria-label={shell.tr("dialog.agentEnable", { name })} checked={!disabled} onchange={(event) => update(!event.currentTarget.checked)} />
+    <span>{shell.tr(disabled ? "dialog.agentDisabled" : "dialog.agentEnabled")}</span>
+  </label>
+{/snippet}
+
 {#snippet agentLocation(found: string)}
   <div class="cli-location">
     <span>{shell.tr(found.endsWith("://") ? "dialog.agentLaunchProtocol" : "dialog.agentLaunchResolvedPath")}</span>
@@ -865,6 +872,7 @@
                   <span class="cli-status" class:found={!!rawFound}>
                     {shell.tr(shell.settings.agentDesktopFound == null ? "dialog.agentDesktopUnchecked" : rawFound ? "dialog.agentDesktopFound" : "dialog.agentDesktopMissing")}
                   </span>
+                  {@render agentSwitch(app.name.trim() || app.id, app.disabled ?? false, (value) => shell.setAgentDesktopField(app.id, "disabled", value))}
                   <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeAgentDesktop(app.id)}>×</button>
                   {#if foundPath}{@render agentLocation(foundPath)}{/if}
                   <details class="cli-launch">
@@ -906,6 +914,7 @@
                   <span class="cli-status" class:found={!!foundPath}>
                     {shell.tr(shell.settings.terminalCliFound == null ? "dialog.terminalCliUnchecked" : foundPath ? "dialog.terminalCliFound" : "dialog.terminalCliMissing")}
                   </span>
+                  {@render agentSwitch(cli.name.trim() || cli.id, cli.disabled ?? false, (value) => shell.setTerminalCliField(cli.id, "disabled", value))}
                   <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeTerminalCli(cli.id)}>×</button>
                   {#if foundPath}{@render agentLocation(foundPath)}{/if}
                   <details class="cli-launch">

@@ -918,12 +918,6 @@
     border: 1px solid var(--line);
   }
 
-.conflict-agent-accept {
-    flex: none;
-    align-items: flex-start;
-    line-height: 1.45;
-  }
-
 .conflict-agent-launched {
     display: flex;
     flex-direction: column;

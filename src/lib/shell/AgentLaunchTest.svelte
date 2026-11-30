@@ -2,6 +2,7 @@
   import { onDestroy } from "svelte";
   import { invoke } from "../perf";
   import { getShell } from "./context";
+  import { availableAgents } from "./agent-profiles";
 
   let { path, disabled, testing = $bindable(false) }: {
     path: string;
@@ -12,12 +13,10 @@
   const shell = getShell();
   const prompt = "你好";
   const targets = $derived([
-    ...shell.settings.terminalClis.filter((cli) => shell.settings.terminalCliFound?.[cli.id]?.trim())
-      .map((cli) => ({ name: cli.name.trim() || cli.path.trim() || cli.id, cmd: "open_terminal", args: { cli } })),
-    ...shell.settings.agentDesktops.flatMap((app) => {
-      const found = shell.settings.agentDesktopFound?.[app.id]?.trim();
-      return found ? [{ name: app.name.trim() || app.url.trim() || app.id, cmd: "open_agent_desktop", args: { app, found } }] : [];
-    }),
+    ...availableAgents(shell.settings.terminalClis, shell.settings.terminalCliFound)
+      .map(({ profile: cli }) => ({ name: cli.name.trim() || cli.path.trim() || cli.id, cmd: "open_terminal", args: { cli } })),
+    ...availableAgents(shell.settings.agentDesktops, shell.settings.agentDesktopFound)
+      .map(({ profile: app, found }) => ({ name: app.name.trim() || app.url.trim() || app.id, cmd: "open_agent_desktop", args: { app, found } })),
   ]);
   let result = $state.raw<{ total: number; failures: string[]; pasteRequired: boolean } | null>(null);
   let closed = false;
