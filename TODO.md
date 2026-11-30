@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] Windows 下 Grok CLI 通过显式 `cmd.exe` 启动交互会话，Cursor.exe 启动时打开目标工作区，提示词通过剪贴板交接。Debug 版的 AI 合并和 AI 解决冲突支持用「你好」测试全部已检测到的 Agent。修复见本条所在提交 `fix: 修复 Grok 和 Cursor 启动并添加 Debug 测试按钮`。回归见 `windows_grok_cmd_preserves_positional_prompts`、`windows_cursor_opens_the_repo_and_honors_explicit_prompt_args` 和 `e2e/agent-launch-test.spec.ts`。
+
 - [x] AI 合并可切换中英文提示词，保留各选项的草稿及自定义模板。Windows 下 Codex 解决冲突时只收到一个提示词参数。修复见本条所在提交 `fix: 修复 Codex 冲突启动并支持切换 AI 合并提示词语言`。回归见 `windows_conflict_launch_passes_a_single_codex_prompt`、`e2e/ai-merge.spec.ts` 的提示词与启动用例及 `e2e/ai-agent-volume.spec.ts` 的 `AI merge handles 12,000 refs and holds launch for the full prompt`。
 
 - [x] 修复 Windows CLI 的多行提示词和桌面 EXE 的文件交接，超长任务通过完整的 Markdown 文件路径交给 Agent。压测并修复 AI 合并、AI 解决冲突的卡顿和紧凑窗口布局，以及滚动时的差异块操作。修复见本条所在提交 `fix: 修复 AI 提示词交接并优化大数据面板`。回归见 `windows_agent_launch_preserves_multiline_prompts`、`write_conflict_brief_works_when_awegit_is_a_file`、`e2e/ai-agent-volume.spec.ts` 及 `e2e/lab.spec.ts` 的 `floating hunk actions stay inside the pane while scrolling`。 [全量复验](dev-docs/ui-audit.md#2026-11-27-全量界面与-ai-交接复验对照-6481ebc7)。
@@ -14,7 +16,7 @@
 
 - [x] Agent 桌面和终端 CLI 可以为同一个程序保存多个启动条目，分别指定参数、接口地址环境变量和密钥引用。集成设置直接显示检测到的路径。实现见本条所在提交 `feat: 支持 Agent 独立启动配置并显示实际路径`。回归见 `desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments` 和 `e2e/tool-detection.spec.ts` 的 `independent agent profiles show actual paths and launch with their own settings`，覆盖三套主题。
 
-- [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider_and_prompt_file_for_grok` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。
+- [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。
 
 - [x] 变更栏在冲突时提供带动画的 AI 解决按钮和二级确认；按内容、增删、双方新增、重命名、二进制、子模块等类型派发任务；提示词写入仓库 Git 目录的 awegit/conflict-agent.md，再打开所选 CLI 或桌面程序。实现见本条所在提交 `feat: 分支菜单增加 AI 合并，冲突可交给 Agent 按类型解决`。回归见 `conflict_agent_plan_sorts_content_delete_add_and_binary`、`conflict_launch_keeps_the_prompt_out_of_the_shell` 及 `e2e/conflict-agent.spec.ts`，覆盖三套主题。
 

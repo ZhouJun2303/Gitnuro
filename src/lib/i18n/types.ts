@@ -686,6 +686,11 @@ export type Messages = {
     aiMergeRegenerate: string;
     aiMergeLoadingRules: string;
     aiMergeLaunch: string;
+    agentTest: string;
+    agentTesting: string;
+    agentTestHint: string;
+    agentTestResult: string;
+    agentTestPaste: string;
     aiMergeAgents: string;
     aiMergeClis: string;
     aiMergeNone: string;

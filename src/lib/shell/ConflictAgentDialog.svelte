@@ -5,6 +5,7 @@
   import { onVirtualScroll, windowSlice } from "../view";
   import { getShell } from "./context";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
+  import AgentLaunchTest from "./AgentLaunchTest.svelte";
   import { agentPromptUsesFile, splitAgentPrompt } from "./agent-prompt";
 
   type ConflictTask = {
@@ -52,6 +53,7 @@
 
   let loading = $state(true);
   let launching = $state(false);
+  let testingAgents = $state(false);
   let accepted = $state(false);
   let promptPages = $state.raw<string[]>([""]);
   let promptTouched = $state(false);
@@ -94,7 +96,7 @@
   });
   const chosen = $derived(agents.find((agent) => agentKey(agent) === selectedKey) ?? null);
   const context = $derived([operation, branch].filter(Boolean).join(" · "));
-  const canConfirm = $derived(!loading && tasks.length > 0 && accepted && !!chosen && !promptEmpty && !launching && !launched);
+  const canConfirm = $derived(!loading && tasks.length > 0 && accepted && !!chosen && !promptEmpty && !launching && !testingAgents && !launched);
 
   function agentKey(agent: AgentChoice) {
     return `${agent.kind}:${agent.id}`;
@@ -246,6 +248,7 @@
   </label>
   {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
   <div class="composer-row actions">
+    <AgentLaunchTest path={shell.repoPath() ?? ""} disabled={launching} bind:testing={testingAgents} />
     <button class="text-button" type="button" data-conflict-cancel onclick={() => (shell.dialog = null)}>{shell.tr("dialog.conflictAgentCancel")}</button>
     <button class="commit" type="button" data-conflict-confirm disabled={!canConfirm} onclick={() => void confirm()}>{shell.tr(launching ? "dialog.conflictAgentWorking" : "dialog.conflictAgentConfirm")}</button>
   </div>

@@ -331,6 +331,8 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 本地分支、远程分支和工作树的右键菜单可以 AI 合并。对话框的「提示词语言」可以切换中文和英文，模板及 `.fakeignore` 说明会随之切换。已配置的自定义模板仍为默认选项，当前对话框会保留各选项的编辑草稿。AI 合并与 AI 解决冲突都允许分段编辑长提示词，启动时把各段按顺序合成完整任务。约 4 KB 的内联参数预算包含提示词和启动参数。Windows 批处理包装器也可以通过文件接收多行提示词。AI 合并任务文件保存在系统临时目录，每次解决冲突的任务文件单独保存在当前工作树的 Git 目录。桌面 EXE 可通过启动参数或 `AWEGIT_PROMPT_FILE` 取得路径，剪贴板会复制短提示词或长文件的路径。三套主题回归使用 `pnpm test:ui -- --reuse e2e/ai-merge.spec.ts e2e/conflict-agent.spec.ts e2e/ai-agent-volume.spec.ts`。
 
+Windows 下 Grok CLI 通过显式 `cmd.exe /K` 启动交互会话，短单行提示词和任务书的读取指令都作为一个位置参数传入。Cursor.exe 打开工作区后可从剪贴板粘贴提示词或提示词文件路径。Debug 版的两个 AI 对话框各有「测试全部 Agent」按钮，用「你好」逐个调用已检测到的 CLI 和桌面应用，并列出启动失败的条目。界面回归用例在 `e2e/agent-launch-test.spec.ts`。
+
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。
 
 文件夹右键菜单在文件夹内文件全部被选中时，按整个选择范围显示数量，丢弃、删除和贮藏都作用于全部所选文件；只选中文件夹本身时仍只作用于该文件夹。验证：`pnpm test:ui -- --reuse e2e/lab.spec.ts --grep "folder menu counts"`。

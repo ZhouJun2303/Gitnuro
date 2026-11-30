@@ -20,6 +20,7 @@
   import { patchFiles } from "../patch-preview";
   import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergePromptLanguage, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
+  import AgentLaunchTest from "./AgentLaunchTest.svelte";
   import type { AiMergePromptLanguage } from "./types";
 
   const shell = getShell();
@@ -27,7 +28,8 @@
   const rebasePicked = $derived(new Set(shell.rebasePicked));
   const staleEntries = $derived(shell.staleNames.map((name) => ({ text: "", name })));
   const stalePicked = $derived(new Set(shell.stalePicked));
-  const loading = $derived(shell.dialogLoading !== null && shell.dialogLoading === shell.dialog);
+  let testingAgents = $state(false);
+  const loading = $derived((shell.dialogLoading !== null && shell.dialogLoading === shell.dialog) || (shell.dialog === "aiMerge" && testingAgents));
   const subjectError = $derived(shell.dialog === "reword" || (shell.dialog === "continue" && shell.editContinue) ? shell.commitSubjectError(shell.draft) : "");
   const messageBlockReason = $derived(subjectError || (shell.dialog === "continue" ? shell.continueBlockReason : ""));
   const patchTargets = $derived(shell.dialog === "patch" && !shell.patchFile ? patchFiles(shell.draft) : []);
@@ -1023,6 +1025,7 @@
           {#if state.rulesPending}<p class="empty" role="status">{shell.tr("dialog.aiMergeLoadingRules")}</p>{/if}
           {#if state.rulesError}<p class="dialog-error" role="alert">{state.rulesError}</p>{/if}
           <div class="composer-row actions">
+            <AgentLaunchTest path={state.directory} disabled={loading} bind:testing={testingAgents} />
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="text-button" type="button" disabled={loading || state.rulesPending} onclick={() => regenerateAiMergePrompt(shell)}>{shell.tr("dialog.aiMergeRegenerate")}</button>
             <button class="commit" type="submit" data-ai-merge-launch disabled={loading || !aiMergeCanLaunch(shell)}>{shell.tr("dialog.aiMergeLaunch")}</button>
