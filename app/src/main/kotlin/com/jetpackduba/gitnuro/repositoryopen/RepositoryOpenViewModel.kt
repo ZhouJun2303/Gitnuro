@@ -66,6 +66,7 @@ private const val MIN_TIME_IN_MS_TO_SHOW_LOAD = 500L
 
 private const val MIN_TIME_AFTER_GIT_OPERATION = 2000L
 private const val INCREMENTAL_COMMITS_LOAD = 500
+private const val MAX_DIFF_SCROLL_STATES = 100
 
 /**
  * How many commits are scanned before checking whether the current log search has been cancelled.
@@ -1142,6 +1143,33 @@ class RepositoryOpenViewModel @Inject constructor(
             0
         )
     )
+
+    private val diffScrollStates = mutableMapOf<String, LazyListState>()
+    private var lastDiffScrollKey: String? = null
+
+    init {
+        viewModelScope.launch {
+            diffSelected.collect { selected ->
+                val newKey = selected?.entries?.singleOrNull()?.filePath
+                val oldKey = lastDiffScrollKey
+
+                if (oldKey != null && oldKey != newKey) {
+                    diffScrollStates[oldKey] = lazyListState.value
+                }
+
+                if (newKey != null && newKey != oldKey) {
+                    lazyListState.value = diffScrollStates[newKey] ?: LazyListState(0, 0)
+                }
+
+                lastDiffScrollKey = newKey
+
+                while (diffScrollStates.size > MAX_DIFF_SCROLL_STATES) {
+                    val oldestKey = diffScrollStates.keys.firstOrNull() ?: break
+                    diffScrollStates.remove(oldestKey)
+                }
+            }
+        }
+    }
 
     private suspend fun loadDiff(
         diffType: DiffType,

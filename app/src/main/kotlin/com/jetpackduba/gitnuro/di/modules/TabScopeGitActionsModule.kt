@@ -200,6 +200,10 @@ interface TabScopeGitActionsModule {
 
     @Binds
     @TabScope
+    fun bindsGetCommitFullMessageGitAction(action: GetCommitFullMessageGitAction): IGetCommitFullMessageGitAction
+
+    @Binds
+    @TabScope
     fun bindsGetDiffContentGitAction(action: GetDiffContentGitAction): IGetDiffContentGitAction
 
     @Binds

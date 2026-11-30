@@ -193,6 +193,7 @@ private fun CommitChangesView(
 
         MessageAuthorFooter(
             commit,
+            commitChangesState.fullMessage,
             textScroll,
         )
     }
@@ -201,6 +202,7 @@ private fun CommitChangesView(
 @Composable
 private fun MessageAuthorFooter(
     commit: Commit,
+    fullMessage: String?,
     textScroll: ScrollState,
 ) {
     Column(
@@ -211,7 +213,8 @@ private fun MessageAuthorFooter(
     ) {
         SelectionContainer {
             Text(
-                text = commit.message,
+                // While the body is loading (or if it failed to load), the subject is shown instead.
+                text = fullMessage ?: commit.message,
                 style = MaterialTheme.typography.body1,
                 color = MaterialTheme.colors.onBackground,
                 modifier = Modifier

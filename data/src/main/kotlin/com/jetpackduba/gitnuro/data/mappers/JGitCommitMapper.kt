@@ -13,13 +13,18 @@ class JGitCommitMapper @Inject constructor(
 
     override fun toDomain(value: RevCommit): Commit {
         with (value) {
+            // Read the message once: it can be large and RevCommit decodes it on every call.
+            val rawMessage = fullMessage
+
             return Commit(
                 hash = name,
-                message = fullMessage,
+                // Only the subject is kept in memory. GetCommitFullMessageUseCase loads the rest on demand.
+                message = rawMessage.lineSequence().firstOrNull().orEmpty(),
                 committer = identityMapper.toDomain(committerIdent),
                 author = identityMapper.toDomain(authorIdent),
                 date = committerIdent.whenAsInstant.epochSecond,
                 parentsHashes = parents.map { it.name() },
+                isMessageComplete = !rawMessage.contains('\n'),
             )
         }
     }

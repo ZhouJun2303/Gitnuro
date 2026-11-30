@@ -18,4 +18,9 @@ data class CommitChangesState(
     val changesFiltered: List<DiffEntry> = emptyList(),
     val changesTree: List<TreeItem<DiffEntry>> = emptyList(),
     val changesTreeFiltered: List<TreeItem<DiffEntry>> = emptyList(),
+    /**
+     * Full message of [commit] once it has been loaded, or null while it is being loaded (or if it
+     * failed to load). When null, [commit.message] contains the subject.
+     */
+    val fullMessage: String? = null,
 )

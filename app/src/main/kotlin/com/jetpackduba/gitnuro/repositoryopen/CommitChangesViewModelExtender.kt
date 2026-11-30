@@ -14,6 +14,7 @@ import com.jetpackduba.gitnuro.domain.models.DiffType
 import com.jetpackduba.gitnuro.domain.models.ui.SelectedItem
 import com.jetpackduba.gitnuro.domain.repositories.CloseableView
 import com.jetpackduba.gitnuro.domain.usecases.GetCommitDiffEntriesUseCase
+import com.jetpackduba.gitnuro.domain.usecases.GetCommitFullMessageUseCase
 import com.jetpackduba.gitnuro.extensions.stateIn
 import com.jetpackduba.gitnuro.ui.tree_files.entriesToTreeEntry
 import dagger.assisted.Assisted
@@ -29,6 +30,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class CommitChangesViewModelExtender @AssistedInject constructor(
     private val getCommitDiffEntriesUseCase: GetCommitDiffEntriesUseCase,
+    private val getCommitFullMessageUseCase: GetCommitFullMessageUseCase,
     @Assisted private val viewModelScope: CoroutineScope,
     @Assisted private val showAsTree: StateFlow<Boolean>,
     @Assisted private val selectedItem: StateFlow<SelectedItem>,
@@ -103,18 +105,28 @@ class CommitChangesViewModelExtender @AssistedInject constructor(
         treeContractedDirectories: List<String>
     ) = channelFlow {
         if (item is SelectedItem.CommitBasedItem) {
+            val commit = item.commit
+            val fullMessage = if (commit.isMessageComplete) commit.message else null
+
             send(
                 CommitChangesState(
                     isLoading = false,
-                    commit = item.commit,
+                    commit = commit,
                     showAsTree = showAsTree,
                     showSearch = false,
                     searchFilter = TextFieldValue(""),
-                    changes = lastLoadedCommitsChanges.value
+                    changes = lastLoadedCommitsChanges.value,
+                    fullMessage = fullMessage,
                 )
             )
 
-            val changesResultDeferred = async { getCommitDiffEntriesUseCase(item.commit) }
+            val changesResultDeferred = async { getCommitDiffEntriesUseCase(commit) }
+            // The log only keeps the subject, so the body is fetched in parallel with the diff.
+            val fullMessageDeferred = if (commit.isMessageComplete) {
+                null
+            } else {
+                async { getCommitFullMessageUseCase(commit.hash).okOrNull() }
+            }
 
             val loadingJob = launch {
                 delay(150.milliseconds)
@@ -123,23 +135,26 @@ class CommitChangesViewModelExtender @AssistedInject constructor(
                     send(
                         CommitChangesState(
                             isLoading = true,
-                            commit = item.commit,
+                            commit = commit,
                             showAsTree = showAsTree,
                             showSearch = false,
                             searchFilter = TextFieldValue(""),
+                            fullMessage = fullMessage,
                         )
                     )
                 }
             }
 
             val changesResult: Either<List<DiffEntry>, AppError> = changesResultDeferred.await()
+            // A failed message load falls back to the subject, which is already in commit.message.
+            val resolvedFullMessage = fullMessage ?: fullMessageDeferred?.await()
             loadingJob.cancel()
 
             val error = changesResult.errOrNull()
             val changes = changesResult.okOrNull()
 
             val state = CommitChangesState(
-                commit = item.commit,
+                commit = commit,
                 changes = changes.orEmpty(),
                 changesTree = entriesToTreeEntry(
                     showAsTree = showAsTree, changes.orEmpty(), treeContractedDirectories
@@ -150,6 +165,7 @@ class CommitChangesViewModelExtender @AssistedInject constructor(
                 treeContractedDirectories = treeContractedDirectories,
                 error = error,
                 isLoading = false,
+                fullMessage = resolvedFullMessage,
             )
 
             send(state)

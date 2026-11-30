@@ -7,6 +7,7 @@ import com.jetpackduba.gitnuro.common.OS
 import com.jetpackduba.gitnuro.common.currentOs
 import com.jetpackduba.gitnuro.common.extensions.nullIf
 import com.jetpackduba.gitnuro.domain.errors.Either
+import com.jetpackduba.gitnuro.domain.errors.okOrNull
 import com.jetpackduba.gitnuro.domain.models.*
 import com.jetpackduba.gitnuro.domain.repositories.CloseableView
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryDataRepository
@@ -49,6 +50,7 @@ class StatusViewModelExtender @AssistedInject constructor(
     private val stageByDirectoryUseCase: StageByDirectoryUseCase,
     private val unstageByDirectoryUseCase: UnstageByDirectoryUseCase,
     private val persistCommitMessageUseCase: PersistCommitMessageUseCase,
+    private val getCommitFullMessageUseCase: GetCommitFullMessageUseCase,
     private val repositoryDataRepository: RepositoryDataRepository,
     @Assisted private val viewModelScope: CoroutineScope,
     @Assisted private val showAsTree: Flow<Boolean>,
@@ -140,15 +142,25 @@ class StatusViewModelExtender @AssistedInject constructor(
 
     // When false, disable "amend previous commit"
     // TODO This should be improved in case it's a dangling branch, shouldn't happen often but could be a thing
-    val previousCommitMessage = combine(
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val previousCommitMessage: Flow<String?> = combine(
         repositoryDataRepository.currentBranch.toUiDataState(),
         repositoryDataRepository.log.toUiDataState(),
     ) { branchState, log ->
         val branch = branchState.data ?: return@combine null
 
         val commits = log.data ?: GraphCommits()
-        commits[branch.hash]?.message
+        commits[branch.hash]?.commit
     }
+        .mapLatest { commit ->
+            when {
+                commit == null -> null
+                commit.isMessageComplete -> commit.message
+                // The log only keeps the subject, so the body is loaded here when amend needs it.
+                // A failed load falls back to the subject.
+                else -> getCommitFullMessageUseCase(commit.hash).okOrNull() ?: commit.message
+            }
+        }
 
     val committerDataRequestState: StateFlow<CommitterDataRequestState>
         field = MutableStateFlow<CommitterDataRequestState>(CommitterDataRequestState.None)
@@ -600,18 +612,54 @@ class StatusViewModelExtender @AssistedInject constructor(
     private fun resolveConflict(statusEntry: StatusEntry, resolution: ConflictResolution) =
         resolveConflictUseCase(statusEntry.filePath, resolution)
 
+    private var pendingPreviousMessageFillJob: Job? = null
+
     fun amend(isAmend: Boolean) {
         this.isAmend.value = isAmend
 
-        if (this.commitMessage.value.text.isEmpty()) {
-            val previousCommitMessage = this.statusState.value.previousCommitMessage.orEmpty()
+        if (!isAmend) {
+            pendingPreviousMessageFillJob?.cancel()
+        }
 
-            updateCommitMessage(TextFieldValue(previousCommitMessage, selection = TextRange(previousCommitMessage.count())))
+        if (this.commitMessage.value.text.isEmpty()) {
+            val previousCommitMessage = this.statusState.value.previousCommitMessage
+
+            if (previousCommitMessage != null) {
+                updateCommitMessage(TextFieldValue(previousCommitMessage, selection = TextRange(previousCommitMessage.count())))
+            } else if (isAmend) {
+                // The body may still be loading, so fill the input once it arrives.
+                fillPreviousCommitMessageWhenLoaded()
+            }
         }
     }
 
     fun amendRebaseInteractive(isAmend: Boolean) {
         isAmendRebaseInteractive.value = isAmend
+
+        if (!isAmend) {
+            pendingPreviousMessageFillJob?.cancel()
+        } else if (commitMessage.value.text.isEmpty()) {
+            fillPreviousCommitMessageWhenLoaded()
+        }
+    }
+
+    /**
+     * When amending, the previous commit message may not be loaded yet because the log only keeps
+     * the subject. Fill the message input as soon as the full message arrives, but never overwrite
+     * anything the user typed while waiting.
+     */
+    private fun fillPreviousCommitMessageWhenLoaded() {
+        pendingPreviousMessageFillJob?.cancel()
+        pendingPreviousMessageFillJob = viewModelScope.launch {
+            val previousMessage = statusState
+                .firstOrNull { it.previousCommitMessage != null }
+                ?.previousCommitMessage
+                ?: return@launch
+
+            if (commitMessage.value.text.isEmpty()) {
+                updateCommitMessage(TextFieldValue(previousMessage, selection = TextRange(previousMessage.count())))
+            }
+        }
     }
 
     fun commit(message: String) = viewModelScope.launch {
