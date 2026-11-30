@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] Windows 删除工作树时，Git 遇到长路径可能移除登记并留下磁盘文件。删除前的检查和删除命令均临时启用 Git 长路径支持。修复见本条所在提交 `fix: 修复 Windows 工作树长路径删除`。回归见 `worktree_remove_reviews_and_deletes_windows_long_paths` 及 `e2e/worktrees.spec.ts` 的三主题删除用例。
+
 - [x] 「高级 → 配置文件」可复制完整路径。侧栏用对号和粗体标出当前本地分支的远程上游，切换分支时同步更新。实现见本条所在提交 `feat: 支持复制配置路径并突出当前上游分支`。回归见 `e2e/preferences.spec.ts` 的 `settings file card copies the full path` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
 
 - [x] 工作树侧栏和管理窗口的右键「终端」菜单列出默认终端及已启用且检测到的 CLI，从所选工作树目录启动。实现见本条所在提交 `feat: 为工作树右键补上终端二级菜单`。回归见 `e2e/worktrees.spec.ts` 的 `worktree terminal menu launches in the selected checkout`，覆盖三套主题。

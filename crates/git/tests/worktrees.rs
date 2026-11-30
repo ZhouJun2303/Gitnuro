@@ -460,6 +460,63 @@ fn worktree_remove_reports_a_branch_deletion_failure() {
     repo.git(&["show-ref", "--verify", "refs/heads/topic"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn worktree_remove_reviews_and_deletes_windows_long_paths() {
+    let repo = repository();
+    let relative = format!(
+        "{}/{}/{}/tracked.txt",
+        "a".repeat(100),
+        "b".repeat(100),
+        "c".repeat(100)
+    );
+    let original = repo.path.join(&relative);
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(&original, "original\n").unwrap();
+    repo.git(&["-c", "core.longpaths=true", "add", "--", &relative]);
+    repo.git(&["commit", "-m", "track a Windows long path"]);
+    repo.git(&[
+        "-c", "core.longpaths=true", "worktree", "add", "-b", "topic", "checkout",
+    ]);
+    repo.git(&["config", "--local", "core.longpaths", "false"]);
+
+    let checkout = repo.path.join("checkout");
+    let tracked = checkout.join(&relative);
+    fs::write(&tracked, "local edit\n").unwrap();
+    let remove = |expected| {
+        perform(
+            &repo.path,
+            Mutation::RemoveWorktree {
+                path: "checkout".into(),
+                force: false,
+                expected: Some(expected),
+                delete_branch: None,
+            },
+        )
+    };
+    let review = worktree::details(&repo.path, "checkout").unwrap();
+    assert_eq!(review.change_count, 1);
+    assert_eq!(review.changes[0].code, " M");
+    assert_eq!(review.changes[0].path, relative);
+    assert!(remove(review.stamp).is_err());
+    assert_eq!(fs::read_to_string(&tracked).unwrap(), "local edit\n");
+
+    repo.git(&[
+        "-c", "core.longpaths=true", "-C", "checkout", "restore", "--", &relative,
+    ]);
+    let review = worktree::details(&repo.path, "checkout").unwrap();
+    assert_eq!(review.change_count, 0);
+    remove(review.stamp).unwrap();
+    assert!(!checkout.exists());
+    assert_eq!(worktree::list(&repo.path).unwrap().len(), 1);
+    assert_eq!(fs::read_to_string(original).unwrap(), "original\n");
+    repo.git(&["show-ref", "--verify", "refs/heads/topic"]);
+    assert_eq!(
+        repo.output(&["config", "--local", "--get", "core.longpaths"]).trim(),
+        "false"
+    );
+}
+
 #[test]
 fn worktree_lock_move_repair_and_protected_prune() {
     let repo = repository();

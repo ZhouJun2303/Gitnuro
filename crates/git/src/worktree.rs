@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read};
 use crate::{Error, InProgress};
 
+#[cfg(windows)]
+const LONG_PATHS_CONFIG: &str = "core.longpaths=true";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeRow {
@@ -519,6 +522,11 @@ fn removal_details(
             run_env(
                 root,
                 &[
+                    // Review the same long paths that worktree remove can delete.
+                    #[cfg(windows)]
+                    "-c",
+                    #[cfg(windows)]
+                    LONG_PATHS_CONFIG,
                     "status",
                     "--porcelain=v1",
                     "-z",
@@ -702,7 +710,15 @@ pub(crate) fn remove(
     }) {
         return Err(Error::Git("The branch is checked out in another worktree. Clear the branch deletion checkbox to proceed. / 分支已在其他工作树检出，请取消勾选同时删除分支。".into()));
     }
-    let mut args = vec!["worktree", "remove"];
+    // Git can unregister the worktree even when recursive deletion hits a long path.
+    let mut args = vec![
+        #[cfg(windows)]
+        "-c",
+        #[cfg(windows)]
+        LONG_PATHS_CONFIG,
+        "worktree",
+        "remove",
+    ];
     if force {
         args.push("--force");
     }
