@@ -563,7 +563,7 @@ pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
     }
     validate_diff(args)?;
     if let Some(expected) = args.get("__expectedConflict") {
-        let report = super::conflict_sides(arg(args, "path")?, arg(expected, "file")?)?;
+        let report = super::read_conflict_sides(arg(args, "path")?, arg(expected, "file")?, None)?;
         if expected.get("version").and_then(Value::as_str) != Some(report.version.as_str()) {
             return Err("Conflict content changed outside this editor. Reload before saving. / 冲突文件已在外部改变，请重新加载后保存。".into());
         }
@@ -1060,7 +1060,7 @@ mod tests {
     fn stale_conflict_editor_cannot_overwrite_an_external_file_edit() {
         let repo = Repo::new(); let file = repo.0.join("file.txt");
         std::fs::write(&file, "original\n").unwrap();
-        let sides = super::super::conflict_sides(Some(repo.0.to_string_lossy().into()), "file.txt".into()).unwrap();
+        let sides = super::super::read_conflict_sides(Some(repo.0.to_string_lossy().into()), "file.txt".into(), None).unwrap();
         std::fs::write(&file, "external\n").unwrap();
         let args = json!({ "path": repo.0, "request": { "action": "resolve", "file": "file.txt", "side": "text", "text": "from stale editor" },
             "__expectedConflict": { "file": "file.txt", "version": sides.version } });

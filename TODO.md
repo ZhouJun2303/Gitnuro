@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 内置文本合并对照 Fork 增加上下分栏和三列布局、逐行及整块选择、冲突总览和就地编辑。三栏按 Git 合并段同步滚动，长文件只挂载视口附近的行。实现见本条所在提交 `feat: 按 Fork 重做内置文本合并面板`。回归见 `combined merge context preserves branch line numbers and automatic changes`、`merge layouts support line picks, resizing and edited drafts` 及 `one huge merge hunk stays virtual while scrolling, selecting and previewing`。
+
 - [x] 工作树侧栏显示当前检出、文件改动、进行中的操作和提交纳入状态。以主工作树的 HEAD 为基准，区分同一提交、已合并、全部或部分拣选和待纳入数量。只扫描可见的关联工作树，复用当前检出的文件状态，按提交对缓存比较结果。分歧超过 256 个提交时保留祖先判定，等效补丁显示待核验。实现见本条所在提交 `feat: 丰富工作树状态并按需刷新`。回归见 `worktree_checkout_status_separates_changes_conflicts_and_operation`、`worktree_integration_distinguishes_picked_patches_from_reachable_commits` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar` 用例。
 
 - [x] 提交图按 Fork 绘制泳道交叉、汇合与合并节点，默认展开。支持单个和批量折叠，长历史按帧续算并复用已布局的行。实现见本条所在提交 `feat: 按 Fork 绘制提交图并默认展开合并`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph` 和 `history fold` 用例，覆盖三套主题。

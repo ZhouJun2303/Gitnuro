@@ -2602,15 +2602,44 @@ struct ConflictSidesReport {
     #[serde(flatten)]
     sides: awegit_git::ConflictSides,
     version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combined: Option<String>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ConflictLayout {
+    Auto,
+    Full,
 }
 
 #[tauri::command]
-fn conflict_sides(path: Option<String>, file: String) -> Result<ConflictSidesReport, String> {
+async fn conflict_sides(path: Option<String>, file: String, layout: Option<ConflictLayout>) -> Result<ConflictSidesReport, String> {
+    tauri::async_runtime::spawn_blocking(move || read_conflict_sides(path, file, layout))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn read_conflict_sides(path: Option<String>, file: String, layout: Option<ConflictLayout>) -> Result<ConflictSidesReport, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_file_writes(&repo);
     let sides = awegit_git::conflict_sides(&repo, &file).map_err(|error| error.to_string())?;
     let version = tasks::content_version(&sides);
-    Ok(ConflictSidesReport { sides, version })
+    let combined = if let Some(layout) = layout {
+        let (bytes, lines) = match layout {
+            ConflictLayout::Auto => (200_000, 8_000),
+            ConflictLayout::Full => (8_000_000, 200_000),
+        };
+        if [&sides.base, &sides.ours, &sides.theirs, &sides.working].into_iter().all(|text| {
+            text.len() <= bytes && text.as_bytes().iter().filter(|&&byte| byte == b'\n').take(lines).count() < lines
+        }) {
+            awegit_git::conflict_combined_diff(&repo, &file).ok().flatten()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(ConflictSidesReport { sides, version, combined })
 }
 
 #[tauri::command]
