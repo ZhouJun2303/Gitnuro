@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] `publish.bat` 新增第 9 项本机快速试用：用 `profile local`（release 优化级别、无 fat LTO、增量编译）构建 `target\local\awegit.exe`，跳过 MSI/NSIS 打包和 WebView2 引导程序，直接替换本机安装的 exe；第 8 项保持完整打包。改界面或少量 Rust 后重编约 45–52 秒（首次约 3 分 30 秒），原先 release 重编仅 cargo 就要 6 分 39 秒、打包再加 101 秒。实现见本条所在提交 `perf: 新增本机快速试用构建`。验证：`package-windows.ps1 -Local` 构建成功且 `cargo:dev=false`；本机替换因 AweGit 正在运行未执行。
+
 - [x] Windows 删除工作树时，Git 遇到长路径可能移除登记并留下磁盘文件。删除前的检查和删除命令均临时启用 Git 长路径支持。修复见本条所在提交 `fix: 修复 Windows 工作树长路径删除`。回归见 `worktree_remove_reviews_and_deletes_windows_long_paths` 及 `e2e/worktrees.spec.ts` 的三主题删除用例。
 
 - [x] 「高级 → 配置文件」可复制完整路径。侧栏用对号和粗体标出当前本地分支的远程上游，切换分支时同步更新。实现见本条所在提交 `feat: 支持复制配置路径并突出当前上游分支`。回归见 `e2e/preferences.spec.ts` 的 `settings file card copies the full path` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。

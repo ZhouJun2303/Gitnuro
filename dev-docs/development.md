@@ -71,6 +71,7 @@ macOS 使用系统 Git 和系统上的 `cargo`，不需要上面的 PATH。
 | 打 Windows 安装包 | `pnpm package:windows` | `target\release\bundle` 下的 exe 和 msi |
 | 发布到 GitHub | `publish.bat` | 选择版本号，打包并上传到 Release |
 | 本机试用新构建 | `publish.bat` 第 8 项 | 不改版本号，打包后替换本机安装 |
+| 快速试用新构建 | `publish.bat` 第 9 项 | 不改版本号，跳过安装器，编好 exe 直接替换本机安装 |
 | 打 macOS 安装包 | `pnpm package:mac` | 只能在 Mac 上运行，产物在 `target/release/bundle` |
 
 `pnpm start` 就是 `pnpm tauri dev`。`pnpm test` 跑 `scripts/test-all.mjs`，依次执行 `cargo test -p awegit-git` 和 `cargo test -p awegit --lib`，都加 `--test-threads=1`。
@@ -362,6 +363,8 @@ node scripts/release-notes.mjs generate --tool codex --version 2.0.11 --md notes
 ```
 
 先在本机试用时选第 8 项：不改版本号、不上传，打包后用安装包静默替换本机已安装的 AweGit，保留原来的安装目录和卸载项。替换后用构建标记核对本机文件和刚打包的包是否一致，标记也显示在关于面板。本机没有安装、或不是用 NSIS 安装包装的，就只留下安装包。这个模式不要求工作区干净。试完没问题，再按正常流程发布。
+
+只想快速看效果时选第 9 项：同样不改版本号、不上传，但跳过 MSI/NSIS 打包和 WebView2 引导程序。它先 `pnpm build` 生成前端，再用 `cargo build --profile local` 编译 `target\local\awegit.exe`，然后把这个 exe 复制进本机已安装的 AweGit 目录，保留安装目录和卸载项；本机安装缺少 MinGit 时一并复制。`profile local` 沿用 release 的优化级别，但关掉 fat LTO、改用 16 个 codegen 单元并开启增量编译，日常改界面或少量 Rust 后重编约 45 秒，首次构建约 3 分半。本机没有安装、或不是用 NSIS 安装包装的，就只留下这个 exe。这个模式不要求工作区干净。
 
 在 `feat/dev` 上发布时，脚本会先提交版本号并推送开发分支到 `origin`，再切到 `release` 合并这个分支，打包上传后回到 `feat/dev`，避免版本号提交只留在本地。开发分支推送失败会在切换分支和打包前停止。从其他分支发布也走同一条合并路径。工作区要是干净的，并且 `gh` 已经登录。只打包或替换本机安装的模式不推送分支。
 

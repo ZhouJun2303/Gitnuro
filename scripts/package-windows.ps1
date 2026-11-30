@@ -1,5 +1,8 @@
 # Build a Windows installer with pinned MinGit beside the app.
 # Official Git for Windows only. This does not copy another app's Git.
+# -Local builds target\local\awegit.exe with the fast local profile instead,
+# for publish.bat item 9.
+param([switch]$Local)
 
 $ErrorActionPreference = "Stop"
 $version = "2.56.0"
@@ -85,6 +88,26 @@ Write-Host "cargo: $(Join-Path $cargoBin 'cargo.exe')"
 $rustc = Join-Path $cargoBin "rustc.exe"
 if (Test-Path $rustc) { Write-Host "rustc: $rustc" }
 if ($gccBin) { Write-Host "gcc: $(Join-Path $gccBin 'gcc.exe')" } else { Write-Host "gcc: (未加入 PATH)" }
+
+# publish.bat item 9 only replaces the installed exe, so the installer,
+# WebView2 bootstrapper, and MSI/NSIS bundling are not needed.
+Set-Location $root
+if ($Local) {
+    Write-Host "本地快速构建：前端 + profile local（不打包安装器）"
+    pnpm build
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "前端构建失败"
+        exit 1
+    }
+    & (Join-Path $cargoBin "cargo.exe") build -p awegit --bin awegit --profile local --features tauri/custom-protocol
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "编译失败"
+        exit 1
+    }
+    Write-Host "本地构建输出：$(Join-Path $root 'target\local\awegit.exe')"
+    exit 0
+}
+
 # Tauri embeds this bootstrapper for webviewInstallMode embedBootstrapper.
 # Its own downloader often stops halfway on the Microsoft redirect and reports
 # "io: unexpected end of file". A complete file in the cache is reused as-is.
