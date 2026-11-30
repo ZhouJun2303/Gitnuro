@@ -36,6 +36,7 @@ class StatusViewModelExtender @AssistedInject constructor(
     private val unstageAllUseCase: StatusUnstageAllUseCase,
     private val discardEntriesUseCase: DiscardEntriesUseCase,
     private val deleteFileUseCase: DeleteFileUseCase,
+    private val resolveConflictUseCase: ResolveConflictUseCase,
     private val resetRepositoryStateUseCase: ResetRepositoryStateUseCase,
     private val abortRebaseUseCase: AbortRebaseUseCase,
     private val continueRebaseUseCase: ContinueRebaseUseCase,
@@ -274,6 +275,7 @@ class StatusViewModelExtender @AssistedInject constructor(
         }
 
         is StatusAction.Delete -> deleteFile(action.statusEntry)
+        is StatusAction.ResolveConflict -> resolveConflict(action.statusEntry, action.resolution)
         is StatusAction.DirectoryAction -> when (action.entryType) {
             EntryType.STAGED -> unstageByDirectory(action.path)
             EntryType.UNSTAGED -> stageByDirectory(action.path)
@@ -594,6 +596,9 @@ class StatusViewModelExtender @AssistedInject constructor(
     private fun resetRepoState() = resetRepositoryStateUseCase()
 
     private fun deleteFile(statusEntry: StatusEntry) = deleteFileUseCase(statusEntry.filePath)
+
+    private fun resolveConflict(statusEntry: StatusEntry, resolution: ConflictResolution) =
+        resolveConflictUseCase(statusEntry.filePath, resolution)
 
     fun amend(isAmend: Boolean) {
         this.isAmend.value = isAmend

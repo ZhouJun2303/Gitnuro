@@ -22,39 +22,47 @@ class GetDiffContentGitAction @Inject constructor(
         diffEntry: DiffEntry,
         oldTreeIterator: AbstractTreeIterator?,
         newTreeIterator: AbstractTreeIterator?,
+        forceLoadLargeDiff: Boolean,
     ): DiffContent {
-        val outputStream = ByteArrayOutputStream() // Dummy output stream used for the diff formatter
-        outputStream.use {
-            val diffFormatter = DiffFormatter(outputStream).apply {
-                setRepository(repository)
-                pathFilter = PathFilter.create(diffEntry.filePath)
-            }
+        // DiffFormatter requires an output stream, but toFileHeader does not write the patch to it.
+        val outputStream = ByteArrayOutputStream()
+
+        val fileHeader = DiffFormatter(outputStream).use { diffFormatter ->
+            diffFormatter.setRepository(repository)
+            diffFormatter.pathFilter = PathFilter.create(diffEntry.filePath)
 
             if (oldTreeIterator != null && newTreeIterator != null) {
+                // Required even though the returned DiffEntry list is not used: DiffFormatter.setRepository()
+                // only configures a reader-based ContentSource.Pair, so open() of a working-tree entry would
+                // resolve the "new" side against the object database instead of the file system. scan() is the
+                // only public API that installs a ContentSource backed by the WorkingTreeIterator (see
+                // DiffFormatter.source(AbstractTreeIterator) and toFileHeader(DiffEntry)).
                 diffFormatter.scan(oldTreeIterator, newTreeIterator)
             }
 
-            val fileHeader = diffFormatter.toFileHeader(diffEntry)
-
-            val rawOld = rawFileManager.getRawContent(
-                repository,
-                DiffEntry.Side.OLD,
-                diffEntry,
-                oldTreeIterator,
-                newTreeIterator
-            )
-            val rawNew = rawFileManager.getRawContent(
-                repository,
-                DiffEntry.Side.NEW,
-                diffEntry,
-                oldTreeIterator,
-                newTreeIterator
-            )
-
-            if (rawOld == EntryContent.InvalidObjectBlob || rawNew == EntryContent.InvalidObjectBlob)
-                throw InvalidObjectException("Invalid object in diff format")
-
-            return DiffContent(fileHeader, rawOld, rawNew)
+            diffFormatter.toFileHeader(diffEntry)
         }
+
+        val rawOld = rawFileManager.getRawContent(
+            repository,
+            DiffEntry.Side.OLD,
+            diffEntry,
+            oldTreeIterator,
+            newTreeIterator,
+            forceLoadLargeDiff,
+        )
+        val rawNew = rawFileManager.getRawContent(
+            repository,
+            DiffEntry.Side.NEW,
+            diffEntry,
+            oldTreeIterator,
+            newTreeIterator,
+            forceLoadLargeDiff,
+        )
+
+        if (rawOld == EntryContent.InvalidObjectBlob || rawNew == EntryContent.InvalidObjectBlob)
+            throw InvalidObjectException("Invalid object in diff format")
+
+        return DiffContent(fileHeader, rawOld, rawNew)
     }
 }

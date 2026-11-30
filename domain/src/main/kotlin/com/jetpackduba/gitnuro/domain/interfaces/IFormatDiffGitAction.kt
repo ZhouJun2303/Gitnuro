@@ -11,5 +11,6 @@ interface IFormatDiffGitAction {
         repositoryPath: String,
         diffType: DiffType,
         isDisplayFullFile: Boolean,
+        forceLoadLargeDiff: Boolean = false,
     ): Either<DiffResult, GitError>
 }

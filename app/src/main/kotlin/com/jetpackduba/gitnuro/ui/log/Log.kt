@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.jetpackduba.gitnuro.app.generated.resources.*
 import com.jetpackduba.gitnuro.common.printLog
@@ -64,6 +65,7 @@ import com.jetpackduba.gitnuro.ui.components.tooltip.InstantTooltip
 import com.jetpackduba.gitnuro.ui.components.tooltip.InstantTooltipPosition
 import com.jetpackduba.gitnuro.ui.context_menu.*
 import com.jetpackduba.gitnuro.ui.resizePointerIconEast
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.eclipse.jgit.lib.Constants
@@ -387,6 +389,11 @@ fun SearchFilter(
 
     LaunchedEffect(Unit) {
         textFieldFocusRequester.requestFocus()
+
+        // Ctrl/Cmd+F while the search box is already visible should focus it again
+        logViewModel.logSearchFocusRequest.collect {
+            textFieldFocusRequester.requestFocus()
+        }
     }
 
     Row(
@@ -415,9 +422,27 @@ fun SearchFilter(
                 .onPreviewKeyEvent { keyEvent ->
                     when {
                         keyEvent.matchesBinding(KeybindingOption.SIMPLE_ACCEPT) -> {
-                            scope.launch {
-                                logViewModel.selectNextFilterCommit()
-                            }
+                            logViewModel.goToNextSearchResult()
+                            true
+                        }
+
+                        keyEvent.matchesBinding(KeybindingOption.SEARCH_NEXT) -> {
+                            logViewModel.goToNextSearchResult()
+                            true
+                        }
+
+                        keyEvent.matchesBinding(KeybindingOption.SEARCH_PREVIOUS) -> {
+                            logViewModel.goToPreviousSearchResult()
+                            true
+                        }
+
+                        keyEvent.matchesBinding(KeybindingOption.SEARCH) -> {
+                            textFieldFocusRequester.requestFocus()
+                            true
+                        }
+
+                        keyEvent.matchesBinding(KeybindingOption.EXIT) -> {
+                            logViewModel.closeSearch()
                             true
                         }
 
@@ -558,7 +583,7 @@ fun CommitsList(
                     UncommittedChangesGraphNode(
                         hasPreviousCommits = commitList.commits.isNotEmpty(),
                         isSelected = selectedItem is SelectedItem.UncommittedChanges,
-                        modifier = Modifier.offset(-horizontalScrollState.value.dp)
+                        modifier = Modifier.offset { IntOffset(-horizontalScrollState.value, 0) }
                     )
 
                     UncommittedChangesLine(
@@ -573,13 +598,12 @@ fun CommitsList(
 
         // Setting a key makes the graph preserve the scroll position when a new line has been added on top (uncommitted changes)
         // Therefore, after popping a stash, the uncommitted changes wouldn't be visible and requires the user scrolling.
+        // The key is only the commit hash, which is immutable: a lane, branch or tag change shouldn't recreate the item
+        // (that would re-run its composition and lose the scroll position anchor).
         // TODO This should be improved in case it's a dangling branch, shouldn't happen often but could be a thing
         items(
             items = commitList.values.toList(),
-            key = { commit ->
-                commit.hash + commit.lane + branches[commit.hash].orEmpty().joinToString() + tags[commit.hash].orEmpty()
-                    .joinToString()
-            },
+            key = { commit -> commit.hash },
         )
         { graphNode ->
             CommitLine(
@@ -872,7 +896,7 @@ private fun CommitLine(
                         .clipToBounds()
                         .fillMaxHeight()
                         .fillMaxWidth()
-                        .offset(-horizontalScrollState.value.dp)
+                        .offset { IntOffset(-horizontalScrollState.value, 0) }
                 ) {
                     CommitsGraph(
                         modifier = Modifier

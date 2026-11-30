@@ -4,6 +4,7 @@ package com.jetpackduba.gitnuro.theme
 
 import androidx.compose.material.Colors
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -69,11 +70,16 @@ object ColorAsStringSerializer : KSerializer<Color> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("Color", PrimitiveKind.STRING)
 
     override fun serialize(encoder: Encoder, value: Color) {
-        encoder.encodeString("")
+        encoder.encodeString(value.toArgb().toUInt().toString(radix = 16))
     }
 
     override fun deserialize(decoder: Decoder): Color {
         val value = decoder.decodeString()
+
+        if (value.isEmpty()) {
+            return Color(0xFF808080)
+        }
+
         val longValue = value.toLong(radix = 16)
 
         return Color(longValue)

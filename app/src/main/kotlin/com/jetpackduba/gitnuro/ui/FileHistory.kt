@@ -38,6 +38,7 @@ import com.jetpackduba.gitnuro.ui.components.ScrollableLazyColumn
 import com.jetpackduba.gitnuro.ui.components.TooltipText
 import com.jetpackduba.gitnuro.ui.diff.HunkSplitTextDiff
 import com.jetpackduba.gitnuro.ui.diff.HunkUnifiedTextDiff
+import com.jetpackduba.gitnuro.ui.diff.TooLargeDiff
 import com.jetpackduba.gitnuro.viewmodels.HistoryState
 import com.jetpackduba.gitnuro.viewmodels.HistoryViewModel
 import com.jetpackduba.gitnuro.domain.models.ViewDiffResult
@@ -130,6 +131,7 @@ private fun HistoryContent(
             viewDiffResult = viewDiffResult,
             scrollState = textScrollState,
             onCommitSelected = onCommitSelected,
+            onLoadLargeDiff = { historyViewModel.loadLargeDiffAnyway() },
         )
 
         is HistoryState.Loading -> Box { }
@@ -143,6 +145,7 @@ fun HistoryContentLoaded(
     viewDiffResult: ViewDiffResult?,
     scrollState: LazyListState,
     onCommitSelected: (Commit) -> Unit,
+    onLoadLargeDiff: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -196,6 +199,13 @@ fun HistoryContentLoaded(
                             onResetHunk = { _, _ -> },
                             onUnStageLine = { _, _, _ -> },
                             onDiscardLine = { _, _, _ -> },
+                        )
+                    }
+
+                    is DiffResult.TooLarge -> {
+                        TooLargeDiff(
+                            diffResult = diffResult,
+                            onLoadDiff = onLoadLargeDiff,
                         )
                     }
 

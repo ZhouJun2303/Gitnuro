@@ -4,7 +4,6 @@ import com.jetpackduba.gitnuro.FileType
 import com.jetpackduba.gitnuro.common.printDebug
 import com.jetpackduba.gitnuro.common.printError
 import com.jetpackduba.gitnuro.common.systemSeparator
-import com.jetpackduba.gitnuro.domain.GitConstants
 import com.jetpackduba.gitnuro.domain.TabCoroutineScope
 import com.jetpackduba.gitnuro.domain.errors.okOrNull
 import com.jetpackduba.gitnuro.domain.interfaces.IFileChangesWatcher
@@ -47,12 +46,9 @@ class ObserveRepositoryToRefreshUseCase @Inject constructor(
                     .collect { event ->
                         when (event) {
                             is WatcherEvent.ChangesDetected -> {
-                                // TODO Does this filtering work properly on Windows?
                                 // Remove probe files that may temporarily be created by JGit
                                 val changes = event.changes
-                                    .filter {
-                                        !it.path.startsWith("${repositoryPath.removeSuffix("/")}/.probe-")
-                                    }
+                                    .filter { !WatchedPaths.isProbeFile(it.path) }
 
                                 if (changes.isEmpty()) {
                                     return@collect
@@ -62,16 +58,16 @@ class ObserveRepositoryToRefreshUseCase @Inject constructor(
 
                                 if (canRefreshData()) {
                                     val containsOnlyEditMessageChanges = changes.all {
-                                        it.path == "$repositoryPath/${GitConstants.COMMIT_MSG}" ||
-                                                it.path == "$repositoryPath/${GitConstants.MERGE_MSG}" ||
-                                                it.path == "$repositoryPath/${GitConstants.SQUASH_MSG}"
+                                        WatchedPaths.isCommitMessageFile(it.path, repositoryPath)
                                     }
 
                                     if (containsOnlyEditMessageChanges) {
                                         return@collect
                                     }
-                                    
-                                    val hasGitDirChanged = changes.any { it.path.startsWith(repositoryPath) }
+
+                                    val hasGitDirChanged = changes.any {
+                                        WatchedPaths.isInsideRepository(it.path, repositoryPath)
+                                    }
 
                                     updateWatchedDirectories(event, repositoryPath, worktreeDir + systemSeparator)
 

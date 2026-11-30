@@ -9,10 +9,11 @@ import com.jetpackduba.gitnuro.domain.extensions.removeLineDelimiters
 import com.jetpackduba.gitnuro.theme.diffAnnotation
 import com.jetpackduba.gitnuro.theme.diffComment
 import com.jetpackduba.gitnuro.theme.diffKeyword
+import java.util.concurrent.ConcurrentHashMap
 
 abstract class SyntaxHighlighter {
-    private val keywords: List<String> by lazy {
-        loadKeywords()
+    private val keywords: Set<String> by lazy {
+        loadKeywords().toHashSet()
     }
 
     fun syntaxHighlight(
@@ -124,12 +125,22 @@ abstract class SyntaxHighlighter {
     abstract fun loadKeywords(): List<String>
 }
 
-fun getSyntaxHighlighterFromExtension(extension: String?): SyntaxHighlighter {
-    val matchingHighlightLanguage = HighlightLanguagesSupported.entries.firstOrNull { language ->
-        language.extensions.contains(extension)
-    }
+/**
+ * Highlighters are stateless (their keyword lists are immutable and lazily initialized), so a single instance
+ * per file extension can be reused. The diff pane asks for a highlighter for every line it composes, and
+ * creating a new instance each time would rebuild large keyword lists (e.g. SQL) over and over.
+ */
+private val syntaxHighlightersByExtension = ConcurrentHashMap<String, SyntaxHighlighter>()
+private val defaultSyntaxHighlighter = DefaultSyntaxHighlighter()
 
-    return matchingHighlightLanguage?.highlighter?.invoke() ?: DefaultSyntaxHighlighter()
+fun getSyntaxHighlighterFromExtension(extension: String?): SyntaxHighlighter {
+    return syntaxHighlightersByExtension.computeIfAbsent(extension.orEmpty()) {
+        val matchingHighlightLanguage = HighlightLanguagesSupported.entries.firstOrNull { language ->
+            language.extensions.contains(extension)
+        }
+
+        matchingHighlightLanguage?.highlighter?.invoke() ?: defaultSyntaxHighlighter
+    }
 }
 
 private enum class HighlightLanguagesSupported(val extensions: List<String>, val highlighter: () -> SyntaxHighlighter) {

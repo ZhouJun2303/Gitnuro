@@ -10,11 +10,17 @@ class FetchAllBranchUseCase @Inject constructor(
     private val fetchAllGitAction: IFetchAllRemotesGitAction,
     private val useCaseExecutor: UseCaseExecutor,
 ) {
-    operator fun invoke(specificRemote: Remote? = null) {
+    operator fun invoke(
+        specificRemote: Remote? = null,
+        isForegroundTask: Boolean = true,
+        notifySuccess: Boolean = true,
+    ) {
         useCaseExecutor.executeLaunch(
             taskType = TaskType.Fetch,
             refreshEvenIfFailed = true,
-            dataToRefresh = arrayOf(DataToRefresh.LOG),
+            dataToRefresh = arrayOf(DataToRefresh.LOG, DataToRefresh.REMOTES, DataToRefresh.TAGS),
+            isForegroundTask = isForegroundTask,
+            notifySuccess = notifySuccess,
         ) { repositoryPath ->
             fetchAllGitAction(repositoryPath, specificRemote)
         }

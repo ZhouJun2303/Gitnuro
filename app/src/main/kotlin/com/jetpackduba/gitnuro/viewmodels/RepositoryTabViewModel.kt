@@ -4,14 +4,17 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import com.jetpackduba.gitnuro.Screen
 import com.jetpackduba.gitnuro.TabViewModel
+import com.jetpackduba.gitnuro.common.printError
 import com.jetpackduba.gitnuro.common.printLog
 import com.jetpackduba.gitnuro.common.systemSeparator
 import com.jetpackduba.gitnuro.di.TabComponent
 import com.jetpackduba.gitnuro.domain.MAX_COMPLETED_TASKS_KEPT
 import com.jetpackduba.gitnuro.domain.TabCoroutineScope
+import com.jetpackduba.gitnuro.domain.UseCaseExecutor
 import com.jetpackduba.gitnuro.domain.credentials.CredentialsState
 import com.jetpackduba.gitnuro.domain.credentials.CredentialsStateManager
 import com.jetpackduba.gitnuro.domain.extensions.removeGitSuffix
+import com.jetpackduba.gitnuro.domain.interfaces.ICloseRepositoryGitAction
 import com.jetpackduba.gitnuro.domain.interfaces.IFileChangesWatcher
 import com.jetpackduba.gitnuro.domain.interfaces.IInitLocalRepositoryGitAction
 import com.jetpackduba.gitnuro.domain.models.RepositorySelectionState
@@ -19,6 +22,7 @@ import com.jetpackduba.gitnuro.domain.repositories.CompletedTask
 import com.jetpackduba.gitnuro.domain.repositories.FailureSeverity
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryDataRepository
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryStateRepository
+import com.jetpackduba.gitnuro.domain.usecases.FetchAllBranchUseCase
 import com.jetpackduba.gitnuro.domain.usecases.OpenRepositoryUseCase
 import com.jetpackduba.gitnuro.domain.usecases.SetRepositorySelectionStateToNoneUseCase
 import com.jetpackduba.gitnuro.extensions.stateIn
@@ -53,6 +57,7 @@ class RepositoryTabViewModel @AssistedInject constructor(
     private val initLocalRepositoryGitAction: IInitLocalRepositoryGitAction,
     val appStateManager: AppStateManager,
     private val fileChangesWatcher: IFileChangesWatcher,
+    private val closeRepositoryGitAction: ICloseRepositoryGitAction,
     private val credentialsStateManager: CredentialsStateManager,
     private val openFilePickerUseCase: OpenFilePickerUseCase,
     private val openUrlInBrowserUseCase: OpenUrlInBrowserUseCase,
@@ -62,6 +67,8 @@ class RepositoryTabViewModel @AssistedInject constructor(
     private val repositoryDataRepository: RepositoryDataRepository,
     private val repositoryStateRepository: RepositoryStateRepository,
     private val setRepositorySelectionStateToNoneUseCase: SetRepositorySelectionStateToNoneUseCase,
+    private val useCaseExecutor: UseCaseExecutor,
+    private val fetchAllBranchUseCase: FetchAllBranchUseCase,
     private val tabComponent: TabComponent,
     @Assisted private val initialPath: String?,
     updatesRepository: UpdatesRepository,
@@ -208,6 +215,16 @@ class RepositoryTabViewModel @AssistedInject constructor(
     override fun dispose() {
         fileChangesWatcher.close()
         tabScope.cancel()
+
+        val repositoryPath = repositoryDataRepository.repositoryPath
+
+        if (repositoryPath != null) {
+            runCatching { closeRepositoryGitAction(repositoryPath) }
+                .onFailure {
+                    printError(TAG, "Could not release the Git repository at $repositoryPath", it as? Exception)
+                }
+        }
+
         repositoryDataRepository.clearAll()
     }
 
@@ -226,7 +243,22 @@ class RepositoryTabViewModel @AssistedInject constructor(
     val update: StateFlow<Update?> = updatesRepository.hasUpdatesFlow.stateIn(null)
 
     fun cancelOngoingTask() {
-        // TODO Do something at some point?
+        useCaseExecutor.cancelActiveTasks()
+    }
+
+    /**
+     * Whether this tab is currently running a Git task (a manual fetch included). The automatic
+     * background fetch uses this to avoid competing with user-initiated work.
+     */
+    val isTaskRunning: Boolean
+        get() = repositoryStateRepository.currentTask.value != null
+
+    /**
+     * Fetches all remotes/tags for this tab. Only meant to be called by the automatic background
+     * fetch scheduler after checking [isTaskRunning].
+     */
+    fun autoFetch() {
+        fetchAllBranchUseCase(isForegroundTask = false, notifySuccess = false)
     }
 
     fun openUrlInBrowser(url: String) {

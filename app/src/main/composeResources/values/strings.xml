@@ -202,8 +202,14 @@
     <string name="clone_error_invalid_folder_name">Invalid empty folder name</string>
 
     <!-- Errors -->
+    <string name="error_authentication_failed">Authentication failed. Check your credentials.</string>
     <string name="error_create_branch_already_exists">Branch "%1$s" already exists, please try with a different name</string>
     <string name="error_create_branch_name_not_allowed">Branch name "%1$s" is not allowed, please use only alphanumeric characters.</string>
+    <string name="error_local_changes_overwritten">Local changes would be overwritten (files: %1$s). Commit or stash them first.</string>
+    <string name="error_local_changes_overwritten_no_files">Local changes would be overwritten. Commit or stash them first.</string>
+    <string name="error_repository_locked">Another Git process is using this repository. Close it and try again.</string>
+    <string name="error_unresolved_conflicts">Resolve the remaining conflicts before continuing.</string>
+    <string name="error_unresolved_conflicts_with_paths">Resolve the remaining conflicts before continuing: %1$s</string>
 
     <string name="error_hook_rejection">Commit rejected by hook: "%1$s"</string>
 

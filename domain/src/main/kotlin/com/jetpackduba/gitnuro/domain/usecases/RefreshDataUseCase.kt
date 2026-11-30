@@ -1,11 +1,11 @@
 package com.jetpackduba.gitnuro.domain.usecases
 
+import com.jetpackduba.gitnuro.common.TabScope
+import com.jetpackduba.gitnuro.common.printError
 import com.jetpackduba.gitnuro.domain.Pagination
-import com.jetpackduba.gitnuro.domain.RebaseConstants
 import com.jetpackduba.gitnuro.domain.TabCoroutineScope
 import com.jetpackduba.gitnuro.domain.UseCaseExecutor
 import com.jetpackduba.gitnuro.domain.errors.Either
-import com.jetpackduba.gitnuro.domain.errors.flatten
 import com.jetpackduba.gitnuro.domain.errors.mapOk
 import com.jetpackduba.gitnuro.domain.interfaces.*
 import com.jetpackduba.gitnuro.domain.models.RebaseInteractiveState
@@ -13,11 +13,14 @@ import com.jetpackduba.gitnuro.domain.models.RepositoryState
 import com.jetpackduba.gitnuro.domain.repositories.DataState
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryDataRepository
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryStateRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import org.eclipse.jgit.api.RebaseCommand
-import java.io.File
 import javax.inject.Inject
 
+private const val TAG = "RefreshDataUseCase"
+
+@TabScope
 class RefreshDataUseCase @Inject constructor(
     private val useCaseExecutor: UseCaseExecutor,
     private val getBranchesGitAction: IGetBranchesGitAction,
@@ -31,15 +34,59 @@ class RefreshDataUseCase @Inject constructor(
     private val getSubmodulesGitAction: IGetSubmodulesGitAction,
     private val getTagsGitAction: IGetTagsGitAction,
     private val getRepositoryState: IGetRepositoryStateGitAction,
-    private val getRebaseInteractiveTodoLinesUseCase: GetRebaseInteractiveTodoLinesUseCase,
+    private val getRebaseInteractiveStateGitAction: IGetRebaseInteractiveStateGitAction,
     private val getRebaseLinesFullMessageUseCase: GetRebaseLinesFullMessageUseCase,
     private val getPersistedCommitMessagesGitAction: IGetPersistedCommitMessagesGitAction,
     private val getLogUseCase: GetLogUseCase,
     private val scope: TabCoroutineScope,
 ) {
-    operator fun invoke(vararg dataToRefresh: DataToRefresh) = scope.launch {
+    /**
+     * Pending refresh domains. A single consumer (see [init]) drains this channel, merging every
+     * request that is already queued into one refresh pass, so concurrent callers can no longer
+     * stack multiple overlapping refreshes.
+     */
+    private val pendingRefreshes = Channel<DataToRefresh>(Channel.UNLIMITED)
+
+    init {
+        scope.launch {
+            consumeRefreshRequests()
+        }
+    }
+
+    operator fun invoke(vararg dataToRefresh: DataToRefresh) {
+        if (dataToRefresh.isEmpty()) return
+
+        for (data in dataToRefresh) {
+            pendingRefreshes.trySend(data)
+        }
+    }
+
+    private suspend fun consumeRefreshRequests() {
+        while (true) {
+            val firstRequest = pendingRefreshes.receive()
+            val requested = mutableSetOf(firstRequest)
+
+            // Merge everything that arrived while the previous refresh was running.
+            while (true) {
+                val pendingRequest = pendingRefreshes.tryReceive().getOrNull() ?: break
+                requested.add(pendingRequest)
+            }
+
+            try {
+                refresh(requested)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the consumer alive: a single failed refresh must not disable all future ones.
+                printError(TAG, "Refresh failed: ${e.message}", e)
+            }
+        }
+    }
+
+    private suspend fun refresh(dataToRefresh: Set<DataToRefresh>) {
         val isRefreshAll = dataToRefresh.contains(DataToRefresh.ALL)
 
+        // Emit the merged set once per refresh pass.
         repositoryStateRepository.refreshTriggered(dataToRefresh.toList())
 
         if (isRefreshAll || dataToRefresh.contains(DataToRefresh.BRANCHES)) {
@@ -161,65 +208,28 @@ class RefreshDataUseCase @Inject constructor(
             val state = (repositoryDataRepository.repositoryState.value as? DataState.Loaded<RepositoryState>)?.data
 
             if (state == RepositoryState.REBASING_INTERACTIVE) {
-                // TODO Error local handling or keep as it is?
-
-                // TODO is this check necessary with this newer arch?
-//            val isSameRebase = isSameRebase(rebaseLines, _rebaseState.value)
-
-//            if (!isSameRebase) {
-//                return@either Either.Ok(RebaseInteractiveViewState.Loaded(rebaseLines, messages))
-//                val firstLine = rebaseLines.firstOrNull()
-// TODO Check what is this logic for and if still necessary
-//                if (firstLine != null) {
-//                    val fullCommit = getCommitFromRebaseLineUseCase(firstLine.commit, firstLine.shortMessage)
-//                    tabState.newSelectedCommit(fullCommit)
-//                }
-//            }
-
                 repositoryDataRepository.updateRebaseInteractiveState {
-                    val rebaseMergeDir = File(repositoryPath, RebaseConstants.REBASE_MERGE)
-                    val doneFile = File(rebaseMergeDir, RebaseConstants.DONE)
-                    val stoppedShaFile = File(rebaseMergeDir, RebaseConstants.STOPPED_SHA)
+                    when (val rebaseState = getRebaseInteractiveStateGitAction(repositoryPath)) {
+                        is Either.Err -> rebaseState
 
-                    val newState = when {
-                        !rebaseMergeDir.exists() -> RebaseInteractiveState.None
-                        doneFile.exists() || stoppedShaFile.exists() -> {
-                            val commitId: String? = getRebaseAmendCommitId(repositoryPath)
-
-                            RebaseInteractiveState.ProcessingCommits(commitId)
-                        }
-
-                        else -> {
-                            val lines = getRebaseInteractiveTodoLinesUseCase()
-                                .mapOk { originalLines ->
-                                    getRebaseLinesFullMessageUseCase(originalLines)
-                                }
-                                .flatten()
-
-                            when (lines) {
-                                is Either.Err -> return@updateRebaseInteractiveState lines
-                                is Either.Ok -> RebaseInteractiveState.AwaitingInteraction(lines.value)
+                        is Either.Ok -> when (val value = rebaseState.value) {
+                            is RebaseInteractiveState.AwaitingInteraction -> {
+                                // The todo file only contains the abbreviated hash and the short
+                                // message; load the full commit messages shown in the UI.
+                                getRebaseLinesFullMessageUseCase(value.data)
+                                    .mapOk { RebaseInteractiveState.AwaitingInteraction(it) }
                             }
+
+                            is RebaseInteractiveState.None,
+                            is RebaseInteractiveState.ProcessingCommits -> Either.Ok(value)
                         }
                     }
-
-                    Either.Ok(newState)
                 }
             } else {
                 repositoryDataRepository.updateRebaseInteractiveState {
                     Either.Ok(RebaseInteractiveState.None)
                 }
             }
-        }
-    }
-
-    private fun getRebaseAmendCommitId(repository: String): String? {
-        val amendFile = File(repository, "${RebaseCommand.REBASE_MERGE}/${RebaseConstants.AMEND}")
-
-        return if (!amendFile.exists()) {
-            null
-        } else {
-            amendFile.readText().removeSuffix("\n").removeSuffix("\r\n")
         }
     }
 }

@@ -455,6 +455,7 @@ private fun Environment(settingsViewState: SettingsViewState, onAction: (Setting
 private fun Branches(settingsViewState: SettingsViewState, onAction: (SettingsAction) -> Unit) {
     val fastForwardMerge = settingsViewState.fastForwardMerge
     val mergeAutoStash = settingsViewState.autoStashOnMerge
+    val autoFetch = settingsViewState.autoFetch
 
     SettingToggle(
         title = "Fast-forward merge",
@@ -471,6 +472,15 @@ private fun Branches(settingsViewState: SettingsViewState, onAction: (SettingsAc
         value = mergeAutoStash,
         onValueChanged = { value ->
             onAction(SettingsAction.SetConfig(AppConfig.AutoStashOnMerge(value)))
+        }
+    )
+
+    SettingToggle(
+        title = "Fetch remotes automatically every 10 minutes",
+        subtitle = "The first fetch runs one minute after launch and then every ten minutes, only while the window is focused",
+        value = autoFetch,
+        onValueChanged = { value ->
+            onAction(SettingsAction.SetConfig(AppConfig.AutoFetch(value)))
         }
     )
 }

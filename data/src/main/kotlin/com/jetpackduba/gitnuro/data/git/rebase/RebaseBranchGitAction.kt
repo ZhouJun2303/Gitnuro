@@ -21,12 +21,20 @@ class RebaseBranchGitAction @Inject constructor(
             .setUpstream(rebaseBranch)
             .call()
 
-        if (rebaseResult.status == RebaseResult.Status.UNCOMMITTED_CHANGES) {
-            throw UncommittedChangesDetectedException("Rebase failed, the repository contains uncommitted changes.")
-        }
+        when (rebaseResult.status) {
+            RebaseResult.Status.UNCOMMITTED_CHANGES -> throw UncommittedChangesDetectedException(
+                "Rebase failed, the repository contains uncommitted changes."
+            )
 
-        if (rebaseResult.status == RebaseResult.Status.UNCOMMITTED_CHANGES) {
-            throw UncommittedChangesDetectedException("Merge failed, makes sure you repository doesn't contain uncommitted changes.")
+            RebaseResult.Status.FAILED -> throw IllegalStateException(
+                rebaseResult.failingPaths
+                    ?.keys
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { paths -> "Rebase failed for: ${paths.joinToString()}" }
+                    ?: "Rebase failed"
+            )
+
+            else -> {}
         }
 
         rebaseResult.status == RebaseResult.Status.STOPPED || rebaseResult.status == RebaseResult.Status.CONFLICTS

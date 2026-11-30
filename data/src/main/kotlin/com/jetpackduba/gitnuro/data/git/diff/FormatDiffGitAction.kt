@@ -20,6 +20,10 @@ import org.eclipse.jgit.treewalk.FileTreeIterator
 import java.io.InvalidObjectException
 import javax.inject.Inject
 
+private const val MAX_DIFF_CHARS = 1_048_576 // 1 MB, same threshold as Fork's MaxDiffSize
+private const val MINIFIED_LINE_LENGTH = 2048 // Fork treats any line at least this long as minified
+private const val WORD_DIFF_GLOBAL_BUDGET_MS = 2_000L
+
 class FormatDiffGitAction @Inject constructor(
     private val formatHunksGitAction: FormatHunksGitAction,
     private val getDiffContentGitAction: GetDiffContentGitAction,
@@ -33,6 +37,7 @@ class FormatDiffGitAction @Inject constructor(
         repositoryPath: String,
         diffType: DiffType,
         isDisplayFullFile: Boolean,
+        forceLoadLargeDiff: Boolean,
     ) = jgit.provide(repositoryPath) { git ->
         val repository = git.repository
         val submodules = getSubmodulesGitAction(repositoryPath).bind()
@@ -56,7 +61,7 @@ class FormatDiffGitAction @Inject constructor(
                 newTree = null
             }
 
-            val diffContent = getDiffContentGitAction(repository, diffEntry, oldTree, newTree)
+            val diffContent = getDiffContentGitAction(repository, diffEntry, oldTree, newTree, forceLoadLargeDiff)
             val fileHeader = diffContent.fileHeader
 
             val rawOld = diffContent.rawOld
@@ -66,18 +71,25 @@ class FormatDiffGitAction @Inject constructor(
                 throw InvalidObjectException("Invalid object in diff format")
             } else if (rawOld == EntryContent.Submodule || rawNew == EntryContent.Submodule) {
                 diffResult = DiffResult.Submodule(diffEntry, null)
+            } else if (rawOld == EntryContent.TooLargeEntry || rawNew == EntryContent.TooLargeEntry) {
+                diffResult = DiffResult.TooLarge(diffEntry, rawOld, rawNew)
             } else {
                 diffResult = DiffResult.Text(diffEntry, emptyList())
 
                 // If we can, generate text diff (if one of the files has never been a binary file)
                 val hasGeneratedTextDiff = canGenerateTextDiffGitAction(rawOld, rawNew) { oldRawText, newRawText ->
                     val hunks = formatHunksGitAction(fileHeader, oldRawText, newRawText, isDisplayFullFile)
-                    val hunksDiffed = diffHunksParts(hunks)
-                    diffResult =
-                        DiffResult.Text(
-                            diffEntry,
-                            hunksDiffed,
-                        )
+
+                    if (!forceLoadLargeDiff && isTooLarge(hunks)) {
+                        diffResult = DiffResult.TooLarge(diffEntry, rawOld, rawNew)
+                    } else {
+                        val hunksDiffed = diffHunksParts(hunks)
+                        diffResult =
+                            DiffResult.Text(
+                                diffEntry,
+                                hunksDiffed,
+                            )
+                    }
                 }
 
                 if (!hasGeneratedTextDiff) {
@@ -89,12 +101,38 @@ class FormatDiffGitAction @Inject constructor(
         diffResult
     }
 
+    /**
+     * Fork-compatible post-check: the diff is too large when all its lines add up to more than 1 MB of
+     * characters or when it contains a minified (very long) line.
+     */
+    private fun isTooLarge(hunks: List<Hunk>): Boolean {
+        var totalChars = 0L
+
+        for (hunk in hunks) {
+            for (line in hunk.lines) {
+                if (line.text.length >= MINIFIED_LINE_LENGTH) {
+                    return true
+                }
+
+                totalChars += line.text.length
+
+                if (totalChars > MAX_DIFF_CHARS) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
     private suspend fun diffHunksParts(hunks: List<Hunk>): List<Hunk> = withContext(Dispatchers.Default) {
         val newHunksList = MutableList<Hunk>(hunks.count(), { Hunk("", emptyList()) })
+        // A single budget shared by every hunk, so adding more hunks cannot grow the total word-diff time.
+        val deadline = System.currentTimeMillis() + WORD_DIFF_GLOBAL_BUDGET_MS
 
         hunks.mapIndexed { index, hunk ->
             launch {
-                val newHunk = textDiffFromDiffLinesGitAction(hunk.lines)
+                val newHunk = textDiffFromDiffLinesGitAction(hunk.lines, deadline)
 
                 synchronized(newHunksList) {
                     newHunksList[index] = hunk.copy(lines = newHunk)

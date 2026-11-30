@@ -82,6 +82,34 @@ fun RepositoryOpenPage(
                         true
                     }
 
+                    it.matchesBinding(KeybindingOption.SEARCH) -> {
+                        // The file history view can be shown instead of the log, leave its keys alone there
+                        if (!showHistory) {
+                            repositoryOpenViewModel.openLogSearch()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    it.matchesBinding(KeybindingOption.SEARCH_NEXT) -> {
+                        if (!showHistory && repositoryOpenViewModel.logSearchFilterResults.value is LogSearch.SearchResults) {
+                            repositoryOpenViewModel.goToNextSearchResult()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    it.matchesBinding(KeybindingOption.SEARCH_PREVIOUS) -> {
+                        if (!showHistory && repositoryOpenViewModel.logSearchFilterResults.value is LogSearch.SearchResults) {
+                            repositoryOpenViewModel.goToPreviousSearchResult()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
                     it.matchesBinding(KeybindingOption.EXIT) -> {
                         repositoryOpenViewModel.closeLastView()
                         true

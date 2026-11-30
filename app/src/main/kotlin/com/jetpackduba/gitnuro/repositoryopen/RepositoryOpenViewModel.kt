@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.FlowPreview::class)
+
 package com.jetpackduba.gitnuro.repositoryopen
 
 import androidx.compose.foundation.ScrollState
@@ -39,11 +41,14 @@ import com.jetpackduba.gitnuro.updates.UpdatesRepository
 import com.jetpackduba.gitnuro.viewmodels.HistoryViewModel
 import com.jetpackduba.gitnuro.viewmodels.sidepanel.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.RebaseCommand.InteractiveHandler
 import org.eclipse.jgit.blame.BlameResult
 import org.eclipse.jgit.diff.DiffEntry
@@ -53,6 +58,7 @@ import org.jetbrains.compose.resources.getString
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Provider
+import kotlin.time.Duration.Companion.milliseconds
 
 
 private const val MIN_TIME_IN_MS_TO_SHOW_LOAD = 500L
@@ -60,6 +66,11 @@ private const val MIN_TIME_IN_MS_TO_SHOW_LOAD = 500L
 
 private const val MIN_TIME_AFTER_GIT_OPERATION = 2000L
 private const val INCREMENTAL_COMMITS_LOAD = 500
+
+/**
+ * How many commits are scanned before checking whether the current log search has been cancelled.
+ */
+private const val COMMITS_CHECKED_BEFORE_CANCELLATION_CHECK = 200
 
 
 /**
@@ -189,6 +200,13 @@ class RepositoryOpenViewModel @Inject constructor(
 
     val freeSearchFocusFlow: SharedFlow<Unit>
         field = MutableSharedFlow<Unit>()
+
+    private val _logSearchFocusRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Emitted when the log search box should grab the keyboard focus (Ctrl/Cmd+F).
+     */
+    val logSearchFocusRequest: SharedFlow<Unit> = _logSearchFocusRequest.asSharedFlow()
 
     val diffSelected: StateFlow<DiffSelected?>
         field = MutableStateFlow<DiffSelected?>(null)
@@ -348,6 +366,12 @@ class RepositoryOpenViewModel @Inject constructor(
     val logSearchFilterResults: StateFlow<LogSearch>
         field = MutableStateFlow<LogSearch>(LogSearch.NotSearching)
 
+    /**
+     * Raw text written in the log search box. It is debounced and collected in the init block so that not
+     * every keystroke scans the whole loaded commit list and stale searches get cancelled.
+     */
+    private val logSearchQuery = MutableStateFlow("")
+
     val logState = combineLogState(
         log,
         hasUncommittedChanges,
@@ -441,6 +465,14 @@ class RepositoryOpenViewModel @Inject constructor(
                 LogSearch.NotSearching -> removeSearchFromCloseableView()
                 is LogSearch.SearchResults -> addSearchToCloseableView()
             }
+        }
+
+        viewModelScope.launch {
+            // StateFlow already removes repeated equal values, so no distinctUntilChanged() here:
+            // it would drop a valid re-search after the query briefly became blank.
+            logSearchQuery
+                .debounce(150L.milliseconds)
+                .collectLatest { term -> performLogSearch(term) }
         }
     }
 
@@ -820,34 +852,101 @@ class RepositoryOpenViewModel @Inject constructor(
         }
     }
 
-    fun onSearchValueChanged(searchTerm: String) = viewModelScope.launch {
-        val logStatusValue = logState.value
-
+    fun onSearchValueChanged(searchTerm: String) {
         savedSearchFilter = searchTerm
+        logSearchQuery.value = searchTerm
 
-        if (searchTerm.isNotBlank()) {
-            val lowercaseValue = searchTerm.lowercase()
-            val plotCommitList = logStatusValue.commitList
-
-            val matchingCommits = plotCommitList.commits.filter {
-                it.value.message.lowercase().contains(lowercaseValue) ||
-                        it.value.author.name.orEmpty().lowercase().contains(lowercaseValue) ||
-                        it.value.committer.name.orEmpty().lowercase().contains(lowercaseValue) ||
-                        it.value.hash.lowercase().contains(lowercaseValue)
-            }
-
-            var startingUiIndex = NONE_MATCHING_INDEX
-
-            if (matchingCommits.isNotEmpty()) {
-                _focusCommit.emit(matchingCommits.entries.first().value)
-                startingUiIndex = FIRST_INDEX
-            }
-
-            // TODO Instead of casting commits to list, use LinkedHashMap everywhere
-            logSearchFilterResults.value = LogSearch.SearchResults(matchingCommits.values.toList(), startingUiIndex)
-        } else {
+        if (searchTerm.isBlank()) {
+            // Don't wait for the debounce so opening or clearing the search UI responds immediately
             logSearchFilterResults.value = LogSearch.SearchResults(emptyList(), NONE_MATCHING_INDEX)
         }
+    }
+
+    /**
+     * Shows the log search box (or focuses it if it's already open) and re-runs the previous query, if any.
+     */
+    fun openLogSearch() {
+        if (logSearchFilterResults.value !is LogSearch.SearchResults) {
+            // Show the search UI right away instead of waiting for the debounce
+            logSearchFilterResults.value = LogSearch.SearchResults(emptyList(), NONE_MATCHING_INDEX)
+
+            val previousSearchTerm = savedSearchFilter
+
+            if (previousSearchTerm.isNotBlank()) {
+                viewModelScope.launch {
+                    performLogSearch(previousSearchTerm)
+                }
+            }
+        }
+
+        _logSearchFocusRequest.tryEmit(Unit)
+    }
+
+    fun goToNextSearchResult() = viewModelScope.launch {
+        selectNextFilterCommit()
+    }
+
+    fun goToPreviousSearchResult() = viewModelScope.launch {
+        selectPreviousFilterCommit()
+    }
+
+    private suspend fun performLogSearch(searchTerm: String) {
+        // The search UI may have been closed while a debounced query was still pending
+        if (logSearchFilterResults.value !is LogSearch.SearchResults) {
+            return
+        }
+
+        // A newer query has already been typed, so this result is stale
+        if (logSearchQuery.value != searchTerm) {
+            return
+        }
+
+        val plotCommitList = logState.value.commitList
+
+        val matchingCommits: List<GraphCommit> = withContext(Dispatchers.Default) {
+            if (searchTerm.isBlank()) {
+                emptyList<GraphCommit>()
+            } else {
+                val lowercaseValue = searchTerm.lowercase()
+                val matches = mutableListOf<GraphCommit>()
+                var scannedCommits = 0
+
+                for (commit in plotCommitList.commits.values) {
+                    // Allow collectLatest to cancel this search while scanning a large log
+                    if (scannedCommits++ % COMMITS_CHECKED_BEFORE_CANCELLATION_CHECK == 0) {
+                        ensureActive()
+                    }
+
+                    if (commit.message.lowercase().contains(lowercaseValue) ||
+                        commit.author.name.orEmpty().lowercase().contains(lowercaseValue) ||
+                        commit.committer.name.orEmpty().lowercase().contains(lowercaseValue) ||
+                        commit.hash.lowercase().contains(lowercaseValue)
+                    ) {
+                        matches.add(commit)
+                    }
+                }
+
+                matches
+            }
+        }
+
+        // The search can be closed or a newer term can be typed while the matching above is running
+        if (logSearchFilterResults.value !is LogSearch.SearchResults ||
+            logSearchQuery.value != searchTerm
+        ) {
+            return
+        }
+
+        val firstMatch = matchingCommits.firstOrNull()
+
+        if (firstMatch != null) {
+            _focusCommit.emit(firstMatch)
+        }
+
+        logSearchFilterResults.value = LogSearch.SearchResults(
+            commits = matchingCommits,
+            index = if (firstMatch != null) FIRST_INDEX else NONE_MATCHING_INDEX,
+        )
     }
 
     suspend fun selectPreviousFilterCommit() {
@@ -971,15 +1070,34 @@ class RepositoryOpenViewModel @Inject constructor(
         .filter { it.contains(DataToRefresh.ALL) || it.contains(DataToRefresh.STATUS) }
         .onStart { emit(emptyList()) }
 
+    /**
+     * Diff for which the user explicitly asked to load anyway, even if it exceeds the size thresholds.
+     * It only applies while that exact diff is selected.
+     */
+    private val forceLoadLargeDiffFor = MutableStateFlow<DiffType?>(null)
+
+    private val diffRefreshAndForceLoad = combine(
+        diffRefreshTrigger,
+        forceLoadLargeDiffFor,
+    ) { refreshTrigger, forceLoadFor ->
+        refreshTrigger to forceLoadFor
+    }
+
     val diffResult: StateFlow<ViewDiffResult?> = combine(
         diffSelected,
         refreshDiffFlow,
         diffTypeFlow,
         isDisplayFullFile,
-        diffRefreshTrigger,
-    ) { diffSelected, _, diffType, isDisplayFullFile, _ ->
+        diffRefreshAndForceLoad,
+    ) { diffSelected, _, diffType, isDisplayFullFile, refreshAndForceLoad ->
         if (diffSelected?.entries?.count() == 1) {
-            val diff = loadDiff(diffSelected.entries.first(), diffType, isDisplayFullFile)
+            val selectedDiff = diffSelected.entries.first()
+            val diff = loadDiff(
+                diffType = selectedDiff,
+                diffTextType = diffType,
+                isDisplayFullFile = isDisplayFullFile,
+                forceLoadLargeDiff = refreshAndForceLoad.second == selectedDiff,
+            )
 
             if (diff is ViewDiffResult.Loaded) {
                 addToCloseables()
@@ -990,6 +1108,18 @@ class RepositoryOpenViewModel @Inject constructor(
             ViewDiffResult.DiffNotFound(null)
         }
     }.stateIn(initialValue = null as ViewDiffResult?)
+
+    /**
+     * Reloads the currently selected diff ignoring the size thresholds (the "Load diff" action shown when
+     * a diff is too large to display).
+     */
+    fun loadLargeDiffAnyway() {
+        val diffSelected = diffSelected.value
+
+        if (diffSelected != null && diffSelected.entries.count() == 1) {
+            forceLoadLargeDiffFor.value = diffSelected.entries.first()
+        }
+    }
 
     val isRepositoryInSafeState = repositoryState
         .map { it == RepositoryState.SAFE }
@@ -1006,9 +1136,10 @@ class RepositoryOpenViewModel @Inject constructor(
     private suspend fun loadDiff(
         diffType: DiffType,
         diffTextType: DiffTextViewType,
-        isDisplayFullFile: Boolean
+        isDisplayFullFile: Boolean,
+        forceLoadLargeDiff: Boolean,
     ): ViewDiffResult {
-        return getDiffUseCase(diffType, diffTextType, isDisplayFullFile)
+        return getDiffUseCase(diffType, diffTextType, isDisplayFullFile, forceLoadLargeDiff)
     }
 
     fun stageHunk(diffEntry: DiffEntry, hunk: Hunk) = stageHunkUseCase(diffEntry, hunk)

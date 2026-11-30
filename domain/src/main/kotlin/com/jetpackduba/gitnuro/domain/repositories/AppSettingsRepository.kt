@@ -4,9 +4,31 @@ import com.jetpackduba.gitnuro.domain.models.AppConfig
 import com.jetpackduba.gitnuro.domain.models.AvatarProviderType
 import com.jetpackduba.gitnuro.domain.models.DiffTextViewType
 import com.jetpackduba.gitnuro.domain.models.ProxyType
+import com.jetpackduba.gitnuro.domain.models.ui.AppWindowPlacement
 import com.jetpackduba.gitnuro.domain.models.ui.LinesHeightType
 import com.jetpackduba.gitnuro.domain.models.ui.Theme
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Session-related settings persisted between app launches.
+ *
+ * JSON fields keep the exact same representation (a JSON array of strings) that was previously stored in
+ * `java.util.prefs` so that existing user data can be migrated without changing its meaning.
+ */
+data class SessionState(
+    val latestTabsOpened: String = "",
+    val latestRepositoryTabSelected: Int = -1,
+    val latestOpenedRepositoriesPath: String = "",
+    val firstPaneWidth: Float = DEFAULT_FIRST_PANE_WIDTH,
+    val thirdPaneWidth: Float = DEFAULT_THIRD_PANE_WIDTH,
+    val windowPlacement: AppWindowPlacement = AppWindowPlacement.MAXIMIZED,
+) {
+    companion object {
+        const val DEFAULT_FIRST_PANE_WIDTH = 220f
+        const val DEFAULT_THIRD_PANE_WIDTH = 330f
+    }
+}
 
 interface AppSettingsRepository {
     // UI
@@ -29,6 +51,7 @@ interface AppSettingsRepository {
     val pushWithLease: Flow<Boolean?>
     val fastForwardMerge: Flow<Boolean?>
     val autoStashOnMerge: Flow<Boolean?>
+    val autoFetch: Flow<Boolean?>
     val cloneDefaultDirectory: Flow<String?>
 
     // Network
@@ -47,9 +70,22 @@ interface AppSettingsRepository {
 
     suspend fun setConfiguration(appConfig: AppConfig)
 
-    var latestTabsOpened: String
-    var latestRepositoryTabSelected: Int
-    var latestOpenedRepositoriesPath: String
-    var firstPaneWidth: Float
-    var thirdPaneWidth: Float
+    /**
+     * In-memory snapshot of the persisted session settings. It is populated by [initializeSession] and kept up to date
+     * by the setters below, so call sites that run during composition or outside a coroutine can read it synchronously.
+     */
+    val sessionState: StateFlow<SessionState>
+
+    /**
+     * Loads the session settings from persistent storage exactly once, migrating legacy preferences if needed.
+     * Must be called (and awaited) before [sessionState] is read for the first time.
+     */
+    suspend fun initializeSession()
+
+    suspend fun setLatestTabsOpened(value: String)
+    suspend fun setLatestRepositoryTabSelected(value: Int)
+    suspend fun setLatestOpenedRepositoriesPath(value: String)
+    suspend fun setFirstPaneWidth(value: Float)
+    suspend fun setThirdPaneWidth(value: Float)
+    suspend fun setWindowPlacement(value: AppWindowPlacement)
 }

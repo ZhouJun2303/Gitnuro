@@ -1,6 +1,5 @@
 package com.jetpackduba.gitnuro.ui
 
-import com.jetpackduba.gitnuro.data.repositories.configuration.DataStoreAppSettingsRepository
 import com.jetpackduba.gitnuro.domain.repositories.AppSettingsRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +22,10 @@ interface IVerticalSplitPaneConfig {
 class VerticalSplitPaneConfig @Inject constructor(
     private val appSettingsRepository: AppSettingsRepository,
 ) : IVerticalSplitPaneConfig {
-    private val _firstPaneWidth = MutableStateFlow<Float>(appSettingsRepository.firstPaneWidth)
+    private val _firstPaneWidth = MutableStateFlow(appSettingsRepository.sessionState.value.firstPaneWidth)
     override val firstPaneWidth: StateFlow<Float> = _firstPaneWidth
 
-    private val _thirdPaneWidth = MutableStateFlow<Float>(appSettingsRepository.thirdPaneWidth)
+    private val _thirdPaneWidth = MutableStateFlow(appSettingsRepository.sessionState.value.thirdPaneWidth)
     override val thirdPaneWidth: StateFlow<Float> = _thirdPaneWidth
 
     private val _onPanelsWidthPersisted = MutableSharedFlow<Unit>()
@@ -41,12 +40,12 @@ class VerticalSplitPaneConfig @Inject constructor(
     }
 
     override suspend fun persistFirstPaneWidth() {
-        appSettingsRepository.firstPaneWidth = _firstPaneWidth.value
+        appSettingsRepository.setFirstPaneWidth(_firstPaneWidth.value)
         _onPanelsWidthPersisted.emit(Unit)
     }
 
     override suspend fun persistThirdPaneWidth() {
-        appSettingsRepository.thirdPaneWidth = _thirdPaneWidth.value
+        appSettingsRepository.setThirdPaneWidth(_thirdPaneWidth.value)
         _onPanelsWidthPersisted.emit(Unit)
     }
 }

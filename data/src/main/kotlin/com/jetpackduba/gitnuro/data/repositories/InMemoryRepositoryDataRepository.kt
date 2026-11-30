@@ -129,15 +129,46 @@ class InMemoryRepositoryDataRepository @Inject constructor() : RepositoryDataRep
         flow: MutableStateFlow<DataState<T>>,
         block: suspend () -> Either<T, AppError>
     ) {
-        flow.value = DataState.Loading
+        // The previous value is intentionally kept while the block runs: the flows already start
+        // as Loading, and publishing Loading on every refresh made the UI flicker even when the
+        // data had not changed.
         val result = block()
 
-        flow.value = when (result) {
+        when (result) {
             is Either.Err -> {
                 printError(TAG, "Failed to load data: $result", (result.error as? GenericError)?.exception)
-                DataState.Error(result.error)
+                flow.value = DataState.Error(result.error)
             }
-            is Either.Ok -> DataState.Loaded(result.value)
+
+            is Either.Ok -> {
+                val currentState = flow.value
+
+                // If the new value is equal to the current one, keep the previous instance so
+                // Compose can skip recomposition.
+                val isSameAsCurrent = currentState is DataState.Loaded<*> &&
+                        isSameData(currentState.data, result.value)
+
+                if (!isSameAsCurrent) {
+                    flow.value = DataState.Loaded(result.value)
+                }
+            }
         }
+    }
+
+    /**
+     * Cheap equality used to skip re-publishing unchanged data. [GraphCommits] is not compared
+     * with its data-class equals because that would deep-compare every [Commit] in the graph;
+     * comparing the maximum lane and the ordered commit keys is enough to decide whether the
+     * graph changed.
+     */
+    private fun isSameData(oldData: Any?, newData: Any?): Boolean {
+        if (oldData === newData) return true
+
+        if (oldData is GraphCommits && newData is GraphCommits) {
+            return oldData.maxLane == newData.maxLane &&
+                    oldData.commits.keys.toList() == newData.commits.keys.toList()
+        }
+
+        return oldData == newData
     }
 }

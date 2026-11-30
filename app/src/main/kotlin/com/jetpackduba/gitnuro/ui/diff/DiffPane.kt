@@ -205,6 +205,13 @@ fun DiffPane(
                             onOpenSubmodule = { viewModel.openSubmodule(diffResult.diffEntry.filePath) }
                         )
                     }
+
+                    is DiffResult.TooLarge -> {
+                        TooLargeDiff(
+                            diffResult = diffResult,
+                            onLoadDiff = { viewModel.loadLargeDiffAnyway() },
+                        )
+                    }
                 }
             }
 
@@ -290,6 +297,51 @@ fun NonTextDiff(diffResult: DiffResult.NonText, onOpenFileWithExternalApp: (Stri
 }
 
 @Composable
+fun TooLargeDiff(diffResult: DiffResult.TooLarge, onLoadDiff: () -> Unit) {
+    val exceedsRawFileSizeLimit =
+        diffResult.oldContent == EntryContent.TooLargeEntry || diffResult.newContent == EntryContent.TooLargeEntry
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(all = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Changes are too large to display",
+            style = MaterialTheme.typography.h4,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colors.onBackground,
+        )
+
+        Text(
+            text = diffResult.diffEntry.filePath,
+            style = MaterialTheme.typography.body1,
+            color = MaterialTheme.colors.onBackgroundSecondary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+
+        Text(
+            text = if (exceedsRawFileSizeLimit) {
+                "The file is larger than 5 MB"
+            } else {
+                "The diff is larger than 1 MB or contains very long lines"
+            },
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onBackgroundSecondary,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+
+        PrimaryButton(
+            modifier = Modifier.padding(top = 16.dp),
+            text = "Load diff",
+            onClick = onLoadDiff,
+        )
+    }
+}
+
+@Composable
 fun SubmoduleDiff(diffResult: DiffResult.Submodule, onOpenSubmodule: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -362,10 +414,15 @@ fun SideDiff(entryContent: EntryContent, onOpenFileWithExternalApp: (String) -> 
             onOpenFileWithExternalApp = { onOpenFileWithExternalApp(entryContent.imagePath) }
         )
 
+        EntryContent.TooLargeEntry -> Text(
+            text = "Changes are too large to display",
+            style = MaterialTheme.typography.body1,
+            color = MaterialTheme.colors.onBackground,
+        )
+
         else -> {
         }
 //        is EntryContent.Text -> //TODO maybe have a text view if the file was a binary before?
-// TODO Show some info about this       EntryContent.TooLargeEntry -> TODO()
     }
 }
 

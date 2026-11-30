@@ -11,5 +11,6 @@ interface IGetDiffContentGitAction {
         diffEntry: DiffEntry,
         oldTreeIterator: AbstractTreeIterator?,
         newTreeIterator: AbstractTreeIterator?,
+        forceLoadLargeDiff: Boolean = false,
     ): DiffContent
 }

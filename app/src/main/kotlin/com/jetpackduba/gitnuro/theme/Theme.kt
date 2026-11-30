@@ -11,10 +11,9 @@ import androidx.compose.ui.unit.dp
 import com.jetpackduba.gitnuro.domain.models.ui.LinesHeightType
 import com.jetpackduba.gitnuro.domain.models.ui.Theme
 import com.jetpackduba.gitnuro.ui.dropdowns.DropDownOption
-import kotlinx.coroutines.flow.MutableStateFlow
 
 private val defaultAppTheme: ColorsScheme = darkTheme
-private var appTheme: MutableStateFlow<ColorsScheme> = MutableStateFlow(defaultAppTheme)
+internal val LocalAppColors = staticCompositionLocalOf<ColorsScheme> { defaultAppTheme }
 internal val LocalLinesHeight = compositionLocalOf { spacedLineHeight }
 
 class LinesHeight internal constructor(
@@ -53,10 +52,11 @@ fun AppTheme(
         LinesHeightType.COMPACT -> compactLineHeight
     }
 
-    appTheme.value = theme
-
     val composeColors = theme.toComposeColors()
-    val compositionValues = arrayOf(LocalLinesHeight provides lineHeight)
+    val compositionValues = arrayOf(
+        LocalAppColors provides theme,
+        LocalLinesHeight provides lineHeight,
+    )
 
     CompositionLocalProvider(values = compositionValues) {
         MaterialTheme(
@@ -76,7 +76,8 @@ val MaterialTheme.linesHeight: LinesHeight
 
 private val theme: ColorsScheme
     @Composable
-    get() = appTheme.collectAsState().value
+    @ReadOnlyComposable
+    get() = LocalAppColors.current
 
 val Colors.backgroundSelected: Color
     @Composable

@@ -318,6 +318,15 @@ fun ColumnScope.ChangesList(
                     listOf(statusEntry),
                 )
             },
+            onResolveOurs = {
+                onAction(StatusAction.ResolveConflict(statusEntry, ConflictResolution.OURS))
+            },
+            onResolveTheirs = {
+                onAction(StatusAction.ResolveConflict(statusEntry, ConflictResolution.THEIRS))
+            },
+            onResolveDelete = {
+                onAction(StatusAction.ResolveConflict(statusEntry, ConflictResolution.DELETE))
+            },
         )
     }
 

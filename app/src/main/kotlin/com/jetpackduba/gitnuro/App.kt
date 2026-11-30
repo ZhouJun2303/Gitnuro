@@ -14,12 +14,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.navigation3.runtime.NavKey
@@ -35,8 +35,11 @@ import com.jetpackduba.gitnuro.data.git.signers.SshSigner
 import com.jetpackduba.gitnuro.domain.TempFilesManager
 import com.jetpackduba.gitnuro.domain.credentials.CredentialsRequest
 import com.jetpackduba.gitnuro.domain.models.*
+import com.jetpackduba.gitnuro.domain.repositories.AppSettingsRepository
 import com.jetpackduba.gitnuro.domain.repositories.CompletedTask
 import com.jetpackduba.gitnuro.domain.services.AppSettingsService
+import com.jetpackduba.gitnuro.extensions.preferenceValue
+import com.jetpackduba.gitnuro.extensions.toWindowPlacement
 import com.jetpackduba.gitnuro.keybindings.KeybindingOption
 import com.jetpackduba.gitnuro.keybindings.matchesBinding
 import com.jetpackduba.gitnuro.lfs.AppLfsFactory
@@ -52,6 +55,7 @@ import com.jetpackduba.gitnuro.ui.context_menu.AppPopupMenu
 import com.jetpackduba.gitnuro.viewmodels.RepositoryTabViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.eclipse.jgit.lib.GpgConfig
 import org.eclipse.jgit.lib.Signers
@@ -95,6 +99,7 @@ sealed interface Screen : NavKey {
 class App @Inject constructor(
     private val appStateManager: AppStateManager,
     private val appSettings: AppSettingsService,
+    private val appSettingsRepository: AppSettingsRepository,
     private val appEnvInfo: AppEnvInfo,
     private val appViewModel: AppViewModel,
     private val tempFilesManager: TempFilesManager,
@@ -114,13 +119,18 @@ class App @Inject constructor(
         Signers.set(GpgConfig.GpgFormat.OPENPGP, gpgSigner)
         Signers.set(GpgConfig.GpgFormat.SSH, sshSigner)
 
-        val windowPlacement = WindowPlacement.Maximized //appSettingsRepository.windowPlacement.toWindowPlacement
+        // Session values (tabs, recent repositories, pane widths, window placement) are read from DataStore.
+        // This must complete before the values below are read synchronously.
+        appSettingsRepository.initializeSession()
+
+        val windowPlacement = appSettingsRepository.sessionState.value.windowPlacement.toWindowPlacement
         val dirToOpen = getDirToOpen(args)
 
         appEnvInfo.isFlatpak = args.contains("--flatpak")
         appStateManager.loadRepositoriesTabs()
 
         appViewModel.loadPersistedTabs()
+        appViewModel.startAutomaticFetch()
         LfsFactory.setInstance(lfsFactory)
 
         if (dirToOpen != null)
@@ -178,8 +188,13 @@ class App @Inject constructor(
                 size = DpSize(1280.dp, 720.dp)
             )
 
-            // Save window state for next time the Window is started
-            // TODO appSettings.windowPlacement = windowState.placement.preferenceValue
+            // Persist the window placement so the next launch restores it. It is also written on close request
+            // below, but persisting on change keeps the stored value up to date even if the process is killed.
+            LaunchedEffect(windowState.placement) {
+                appSettingsRepository.setWindowPlacement(windowState.placement.preferenceValue)
+            }
+
+            val applicationScope = rememberCoroutineScope()
 
             val currentTab = appViewModel.currentTab.collectAsState().value
             val tabName = currentTab?.name?.collectAsState()?.value
@@ -192,12 +207,28 @@ class App @Inject constructor(
             Window(
                 title = "${System.getenv("title") ?: AppConstants.APP_NAME} - $currentTabName",
                 onCloseRequest = {
-                    tempFilesManager.clearAll()
-                    this@application.exitApplication()
+                    // Save the final window placement and session state before exiting. A persistence failure
+                    // must never prevent the app from closing.
+                    applicationScope.launch {
+                        try {
+                            appSettingsRepository.setWindowPlacement(windowState.placement.preferenceValue)
+                            appViewModel.updatePersistedTabs()
+                        } finally {
+                            tempFilesManager.clearAll()
+                            this@application.exitApplication()
+                        }
+                    }
                 },
                 state = windowState,
                 icon = painterResource(Res.drawable.logo),
             ) {
+                // The automatic background fetch only runs while the window is focused, so keep the
+                // view model informed about focus changes.
+                val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(isWindowFocused) {
+                    appViewModel.setWindowFocused(isWindowFocused)
+                }
+
                 val compositionValues: MutableList<ProvidedValue<*>> =
                     mutableListOf(LocalTextContextMenu provides AppPopupMenu())
 

@@ -9,7 +9,9 @@ import javax.inject.Inject
 import kotlin.math.min
 
 class TextDiffFromDiffLinesGitAction @Inject constructor() : ITextDiffFromDiffLinesGitAction {
-    override operator fun invoke(lines: List<Line>): List<Line> {
+    override operator fun invoke(lines: List<Line>, deadline: Long): List<Line> {
+        if (System.currentTimeMillis() >= deadline) return lines
+
         val linesToDiff = mutableListOf<Line>()
 
         var contextCount = 0
@@ -36,7 +38,7 @@ class TextDiffFromDiffLinesGitAction @Inject constructor() : ITextDiffFromDiffLi
                 (index == lines.lastIndex || index == lastNonContextIndex)
             ) {
                 if (linesToDiff.isNotEmpty()) {
-                    val ne = diffHunkLines(linesToDiff.trimContextLines())
+                    val ne = diffHunkLines(linesToDiff.trimContextLines(), deadline)
                     newLines.addAll(ne)
 
                     if (line.lineType == LineType.CONTEXT) {
@@ -60,7 +62,17 @@ class TextDiffFromDiffLinesGitAction @Inject constructor() : ITextDiffFromDiffLi
         return subList(firsNonContextIndex, min(count(), lastNonContextIndex + 1))
     }
 
-    private fun diffHunkLines(lines: List<Line>): List<Line> {
+    private fun diffHunkLines(lines: List<Line>, deadline: Long): List<Line> {
+        if (System.currentTimeMillis() >= deadline) return lines
+
+        // Fast path (same idea as Fork's PatchHighlighter): if the block has the same number of removed and
+        // added lines and every pair has the same length, the word-level diff can be computed by comparing
+        // the common prefix and suffix of each pair. This is O(n) and avoids running DMP entirely.
+        matchEqualLengthLines(lines)?.let { return it }
+
+        val remainingMillis = deadline - System.currentTimeMillis()
+
+        if (remainingMillis <= 0) return lines
 
         val oldText = lines
             .filter { it.lineType == LineType.CONTEXT || it.lineType == LineType.REMOVED }
@@ -74,6 +86,9 @@ class TextDiffFromDiffLinesGitAction @Inject constructor() : ITextDiffFromDiffLi
         var newIndex = 0
 
         val dmp = DiffMatchPatch()
+        // Never exceed the global budget. Note that DMP treats a timeout <= 0 as "infinite", hence the
+        // remainingMillis <= 0 check above.
+        dmp.diffTimeout = min(1.0f, remainingMillis / 1000f)
 
         val diffs = dmp.diffMain(oldText, newText, false)
 
@@ -155,6 +170,120 @@ class TextDiffFromDiffLinesGitAction @Inject constructor() : ITextDiffFromDiffLi
         }
 
         return newLines
+    }
+
+    /**
+     * Builds the word-level diff without DMP when every removed line can be paired with an added line of the
+     * same length. Returns null when the block does not meet that condition (the caller then falls back to DMP).
+     */
+    private fun matchEqualLengthLines(lines: List<Line>): List<Line>? {
+        val removedLines = lines.filter { it.lineType == LineType.REMOVED }
+        val addedLines = lines.filter { it.lineType == LineType.ADDED }
+
+        if (removedLines.isEmpty() || removedLines.size != addedLines.size) return null
+
+        val allPairsHaveSameLength = removedLines.indices.all { index ->
+            removedLines[index].text.length == addedLines[index].text.length
+        }
+
+        if (!allPairsHaveSameLength) return null
+
+        val oldMatchLines = removedLines.mapIndexed { index, removedLine ->
+            prefixSuffixMatchLine(
+                lineText = removedLine.text,
+                otherText = addedLines[index].text,
+                middleOperation = DiffMatchPatch.Operation.DELETE,
+            )
+        }
+
+        val newMatchLines = addedLines.mapIndexed { index, addedLine ->
+            prefixSuffixMatchLine(
+                lineText = addedLine.text,
+                otherText = removedLines[index].text,
+                middleOperation = DiffMatchPatch.Operation.INSERT,
+            )
+        }
+
+        var oldIndex = 0
+        var newIndex = 0
+
+        return lines.map { line ->
+            when (line.lineType) {
+                LineType.CONTEXT -> line
+                LineType.ADDED -> line.copy(textDiffed = newMatchLines[newIndex++])
+                LineType.REMOVED -> line.copy(textDiffed = oldMatchLines[oldIndex++])
+            }
+        }
+    }
+
+    private fun prefixSuffixMatchLine(
+        lineText: String,
+        otherText: String,
+        middleOperation: DiffMatchPatch.Operation,
+    ): MatchLine {
+        val prefixLength = commonPrefixLength(lineText, otherText)
+        val maxSuffixLength = lineText.length - prefixLength
+        val suffixLength = commonSuffixLength(lineText, otherText, maxSuffixLength)
+        val middleEnd = lineText.length - suffixLength
+
+        val diffs = mutableListOf<DiffMatchPatch.Diff>()
+
+        if (prefixLength > 0) {
+            diffs.add(
+                DiffMatchPatch.Diff(
+                    DiffMatchPatch.Operation.EQUAL,
+                    lineText.substring(0, prefixLength),
+                )
+            )
+        }
+
+        if (middleEnd > prefixLength) {
+            diffs.add(
+                DiffMatchPatch.Diff(
+                    middleOperation,
+                    lineText.substring(prefixLength, middleEnd),
+                )
+            )
+        }
+
+        if (middleEnd < lineText.length) {
+            diffs.add(
+                DiffMatchPatch.Diff(
+                    DiffMatchPatch.Operation.EQUAL,
+                    lineText.substring(middleEnd),
+                )
+            )
+        }
+
+        if (diffs.isEmpty()) {
+            diffs.add(DiffMatchPatch.Diff(DiffMatchPatch.Operation.EQUAL, lineText))
+        }
+
+        return MatchLine(diffs)
+    }
+
+    private fun commonPrefixLength(first: String, second: String): Int {
+        val maxLength = min(first.length, second.length)
+        var length = 0
+
+        while (length < maxLength && first[length] == second[length]) {
+            length++
+        }
+
+        return length
+    }
+
+    private fun commonSuffixLength(first: String, second: String, maxLength: Int): Int {
+        var length = 0
+
+        while (
+            length < maxLength &&
+            first[first.length - 1 - length] == second[second.length - 1 - length]
+        ) {
+            length++
+        }
+
+        return length
     }
 }
 

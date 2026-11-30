@@ -14,21 +14,32 @@ import com.jetpackduba.gitnuro.domain.models.AppConfig
 import com.jetpackduba.gitnuro.domain.models.ProxyType
 import com.jetpackduba.gitnuro.domain.models.ui.AppWindowPlacement
 import com.jetpackduba.gitnuro.domain.repositories.AppSettingsRepository
+import com.jetpackduba.gitnuro.domain.repositories.SessionState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import java.util.prefs.Preferences as LegacyPreferences
 
 private const val PREFERENCES_NAME = "GitnuroConfig"
 
+// Legacy java.util.prefs keys. They are only read during the one-time migration to DataStore.
 private const val PREF_LATEST_REPOSITORIES_TABS_OPENED = "latestRepositoriesTabsOpened"
 private const val PREF_LATEST_REPOSITORY_TAB_SELECTED = "latestRepositoryTabSelected"
 private const val PREF_LAST_OPENED_REPOSITORIES_PATH = "lastOpenedRepositoriesList"
 private const val PREF_WINDOW_PLACEMENT = "windowsPlacement"
 private const val PREF_FIRST_PANE_WIDTH = "firstPaneWidth"
 private const val PREF_THIRD_PANE_WIDTH = "thirdPaneWidth"
-private const val DEFAULT_FIRST_PANE_WIDTH = 220f
-private const val DEFAULT_THIRD_PANE_WIDTH = 330f
+
+/** Current version of the session settings stored in DataStore. Bump it and add a branch in [runMigrations]. */
+private const val SETTINGS_SCHEMA_VERSION = 1
+private const val SETTINGS_SCHEMA_VERSION_LEGACY = 0
 
 private val scaleUiPreference get() = floatPreferencesKey("scale_ui")
 private val themePreference get() = stringPreferencesKey("theme")
@@ -48,6 +59,7 @@ private val avatarProviderPreference get() = stringPreferencesKey("avatar_provid
 
 private val fastForwardMergePreference get() = booleanPreferencesKey("fast_forward_merge")
 private val autoStashOnMergePreference get() = booleanPreferencesKey("auto_stash_on_merge")
+private val autoFetchPreference get() = booleanPreferencesKey("auto_fetch")
 private val pullWithRebasePreference get() = booleanPreferencesKey("pull_with_rebase")
 private val pushWithLeasePreference get() = booleanPreferencesKey("push_with_lease")
 private val cloneDefaultDirectoryPreference get() = stringPreferencesKey("clone_default_directory")
@@ -63,6 +75,15 @@ private val cacheCredentialsPreference get() = booleanPreferencesKey("cache_cred
 private val terminalPathPreference get() = stringPreferencesKey("terminal_path")
 
 private val verifySslPreference get() = booleanPreferencesKey("verify_ssl")
+
+// Session settings. The values keep the same representation the legacy java.util.prefs entries had.
+private val latestTabsOpenedPreference get() = stringPreferencesKey("latest_tabs_opened")
+private val latestRepositoryTabSelectedPreference get() = intPreferencesKey("latest_repository_tab_selected")
+private val latestOpenedRepositoriesPathPreference get() = stringPreferencesKey("latest_opened_repositories_path")
+private val firstPaneWidthPreference get() = floatPreferencesKey("first_pane_width")
+private val thirdPaneWidthPreference get() = floatPreferencesKey("third_pane_width")
+private val windowPlacementPreference get() = intPreferencesKey("window_placement")
+private val settingsSchemaVersionPreference get() = intPreferencesKey("settings_schema_version")
 
 operator fun <T> Flow<Preferences>.get(key: Preferences.Key<T>): Flow<T?> {
     return this.map { it[key] }
@@ -114,6 +135,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
     override val pushWithLease get() = preferences.data[pushWithLeasePreference]
     override val fastForwardMerge get() = preferences.data[fastForwardMergePreference]
     override val autoStashOnMerge get() = preferences.data[autoStashOnMergePreference]
+    override val autoFetch get() = preferences.data[autoFetchPreference]
     override val cloneDefaultDirectory get() = preferences.data[cloneDefaultDirectoryPreference]
 
 
@@ -136,6 +158,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
         preferences.apply {
             when (appConfig) {
                 is AppConfig.AutoStashOnMerge -> setValue(autoStashOnMergePreference, appConfig.value)
+                is AppConfig.AutoFetch -> setValue(autoFetchPreference, appConfig.value)
                 is AppConfig.CloneDefaultDirectory -> setValue(cloneDefaultDirectoryPreference, appConfig.value)
                 is AppConfig.DateFormatCustomFormat -> setValue(dateFormatCustomFormatPreference, appConfig.value)
                 is AppConfig.DateFormatIs24h -> setValue(dateFormatIs24hPreference, appConfig.value)
@@ -170,53 +193,189 @@ class DataStoreAppSettingsRepository @Inject constructor(
         }
     }
 
-    private val preferencesLegacy: LegacyPreferences = LegacyPreferences.userRoot().node(PREFERENCES_NAME)
+    // Session settings. DataStore is the single source of truth; the legacy java.util.prefs node is only read once
+    // during the migration performed by initializeSession().
+    private val _sessionState = MutableStateFlow(SessionState())
+    override val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
-    override var latestTabsOpened: String
-        get() = preferencesLegacy.get(PREF_LATEST_REPOSITORIES_TABS_OPENED, "")
-        set(value) {
-            preferencesLegacy.put(PREF_LATEST_REPOSITORIES_TABS_OPENED, value)
+    private val sessionInitializationMutex = Mutex()
+
+    @Volatile
+    private var sessionInitialized = false
+
+    override suspend fun initializeSession() {
+        if (sessionInitialized) return
+
+        sessionInitializationMutex.withLock {
+            if (sessionInitialized) return
+
+            var preferencesSnapshot = preferences.data.first()
+
+            val storedVersion = preferencesSnapshot[settingsSchemaVersionPreference] ?: SETTINGS_SCHEMA_VERSION_LEGACY
+            if (storedVersion < SETTINGS_SCHEMA_VERSION) {
+                preferencesSnapshot = runMigrations(preferencesSnapshot)
+            }
+
+            _sessionState.value = preferencesSnapshot.toSessionState()
+            sessionInitialized = true
+        }
+    }
+
+    /**
+     * Applies every migration pending for the stored schema version. Each branch must be idempotent and must persist
+     * the version it migrates to, so the loop can never run forever.
+     */
+    private suspend fun runMigrations(snapshot: Preferences): Preferences {
+        var currentPreferences = snapshot
+        var currentVersion = currentPreferences[settingsSchemaVersionPreference] ?: SETTINGS_SCHEMA_VERSION_LEGACY
+
+        while (currentVersion < SETTINGS_SCHEMA_VERSION) {
+            currentPreferences = when (currentVersion) {
+                SETTINGS_SCHEMA_VERSION_LEGACY -> migrateFromLegacyPreferences()
+                else -> return currentPreferences
+            }
+
+            val migratedVersion = currentPreferences[settingsSchemaVersionPreference] ?: SETTINGS_SCHEMA_VERSION_LEGACY
+            if (migratedVersion <= currentVersion) {
+                // The migration did not persist a new version; stop instead of looping forever.
+                return currentPreferences
+            }
+
+            currentVersion = migratedVersion
         }
 
-    override var latestRepositoryTabSelected: Int
-        get() = preferencesLegacy.getInt(PREF_LATEST_REPOSITORY_TAB_SELECTED, -1)
-        set(value) {
-            preferencesLegacy.putInt(PREF_LATEST_REPOSITORY_TAB_SELECTED, value)
-        }
+        return currentPreferences
+    }
 
-    override var latestOpenedRepositoriesPath: String
-        get() = preferencesLegacy.get(PREF_LAST_OPENED_REPOSITORIES_PATH, "")
-        set(value) {
-            preferencesLegacy.put(PREF_LAST_OPENED_REPOSITORIES_PATH, value)
-        }
+    /**
+     * Version 0 -> 1: import the session values that used to live in java.util.prefs into DataStore.
+     *
+     * Values already present in DataStore always win, and the legacy preferences are not deleted, so a downgrade to
+     * an older build does not lose data.
+     */
+    private suspend fun migrateFromLegacyPreferences(): Preferences {
+        val legacy = readLegacySessionData()
 
-    override var firstPaneWidth: Float
-        get() {
-            return preferencesLegacy.getFloat(PREF_FIRST_PANE_WIDTH, DEFAULT_FIRST_PANE_WIDTH)
-        }
-        set(value) {
-            preferencesLegacy.putFloat(PREF_FIRST_PANE_WIDTH, value)
-        }
+        return preferences.updateData { data ->
+            val updated = data.toMutablePreferences()
 
-    override var thirdPaneWidth: Float
-        get() {
-            return preferencesLegacy.getFloat(PREF_THIRD_PANE_WIDTH, DEFAULT_THIRD_PANE_WIDTH)
-        }
-        set(value) {
-            preferencesLegacy.putFloat(PREF_THIRD_PANE_WIDTH, value)
-        }
+            if (updated[latestTabsOpenedPreference] == null) {
+                updated[latestTabsOpenedPreference] = legacy.latestTabsOpened
+            }
+            if (updated[latestRepositoryTabSelectedPreference] == null) {
+                updated[latestRepositoryTabSelectedPreference] = legacy.latestRepositoryTabSelected
+            }
+            if (updated[latestOpenedRepositoriesPathPreference] == null) {
+                updated[latestOpenedRepositoriesPathPreference] = legacy.latestOpenedRepositoriesPath
+            }
+            if (updated[firstPaneWidthPreference] == null) {
+                updated[firstPaneWidthPreference] = legacy.firstPaneWidth
+            }
+            if (updated[thirdPaneWidthPreference] == null) {
+                updated[thirdPaneWidthPreference] = legacy.thirdPaneWidth
+            }
+            if (updated[windowPlacementPreference] == null) {
+                updated[windowPlacementPreference] = legacy.windowPlacement.value
+            }
 
-
-    var windowPlacement: AppWindowPlacement
-        get() {
-            // FIXME Preference doing nothing here
-            val placement = preferencesLegacy.getInt(PREF_WINDOW_PLACEMENT, 0)
-
-            return AppWindowPlacement.MAXIMIZED
+            updated[settingsSchemaVersionPreference] = SETTINGS_SCHEMA_VERSION
+            updated
         }
-        set(placement) {
-            //preferences.putInt(PREF_WINDOW_PLACEMENT, placement.value)
+    }
+
+    private fun readLegacySessionData(): LegacySessionData {
+        val defaults = SessionState()
+
+        return try {
+            val userRoot = LegacyPreferences.userRoot()
+
+            if (!userRoot.nodeExists(PREFERENCES_NAME)) {
+                // Nothing to migrate. Do not create the legacy node on fresh installs.
+                defaults.toLegacySessionData()
+            } else {
+                val legacy = userRoot.node(PREFERENCES_NAME)
+
+                LegacySessionData(
+                    latestTabsOpened = legacy.get(PREF_LATEST_REPOSITORIES_TABS_OPENED, defaults.latestTabsOpened),
+                    latestRepositoryTabSelected = legacy.getInt(
+                        PREF_LATEST_REPOSITORY_TAB_SELECTED,
+                        defaults.latestRepositoryTabSelected,
+                    ),
+                    latestOpenedRepositoriesPath = legacy.get(
+                        PREF_LAST_OPENED_REPOSITORIES_PATH,
+                        defaults.latestOpenedRepositoriesPath,
+                    ),
+                    firstPaneWidth = legacy.getFloat(PREF_FIRST_PANE_WIDTH, defaults.firstPaneWidth),
+                    thirdPaneWidth = legacy.getFloat(PREF_THIRD_PANE_WIDTH, defaults.thirdPaneWidth),
+                    windowPlacement = AppWindowPlacement.fromValue(
+                        legacy.getInt(PREF_WINDOW_PLACEMENT, defaults.windowPlacement.value)
+                    ),
+                )
+            }
+        } catch (e: Exception) {
+            // A broken/unsupported preferences store must not prevent the app from starting.
+            defaults.toLegacySessionData()
         }
+    }
+
+    private fun SessionState.toLegacySessionData() = LegacySessionData(
+        latestTabsOpened = latestTabsOpened,
+        latestRepositoryTabSelected = latestRepositoryTabSelected,
+        latestOpenedRepositoriesPath = latestOpenedRepositoriesPath,
+        firstPaneWidth = firstPaneWidth,
+        thirdPaneWidth = thirdPaneWidth,
+        windowPlacement = windowPlacement,
+    )
+
+    private fun Preferences.toSessionState(): SessionState = SessionState(
+        latestTabsOpened = this[latestTabsOpenedPreference] ?: "",
+        latestRepositoryTabSelected = this[latestRepositoryTabSelectedPreference] ?: -1,
+        latestOpenedRepositoriesPath = this[latestOpenedRepositoriesPathPreference] ?: "",
+        firstPaneWidth = this[firstPaneWidthPreference] ?: SessionState.DEFAULT_FIRST_PANE_WIDTH,
+        thirdPaneWidth = this[thirdPaneWidthPreference] ?: SessionState.DEFAULT_THIRD_PANE_WIDTH,
+        windowPlacement = AppWindowPlacement.fromValue(
+            this[windowPlacementPreference] ?: AppWindowPlacement.MAXIMIZED.value
+        ),
+    )
+
+    override suspend fun setLatestTabsOpened(value: String) {
+        preferences.setValue(latestTabsOpenedPreference, value)
+        _sessionState.update { it.copy(latestTabsOpened = value) }
+    }
+
+    override suspend fun setLatestRepositoryTabSelected(value: Int) {
+        preferences.setValue(latestRepositoryTabSelectedPreference, value)
+        _sessionState.update { it.copy(latestRepositoryTabSelected = value) }
+    }
+
+    override suspend fun setLatestOpenedRepositoriesPath(value: String) {
+        preferences.setValue(latestOpenedRepositoriesPathPreference, value)
+        _sessionState.update { it.copy(latestOpenedRepositoriesPath = value) }
+    }
+
+    override suspend fun setFirstPaneWidth(value: Float) {
+        preferences.setValue(firstPaneWidthPreference, value)
+        _sessionState.update { it.copy(firstPaneWidth = value) }
+    }
+
+    override suspend fun setThirdPaneWidth(value: Float) {
+        preferences.setValue(thirdPaneWidthPreference, value)
+        _sessionState.update { it.copy(thirdPaneWidth = value) }
+    }
+
+    override suspend fun setWindowPlacement(value: AppWindowPlacement) {
+        preferences.setValue(windowPlacementPreference, value.value)
+        _sessionState.update { it.copy(windowPlacement = value) }
+    }
+
+    private data class LegacySessionData(
+        val latestTabsOpened: String,
+        val latestRepositoryTabSelected: Int,
+        val latestOpenedRepositoriesPath: String,
+        val firstPaneWidth: Float,
+        val thirdPaneWidth: Float,
+        val windowPlacement: AppWindowPlacement,
+    )
 }
 
 fun initPreferencesPath() {

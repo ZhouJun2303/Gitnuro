@@ -19,11 +19,16 @@ class GetDiffUseCase @Inject constructor(
     private val generateSplitHunkFromDiffResultGitAction: IGenerateSplitHunkFromDiffResultGitAction,
     private val repositoryDataRepository: RepositoryDataRepository,
 ) {
-    suspend operator fun invoke(diffType: DiffType, diffViewType: DiffTextViewType, isDisplayFullFile: Boolean): ViewDiffResult {
+    suspend operator fun invoke(
+        diffType: DiffType,
+        diffViewType: DiffTextViewType,
+        isDisplayFullFile: Boolean,
+        forceLoadLargeDiff: Boolean = false,
+    ): ViewDiffResult {
         val repositoryPath = repositoryDataRepository.repositoryPath ?: return ViewDiffResult.None
 
         return try {
-            val diffFormat = formatDiffGitAction(repositoryPath, diffType, isDisplayFullFile).okOrNull()!!
+            val diffFormat = formatDiffGitAction(repositoryPath, diffType, isDisplayFullFile, forceLoadLargeDiff).okOrNull()!!
             val diffEntry = diffFormat.diffEntry
             if (
                 diffViewType == DiffTextViewType.Split &&

@@ -6,10 +6,19 @@ import com.jetpackduba.gitnuro.domain.errors.GitError
 import com.jetpackduba.gitnuro.domain.models.Commit
 import com.jetpackduba.gitnuro.domain.models.GraphCommit
 import com.jetpackduba.gitnuro.domain.models.GraphCommits
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
+import java.util.TreeSet
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlin.math.max
+
+/**
+ * Maximum number of lanes (columns) the graph can use, matching Fork's limit. Histories with more
+ * simultaneous branches reuse the last lane so that all per-commit lane computations stay bounded.
+ */
+private const val MAX_LANES = 200
 
 @TabScope
 class GraphLogGenerator @Inject constructor(
@@ -17,7 +26,16 @@ class GraphLogGenerator @Inject constructor(
 ) {
     // Key -> Reserved lane index. Value -> Commit that is reserved for
     private val reservedLanes = mutableMapOf<Int, String>()
+
+    // Reverse index: hash -> reserved lane indexes (sorted). Keeps getReservedLanesForHash O(k)
+    // instead of scanning every reserved lane for every commit.
+    private val reservedLanesByHash = mutableMapOf<String, TreeSet<Int>>()
+
     private val commitsToSkip = mutableSetOf<String>()
+
+    // A refresh (Pagination.None) and a pagination (Pagination.Paginated) may overlap, and both
+    // mutate the reserved lanes above. Serialize them so the shared state is never corrupted.
+    private val generationMutex = Mutex()
 
     suspend fun generate(
         repository: String,
@@ -26,7 +44,7 @@ class GraphLogGenerator @Inject constructor(
         stashes: HashSet<String>,
         forcedFirstLaneBranchHash: String?,
         pagination: Pagination,
-    ): GraphCommits {
+    ): GraphCommits = generationMutex.withLock {
         val graphRevWalker = graphRevWalkerProvider.get()
         val previousCommitsCount: Int
 
@@ -34,6 +52,7 @@ class GraphLogGenerator @Inject constructor(
             Pagination.None -> {
                 graphRevWalker.prepare(repository, hashes)
                 reservedLanes.clear()
+                reservedLanesByHash.clear()
                 previousCommitsCount = 0
                 // Reserving first lane only can happen when getting new data, not from pagination
                 if (forcedFirstLaneBranchHash != null) {
@@ -68,13 +87,15 @@ class GraphLogGenerator @Inject constructor(
             }
         }
 
-        return when (pagination) {
+        when (pagination) {
             Pagination.None -> GraphCommits(commits, maxLane = maxLane)
             is Pagination.Paginated -> {
-                val commits = LinkedHashMap(pagination.data).apply {
+                val allCommits = LinkedHashMap(pagination.data).apply {
                     putAll(commits)
                 }
-                GraphCommits(commits, maxLane = maxLane)
+                // New pages may not use as many lanes as the previous ones, so keep the maximum
+                // seen so far instead of only the lanes used by this batch.
+                GraphCommits(allCommits, maxLane = max(pagination.data.maxLane, maxLane))
             }
         }
     }
@@ -135,25 +156,39 @@ class GraphLogGenerator @Inject constructor(
     }
 
     private fun getReservedLanesForHash(hash: String, remove: Boolean = true): List<Int> {
-        val lanes = reservedLanes
-            .filter { (_, value) ->
-                value == hash
-            }
-            .keys
-            .toList()
-            .sorted()
+        val lanes = reservedLanesByHash[hash]?.toList().orEmpty()
 
         if (remove) {
             for (lane in lanes) {
                 reservedLanes.remove(lane)
             }
+            reservedLanesByHash.remove(hash)
         }
 
         return lanes
     }
 
     private fun reserve(hash: String, lane: Int) {
-        reservedLanes[lane] = hash
+        // Never index a lane outside the bound, even if a caller passes a stale value.
+        if (lane !in 0 until MAX_LANES) {
+            return
+        }
+
+        val previousHash = reservedLanes.put(lane, hash)
+
+        if (previousHash != null && previousHash != hash) {
+            val previousHashLanes = reservedLanesByHash[previousHash]
+
+            if (previousHashLanes != null) {
+                previousHashLanes.remove(lane)
+
+                if (previousHashLanes.isEmpty()) {
+                    reservedLanesByHash.remove(previousHash)
+                }
+            }
+        }
+
+        reservedLanesByHash.getOrPut(hash) { TreeSet() }.add(lane)
     }
 
     private fun nextAvailableLane(min: Int = 0): Int {
@@ -161,18 +196,15 @@ class GraphLogGenerator @Inject constructor(
             return 0
         }
 
-        var isAvailable = false
-        var lane = min
+        var lane = min.coerceIn(0, MAX_LANES - 1)
 
-        while (!isAvailable) {
-            isAvailable = !reservedLanes.containsKey(lane)
-
-            if (!isAvailable) {
-                lane++
-            }
+        while (lane < MAX_LANES && reservedLanes.containsKey(lane)) {
+            lane++
         }
 
-        return lane
+        // Every lane is in use: reuse the last one. Branches will visually merge, but the graph
+        // stays bounded and no lane >= MAX_LANES is ever reserved.
+        return if (lane < MAX_LANES) lane else MAX_LANES - 1
     }
 }
 

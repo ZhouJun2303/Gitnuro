@@ -2,17 +2,23 @@ package com.jetpackduba.gitnuro.ui
 
 import androidx.compose.runtime.Composable
 import com.jetpackduba.gitnuro.app.generated.resources.Res
+import com.jetpackduba.gitnuro.app.generated.resources.error_authentication_failed
 import com.jetpackduba.gitnuro.app.generated.resources.error_create_branch_already_exists
 import com.jetpackduba.gitnuro.app.generated.resources.error_create_branch_name_not_allowed
 import com.jetpackduba.gitnuro.app.generated.resources.error_hook_rejection
+import com.jetpackduba.gitnuro.app.generated.resources.error_local_changes_overwritten
+import com.jetpackduba.gitnuro.app.generated.resources.error_local_changes_overwritten_no_files
 import com.jetpackduba.gitnuro.app.generated.resources.error_open_repository_dir_not_found
 import com.jetpackduba.gitnuro.app.generated.resources.error_open_repository_path_is_not_dir
 import com.jetpackduba.gitnuro.app.generated.resources.error_open_repository_repo_not_found
 import com.jetpackduba.gitnuro.app.generated.resources.error_open_repository_repository_load
+import com.jetpackduba.gitnuro.app.generated.resources.error_repository_locked
 import com.jetpackduba.gitnuro.app.generated.resources.error_repository_path_not_set
 import com.jetpackduba.gitnuro.app.generated.resources.error_repository_read_error
 import com.jetpackduba.gitnuro.app.generated.resources.error_sign_ssh_key_not_found
 import com.jetpackduba.gitnuro.app.generated.resources.error_stash_no_data
+import com.jetpackduba.gitnuro.app.generated.resources.error_unresolved_conflicts
+import com.jetpackduba.gitnuro.app.generated.resources.error_unresolved_conflicts_with_paths
 import com.jetpackduba.gitnuro.domain.errors.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -31,6 +37,21 @@ fun AppError.getErrorText(): String {
         is StashChangesError -> when (this) {
             StashChangesError.NoDataToStash -> stringResource(Res.string.error_stash_no_data)
         }
+
+        RepositoryLockedError -> stringResource(Res.string.error_repository_locked)
+        is LocalChangesOverwrittenError -> if (this.paths.isEmpty()) {
+            stringResource(Res.string.error_local_changes_overwritten_no_files)
+        } else {
+            stringResource(Res.string.error_local_changes_overwritten, this.paths.joinToString(", "))
+        }
+
+        is UnresolvedConflictsError -> if (this.paths.isEmpty()) {
+            stringResource(Res.string.error_unresolved_conflicts)
+        } else {
+            stringResource(Res.string.error_unresolved_conflicts_with_paths, this.paths.joinToString(", "))
+        }
+
+        is AuthenticationFailedError -> stringResource(Res.string.error_authentication_failed)
 
         is OpenRepoError -> when (this) {
             OpenRepoError.DirectoryNotFoundError -> stringResource(Res.string.error_open_repository_dir_not_found)

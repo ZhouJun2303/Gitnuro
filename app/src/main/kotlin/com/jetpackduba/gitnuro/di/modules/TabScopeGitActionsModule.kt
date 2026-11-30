@@ -86,6 +86,10 @@ interface TabScopeGitActionsModule {
 
     @Binds
     @TabScope
+    fun bindsCloseRepositoryGitAction(action: CloseRepositoryGitAction): ICloseRepositoryGitAction
+
+    @Binds
+    @TabScope
     fun bindsContinueRebaseGitAction(action: ContinueRebaseGitAction): IContinueRebaseGitAction
 
     @Binds
@@ -343,6 +347,10 @@ interface TabScopeGitActionsModule {
     @Binds
     @TabScope
     fun bindsResetToCommitGitAction(action: ResetToCommitGitAction): IResetToCommitGitAction
+
+    @Binds
+    @TabScope
+    fun bindsResolveConflictGitAction(action: ResolveConflictGitAction): IResolveConflictGitAction
 
     @Binds
     @TabScope

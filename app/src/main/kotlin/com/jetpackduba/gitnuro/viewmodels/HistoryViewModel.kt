@@ -36,6 +36,8 @@ class HistoryViewModel @Inject constructor(
 
     var filePath: String = ""
 
+    private var currentDiffType: DiffType? = null
+
     val lazyListState = MutableStateFlow(
         LazyListState(
             0,
@@ -104,6 +106,7 @@ class HistoryViewModel @Inject constructor(
                 }
 
                 val diffType = DiffType.CommitDiff(diffEntry)
+                currentDiffType = diffType
                 _viewDiffResult.value = getDiffUseCase(diffType, settings.diffTextViewType.first(), settings.diffDisplayFullFile.first())
             } catch (ex: Exception) {
                 if (ex is MissingDiffEntryException) {
@@ -113,6 +116,21 @@ class HistoryViewModel @Inject constructor(
                     ex.printStackTrace()
             }
         }
+    }
+
+    /**
+     * Reloads the diff of the currently selected commit ignoring the size thresholds (the "Load diff" action
+     * shown when a history diff is too large to display).
+     */
+    fun loadLargeDiffAnyway() = viewModelScope.launch {
+        val diffType = currentDiffType ?: return@launch
+
+        _viewDiffResult.value = getDiffUseCase(
+            diffType,
+            settings.diffTextViewType.first(),
+            settings.diffDisplayFullFile.first(),
+            forceLoadLargeDiff = true,
+        )
     }
 }
 

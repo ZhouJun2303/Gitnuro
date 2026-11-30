@@ -97,6 +97,21 @@ enum class KeybindingOption {
      * Used to open the settings screen
      */
     SETTINGS,
+
+    /**
+     * Used to open or focus the log search
+     */
+    SEARCH,
+
+    /**
+     * Used to go to the next log search result
+     */
+    SEARCH_NEXT,
+
+    /**
+     * Used to go to the previous log search result
+     */
+    SEARCH_PREVIOUS,
 }
 
 
@@ -156,6 +171,15 @@ private fun baseKeybindings() = mapOf(
     KeybindingOption.SETTINGS to listOf(
         Keybinding(key = Key.S, control = true, alt = true),
     ),
+    KeybindingOption.SEARCH to listOf(
+        Keybinding(key = Key.F, control = true),
+    ),
+    KeybindingOption.SEARCH_NEXT to listOf(
+        Keybinding(key = Key.F3),
+    ),
+    KeybindingOption.SEARCH_PREVIOUS to listOf(
+        Keybinding(key = Key.F3, shift = true),
+    ),
 )
 
 private fun linuxKeybindings(): Map<KeybindingOption, List<Keybinding>> = baseKeybindings()
@@ -176,6 +200,7 @@ private fun macKeybindings(): Map<KeybindingOption, List<Keybinding>> {
         KeybindingOption.OPEN_NEW_TAB,
         KeybindingOption.CLOSE_CURRENT_TAB,
         KeybindingOption.SETTINGS,
+        KeybindingOption.SEARCH,
     )
 
     for (key in keysToReplaceControlWithCommand) {

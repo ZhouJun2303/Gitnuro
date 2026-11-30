@@ -31,7 +31,10 @@ class UnstageHunkGitAction @Inject constructor(
                 side = DiffEntry.Side.NEW,
                 entry = diffEntry,
                 oldTreeIterator = null,
-                newTreeIterator = null
+                newTreeIterator = null,
+                // The user is already looking at this hunk (possibly after choosing "Load diff"),
+                // so the size guard used when previewing diffs must not block unstaging it.
+                forceLoadLargeDiff = true,
             )
 
             if (entryContent !is EntryContent.Text)

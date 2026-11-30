@@ -23,6 +23,12 @@ sealed class DiffResult(
         val newBinaryContent: EntryContent,
     ) : DiffResult(diffEntry)
 
+    class TooLarge(
+        diffEntry: DiffEntry,
+        val oldContent: EntryContent,
+        val newContent: EntryContent,
+    ) : DiffResult(diffEntry)
+
     class Submodule(
         diffEntry: DiffEntry,
         val submodule: com.jetpackduba.gitnuro.domain.models.Submodule?,

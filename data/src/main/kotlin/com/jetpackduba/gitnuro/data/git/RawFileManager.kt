@@ -23,6 +23,12 @@ private const val DEFAULT_BINARY_FILE_THRESHOLD = PackConfig.DEFAULT_BIG_FILE_TH
 private const val IMAGE_CONTENT_TYPE = "image/"
 
 /**
+ * Maximum size of a single file (in bytes) that will be loaded and shown in a diff. Anything larger is refused
+ * before loading it into memory. Matches Fork's 5 MB pre-check for untracked files.
+ */
+private const val MAX_RAW_FILE_SIZE_TO_DIFF = 5L * 1024 * 1024
+
+/**
  * Max of chars that a file name can have. Used to avoid issues with OS chars limit in file names.
  */
 private const val FILE_NAME_MAX_LENGTH = 250
@@ -42,6 +48,7 @@ class RawFileManager @Inject constructor(
         entry: DiffEntry,
         oldTreeIterator: AbstractTreeIterator?,
         newTreeIterator: AbstractTreeIterator?,
+        forceLoadLargeDiff: Boolean = false,
     ): EntryContent {
         if (entry.getMode(side) === FileMode.MISSING) return EntryContent.Missing
         if (entry.getMode(side).objectType == Constants.OBJ_COMMIT) return EntryContent.Submodule
@@ -61,6 +68,11 @@ class RawFileManager @Inject constructor(
                 source.open(side, entry), entry.diffAttribute
             )
 
+            // Images are never pre-rejected: they are not rendered as text diffs and can be large by nature.
+            if (!forceLoadLargeDiff && ldr.isLargerThan(MAX_RAW_FILE_SIZE_TO_DIFF) && !isImage(entry)) {
+                return EntryContent.TooLargeEntry
+            }
+
             return try {
                 EntryContent.Text(RawText.load(ldr, DEFAULT_BINARY_FILE_THRESHOLD))
             } catch (ex: BinaryBlobException) {
@@ -70,6 +82,20 @@ class RawFileManager @Inject constructor(
                     EntryContent.Binary
             }
         }
+    }
+
+    /**
+     * Returns true when the loader reports a known size larger than [limit]. Loaders without a known size
+     * (for example, contents behind a smudge filter) are not rejected.
+     */
+    private fun ObjectLoader.isLargerThan(limit: Long): Boolean {
+        val loaderSize = try {
+            size
+        } catch (ex: Exception) {
+            return false
+        }
+
+        return loaderSize >= 0 && loaderSize > limit
     }
 
     private fun source(iterator: AbstractTreeIterator, reader: ObjectReader): ContentSource {

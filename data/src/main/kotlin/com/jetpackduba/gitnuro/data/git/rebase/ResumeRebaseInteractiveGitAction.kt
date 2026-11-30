@@ -1,7 +1,7 @@
 package com.jetpackduba.gitnuro.data.git.rebase
 
 import com.jetpackduba.gitnuro.data.git.JGit
-import com.jetpackduba.gitnuro.domain.exceptions.UncommittedChangesDetectedException
+import com.jetpackduba.gitnuro.domain.exceptions.UnresolvedConflictsException
 import com.jetpackduba.gitnuro.domain.interfaces.IResumeRebaseInteractiveGitAction
 import org.eclipse.jgit.api.RebaseCommand
 import org.eclipse.jgit.api.RebaseResult
@@ -17,14 +17,34 @@ class ResumeRebaseInteractiveGitAction @Inject constructor(
                 .setOperation(RebaseCommand.Operation.PROCESS_STEPS)
                 .call()
 
-
             when (rebaseResult.status) {
-                RebaseResult.Status.FAILED -> throw UncommittedChangesDetectedException("Rebase interactive failed.")
-                RebaseResult.Status.UNCOMMITTED_CHANGES, RebaseResult.Status.CONFLICTS -> throw UncommittedChangesDetectedException(
-                    "You can't have uncommitted changes before starting a rebase interactive"
+                RebaseResult.Status.FAILED -> throw IllegalStateException(
+                    rebaseResult.failingPaths
+                        ?.keys
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { paths -> "Rebase interactive failed for: ${paths.joinToString()}" }
+                        ?: "Rebase interactive failed"
                 )
 
-                else -> {}
+                // The index still contains unmerged paths: the user must resolve them and
+                // continue again. Map to UnresolvedConflictsError so the files can be shown.
+                RebaseResult.Status.UNCOMMITTED_CHANGES -> throw UnresolvedConflictsException(
+                    rebaseResult.uncommittedChanges.orEmpty()
+                )
+
+                // A stopped or conflicted rebase is a normal pause that the UI refreshes and the
+                // user resumes; it must not be reported as a failure.
+                RebaseResult.Status.STOPPED,
+                RebaseResult.Status.CONFLICTS,
+                RebaseResult.Status.OK,
+                RebaseResult.Status.FAST_FORWARD,
+                RebaseResult.Status.UP_TO_DATE,
+                RebaseResult.Status.NOTHING_TO_COMMIT,
+                RebaseResult.Status.EDIT -> Unit
+
+                else -> Unit
             }
+
+            Unit
         }
 }

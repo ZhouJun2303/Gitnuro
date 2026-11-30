@@ -1,12 +1,12 @@
 package com.jetpackduba.gitnuro.data.git.workspace
 
 import com.jetpackduba.gitnuro.common.use
+import com.jetpackduba.gitnuro.data.git.GitErrorMapper
 import com.jetpackduba.gitnuro.data.git.JGit
 import com.jetpackduba.gitnuro.data.git.repository.GetRepositoryStateGitAction
 import com.jetpackduba.gitnuro.data.mappers.JGitCommitMapper
 import com.jetpackduba.gitnuro.data.mappers.JGitIdentityMapper
 import com.jetpackduba.gitnuro.domain.errors.Either
-import com.jetpackduba.gitnuro.domain.errors.GenericError
 import com.jetpackduba.gitnuro.domain.errors.GitError
 import com.jetpackduba.gitnuro.domain.errors.HookRejectionError
 import com.jetpackduba.gitnuro.domain.errors.bind
@@ -41,7 +41,7 @@ class DoCommitGitAction @Inject constructor(
                 // TODO Do we need to read the output as it was done before the refactor?
                 HookRejectionError(ex.hookStdErr)
             } else {
-                GenericError(ex.message.orEmpty())
+                GitErrorMapper.map(ex)
             }
         }
     ) { git ->

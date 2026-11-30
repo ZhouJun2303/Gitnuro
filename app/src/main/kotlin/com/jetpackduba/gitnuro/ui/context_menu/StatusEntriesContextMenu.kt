@@ -16,8 +16,33 @@ fun statusEntryContextMenuItems(
     onHistory: () -> Unit,
     onCopyFilePath: (relative: Boolean) -> Unit,
     onOpenFileInFolder: () -> Unit,
+    onResolveOurs: () -> Unit = {},
+    onResolveTheirs: () -> Unit = {},
+    onResolveDelete: () -> Unit = {},
 ): List<ContextMenuElement> {
     return mutableListOf<ContextMenuElement>().apply {
+        if (statusEntry.statusType == StatusType.CONFLICTING) {
+            addContextMenu(
+                composableLabel = { "Use ours" },
+                icon = { painterResource(Res.drawable.done) },
+                onClick = onResolveOurs,
+            )
+
+            addContextMenu(
+                composableLabel = { "Use theirs" },
+                icon = { painterResource(Res.drawable.remove_done) },
+                onClick = onResolveTheirs,
+            )
+
+            addContextMenu(
+                composableLabel = { "Delete file" },
+                icon = { painterResource(Res.drawable.delete) },
+                onClick = onResolveDelete,
+            )
+
+            add(ContextMenuElement.ContextSeparator)
+        }
+
         if (statusEntry.statusType != StatusType.ADDED) {
             addContextMenu(
                 composableLabel = { stringResource(Res.string.status_entries_context_menu_discard_file_changes) },
@@ -42,7 +67,8 @@ fun statusEntryContextMenuItems(
 
         if (
             entryType == EntryType.UNSTAGED &&
-            statusEntry.statusType != StatusType.REMOVED
+            statusEntry.statusType != StatusType.REMOVED &&
+            statusEntry.statusType != StatusType.CONFLICTING
         ) {
             addContextMenu(
                 composableLabel = { stringResource(Res.string.status_entries_context_menu_delete_file) },
