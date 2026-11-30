@@ -8119,6 +8119,21 @@ export class ShellState {
     return renameWorkspace(this, id, name);
   }
 
+  moveWorkspace(id: string, target: string, after: boolean) {
+    if (id === target || id === recentWorkspaceId || target === recentWorkspaceId) return;
+    const workspaces = this.settings.workspaces;
+    const from = workspaces.findIndex((item) => item.id === id);
+    const anchor = workspaces.findIndex((item) => item.id === target);
+    if (from < 0 || anchor < 0) return;
+    const to = anchor + Number(after) - Number(from < anchor);
+    if (to === from) return;
+    const next = [...workspaces];
+    next.splice(from, 1);
+    next.splice(to, 0, workspaces[from]);
+    this.settings.workspaces = next;
+    void this.savePrefs(false);
+  }
+
 
 
   async deleteWorkspace(id: string) {

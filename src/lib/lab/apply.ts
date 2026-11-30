@@ -1014,9 +1014,14 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       break;
     case "workspace":
       shell.draft = "实验室工作区";
-      shell.settings.workspaces = [
-        { id: "lab-team", name: "Lab Team", repositories: [], openTabs: [], selectedTab: 0, tabsSeeded: true },
-      ];
+      shell.settings.workspaces = ["Team", "Design", "Releases", "Frontend", "Backend", "Docs", "Tools", "Archive"].map((name) => ({
+        id: `lab-${name.toLowerCase()}`,
+        name: name === "Team" ? "Lab Team" : name,
+        repositories: [],
+        openTabs: [],
+        selectedTab: 0,
+        tabsSeeded: true,
+      }));
       shell.syncRecentWorkspace();
       break;
     case "reword":

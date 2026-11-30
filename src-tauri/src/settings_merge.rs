@@ -1,4 +1,27 @@
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
+
+fn record_id(row: &Value) -> Option<&str> {
+    row.get("id").and_then(Value::as_str)
+}
+
+pub fn apply_workspaces(current: &Value, before: &Value, edited: &Value) -> Value {
+    let mut merged = apply(current, before, edited);
+    let (Some(before), Some(edited), Some(rows)) = (before.as_array(), edited.as_array(), merged.as_array_mut()) else {
+        return merged;
+    };
+    let positions: HashMap<_, _> = edited.iter().filter_map(record_id).enumerate().map(|(index, id)| (id, index)).collect();
+    let before_ids: HashSet<_> = before.iter().filter_map(record_id).collect();
+    let retained = before.iter().filter_map(record_id).filter_map(|id| positions.get(id).copied());
+    let added = edited.iter().filter_map(record_id).filter(|id| !before_ids.contains(id)).map(|id| positions[id]);
+
+    // A rename, deletion or append from another window may use an older order.
+    if !retained.chain(added).eq(0..positions.len()) {
+        rows.sort_by_key(|row| record_id(row).and_then(|id| positions.get(id).copied()).unwrap_or(usize::MAX));
+    }
+    merged
+}
 
 /// Apply only edits relative to the writer's baseline. Unrelated window edits survive.
 pub fn apply(current: &Value, before: &Value, edited: &Value) -> Value {
@@ -41,5 +64,20 @@ mod tests {
         let current = json!({ "theme": "dark", "accounts": [{"id":"a", "label":"new", "token":"old"}, {"id":"other"}] });
         let edited = json!({ "theme": "light", "accounts": [{"id":"a", "label":"old", "token":"refreshed"}, {"id":"removed"}, {"id":"found"}] });
         assert_eq!(apply(&current, &before, &edited), json!({"theme":"dark", "accounts":[{"id":"a","label":"new","token":"refreshed"},{"id":"other"},{"id":"found"}]}));
+    }
+
+    #[test]
+    fn workspace_reorder_keeps_concurrent_edits_and_membership() {
+        let before = json!([{"id":"recent"}, {"id":"a", "name":"old"}, {"id":"b"}, {"id":"removed"}]);
+        let current = json!([{"id":"recent"}, {"id":"a", "name":"renamed"}, {"id":"b"}, {"id":"other"}]);
+        let edited = json!([{"id":"recent"}, {"id":"b"}, {"id":"a", "name":"old"}, {"id":"removed"}]);
+        let reordered = json!([{"id":"recent"}, {"id":"b"}, {"id":"a", "name":"renamed"}, {"id":"other"}]);
+        assert_eq!(apply_workspaces(&current, &before, &edited), reordered);
+
+        let renamed = json!([{"id":"recent"}, {"id":"a", "name":"updated"}, {"id":"b"}, {"id":"removed"}]);
+        assert_eq!(
+            apply_workspaces(&reordered, &before, &renamed),
+            json!([{"id":"recent"}, {"id":"b"}, {"id":"a", "name":"updated"}, {"id":"other"}]),
+        );
     }
 }

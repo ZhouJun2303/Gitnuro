@@ -1213,7 +1213,11 @@ fn save_settings(mut values: settings::Settings, fields: Option<Vec<String>>, be
         let edited = serde_json::to_value(&values).map_err(|error| error.to_string())?;
         for field in fields {
             if let Some(value) = edited.get(&field) {
-                current[&field] = if let Some(base) = before.as_ref().and_then(|base| base.get(&field)) { settings_merge::apply(&current[&field], base, value) } else { value.clone() };
+                current[&field] = match before.as_ref().and_then(|base| base.get(&field)) {
+                    Some(base) if field == "workspaces" => settings_merge::apply_workspaces(&current[&field], base, value),
+                    Some(base) => settings_merge::apply(&current[&field], base, value),
+                    None => value.clone(),
+                };
             }
         }
         values = serde_json::from_value(current).map_err(|error| error.to_string())?;
