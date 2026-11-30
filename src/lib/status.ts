@@ -422,6 +422,7 @@ export type Settings = {
   diffContext: number;
   statusInterval: number;
   showWorktrees: boolean;
+  showBranchStatusLabels: boolean;
   maxCommits: number;
   rebaseUpdateRefs: boolean;
   applyStashDelete: boolean;

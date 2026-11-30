@@ -442,6 +442,7 @@ export class ShellState {
     diffContext: 3,
     statusInterval: 0,
     showWorktrees: true,
+    showBranchStatusLabels: false,
     maxCommits: 500,
     rebaseUpdateRefs: false,
     applyStashDelete: false,

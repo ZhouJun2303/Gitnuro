@@ -38,15 +38,36 @@ async function expectSyncBesideActions(row: Locator, buttonCount = 3) {
 }
 
 for (const theme of ["apple", "light", "dark"] as const) {
-  test(`${theme}: sidebar shows tracking status and the remote default branch`, async ({ page }) => {
+  test(`${theme}: sidebar branch status labels are opt-in and remember the preference`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("awegit.layout.settings", JSON.stringify({ sidebarWidth: 240 })));
-    await pinLabSettings(page, { fetchAutomatically: false, pinnedRefs: [] });
-    await openLabScene(page, "branch-sync", ".sidebar .remote-default", { theme, locale: "zh" });
+    await pinLabSettings(page, { fetchAutomatically: false, pinnedRefs: [], showBranchStatusLabels: undefined });
+    const ready = '.sidebar .file-select[title="origin/master"]';
+    await openLabScene(page, "branch-sync", ready, { theme, locale: "zh" });
 
     const sidebar = page.locator(".sidebar");
     const origin = sidebar.getByRole("button", { name: "origin", exact: true });
     const branch = (ref: string) => sidebar.locator(`.file-select[title="${ref}"]`);
     const status = (ref: string) => branch(ref).locator(".branch-status");
+    const labels = sidebar.locator(".branch-status, .remote-default");
+    const preferences = sidebar.getByRole("button", { name: "偏好设置", exact: true });
+    const dialog = page.locator('[data-dialog="prefs"]');
+    const workspace = dialog.getByRole("button", { name: "工作区", exact: true });
+    const toggle = dialog.getByRole("checkbox", { name: "显示分支状态与远程默认分支标签", exact: true });
+    const done = dialog.getByRole("button", { name: "完成", exact: true });
+
+    await expect(labels).toHaveCount(0);
+    await expect(branch("dev-local").locator(".ahead.up")).toHaveText("1");
+    await preferences.click();
+    await workspace.click();
+    await expect(toggle).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
+    const saved = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
+      && response.request().postDataJSON()?.cmd === "save_settings"
+      && response.request().postDataJSON()?.args.values.showBranchStatusLabels === true);
+    await done.click();
+    expect((await saved).ok()).toBe(true);
+
     await expect(origin.locator(".remote-default")).toHaveText("默认 master");
     await expect(sidebar.getByText("HEAD → master")).toHaveCount(0);
     await expect(status("origin/master")).toHaveText("仅远程");
@@ -71,6 +92,15 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await sidebar.locator(".side-filter input").fill("master");
     await expect(branch("origin/master")).toBeVisible();
     await expect(branch("origin/develop")).toHaveCount(0);
+
+    await openLabScene(page, "branch-sync", ready, { theme, locale: "zh" });
+    await expect(status("origin/develop")).toHaveText("待同步");
+    await preferences.click();
+    await workspace.click();
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await done.click();
+    await expect(labels).toHaveCount(0);
   });
 
   test(`${theme}: branch sync arrows stay visible beside hovered, focused and active filter actions`, async ({ page }) => {

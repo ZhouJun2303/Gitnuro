@@ -411,6 +411,10 @@
               <input type="checkbox" bind:checked={shell.settings.showWorktrees} />
               <span class="pref-label">{shell.tr("dialog.showWorktrees")}</span>
             </label>
+            <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="show-branch-status-labels" bind:checked={shell.settings.showBranchStatusLabels} />
+              <span class="pref-label">{shell.tr("dialog.showBranchStatusLabels")}</span>
+            </label>
           </div>
         </section>
       {:else if shell.prefTab === "diff"}

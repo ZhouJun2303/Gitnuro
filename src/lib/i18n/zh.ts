@@ -1299,6 +1299,7 @@ export const zh: Messages = {
     diffContext: "差异上下文行数",
     statusInterval: "刷新状态间隔（秒，0 为关闭）",
     showWorktrees: "显示工作树",
+    showBranchStatusLabels: "显示分支状态与远程默认分支标签",
     maxCommits: "历史最多提交数",
     scanDepth: "源代码文件夹扫描深度",
     recentWorkspaceLimit: "最多保留的项目数",

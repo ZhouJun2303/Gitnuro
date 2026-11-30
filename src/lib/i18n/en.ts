@@ -1298,6 +1298,7 @@ Do the merge in that working directory. Follow these rules:
     diffContext: "Diff context lines",
     statusInterval: "Refresh status every (seconds, 0 off)",
     showWorktrees: "Show worktrees",
+    showBranchStatusLabels: "Show branch status and remote default branch labels",
     maxCommits: "History commit limit",
     scanDepth: "Source folder scan depth",
     recentWorkspaceLimit: "Maximum repositories",

@@ -1177,6 +1177,7 @@ export type Messages = {
     diffContext: string;
     statusInterval: string;
     showWorktrees: string;
+    showBranchStatusLabels: string;
     maxCommits: string;
     scanDepth: string;
     recentWorkspaceLimit: string;

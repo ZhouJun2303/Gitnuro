@@ -378,6 +378,8 @@ pub struct Settings {
     pub status_interval: u32,
     #[serde(default = "default_true")]
     pub show_worktrees: bool,
+    #[serde(default)]
+    pub show_branch_status_labels: bool,
     /// How many commits the history list loads. Load more can still ask for a later page.
     #[serde(default = "max_commits_default")]
     pub max_commits: u32,
@@ -804,6 +806,7 @@ impl Default for Settings {
             diff_context: diff_context_default(),
             status_interval: 0,
             show_worktrees: true,
+            show_branch_status_labels: false,
             max_commits: max_commits_default(),
             rebase_update_refs: false,
             apply_stash_delete: false,
@@ -1944,6 +1947,15 @@ mod tests {
     fn missing_onboarding_counts_as_seen() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.onboarding, "seen");
+    }
+
+    #[test]
+    fn branch_status_labels_default_off_and_preserve_an_explicit_choice() {
+        assert!(!Settings::default().show_branch_status_labels);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_branch_status_labels);
+        let settings: Settings = serde_json::from_str(r#"{"showBranchStatusLabels":true}"#).unwrap();
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(serde_json::from_value::<Settings>(saved).unwrap().show_branch_status_labels);
     }
 
     #[test]

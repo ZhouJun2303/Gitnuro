@@ -347,7 +347,9 @@
               <span class="track-dot {status.kind}" title={status.detail} aria-hidden="true"></span>
               <span class="name" {title}>{shell.pinnedHere.has(row.name) ? "• " : ""}{row.group ? row.name.slice(row.group.length + 1) : row.name}</span>
               {#if shell.pendingReference(row.name)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
-              {#if status.label}<span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>{/if}
+              {#if shell.settings.showBranchStatusLabels && status.label}
+                <span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>
+              {/if}
               {#if row.ahead > 0 || row.behind > 0}
                 <span class="sync" title={status.kind === "mirrored" ? status.detail : [syncDetails(row), row.upstream].filter(Boolean).join(" · ")}>
                   {#if row.ahead > 0}<span class="ahead up">{row.ahead}</span>{/if}
@@ -359,7 +361,7 @@
             {@render branchSwitches(row.name, !row.current && shell.mode === "live")}
           </div>
         {:else if row.kind === "remote"}
-          {@const defaultBranch = row.head ? shell.tr("chrome.remoteDefaultBranch", { branch: row.head }) : ""}
+          {@const defaultBranch = shell.settings.showBranchStatusLabels && row.head ? shell.tr("chrome.remoteDefaultBranch", { branch: row.head }) : ""}
           {@const descriptionId = `sidebar-${row.key}-status`}
           <div class="side nested" class:selected={shell.sideSelected === `remote:${row.name}`} role="group" oncontextmenu={(event) => shell.openMenu(event, [
             { label: shell.tr("chrome.fetch"), run: () => shell.mutate({ action: "fetch", remote: row.name, prune: shell.settings.fetchPrune, tags: shell.settings.fetchTags }) },
@@ -392,7 +394,9 @@
               {@render glyph(checkedOut ? "worktree" : "branch")}
               <span class="name" title={`${remoteRef}\n${status.detail}`}>{row.label}</span>
               {#if shell.pendingReference(row.name) || shell.pendingReference(remoteRef)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
-              <span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>
+              {#if shell.settings.showBranchStatusLabels}
+                <span class="branch-status {status.kind}" title={status.detail}>{status.label}</span>
+              {/if}
               <span id={descriptionId} hidden>{status.label === status.detail ? status.detail : `${status.label} · ${status.detail}`}</span>
             </button>
             {@render branchSwitches(`${row.remote}/${row.name}`, shell.mode === "live")}
@@ -538,11 +542,13 @@
         {@render sideHead("remotes", shell.tr("chrome.remotes"))}
         {#if shell.sideOpen("remotes") && (shell.matchesQuery("origin", shell.sideQuery) || shell.matchesQuery("main", shell.sideQuery))}
         <div class="side nested" class:selected={shell.sideSelected === "remote:origin"}>
-          <button class="file-select" type="button" aria-label="origin" aria-describedby="sidebar-sample-origin-default" aria-expanded={shell.sideOpen("remote:origin")} onclick={() => shell.pickSide("remote:origin")}>
+          <button class="file-select" type="button" aria-label="origin" aria-describedby={shell.settings.showBranchStatusLabels ? "sidebar-sample-origin-default" : undefined} aria-expanded={shell.sideOpen("remote:origin")} onclick={() => shell.pickSide("remote:origin")}>
             <span class="twist">{@render chevron(shell.sideOpen("remote:origin"))}</span>
             {@render glyph("remote")}
             <span class="name">origin</span>
-            <span id="sidebar-sample-origin-default" class="remote-default">{shell.tr("chrome.remoteDefaultBranch", { branch: "main" })}</span>
+            {#if shell.settings.showBranchStatusLabels}
+              <span id="sidebar-sample-origin-default" class="remote-default">{shell.tr("chrome.remoteDefaultBranch", { branch: "main" })}</span>
+            {/if}
           </button>
         </div>
         {#if shell.sideOpen("remote:origin")}
