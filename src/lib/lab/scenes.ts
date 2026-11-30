@@ -124,6 +124,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "diff-toolbar", group: "主界面", title: "差异工具栏", repo: "full", ready: "[data-diff-toolbar]" }),
   scene({ id: "diff-whole-file", group: "主界面", title: "差异 · 显示整个文件", repo: "full", ready: "[data-diff-toolbar]" }),
   scene({ id: "history", group: "主界面", title: "历史", repo: "full", ready: ".commit-row" }),
+  scene({ id: "history-graph", group: "主界面", title: "提交图与合并折叠", repo: "full", ready: ".graph-toggle" }),
   scene({ id: "history-multiselect", group: "主界面", title: "全部提交 · 多选与批量拣选", repo: "full", ready: ".commit-row.selected" }),
   scene({ id: "history-remote", group: "主界面", title: "远程未拉取历史", repo: "behind", ready: ".commit-row.remote-only" }),
   scene({ id: "refspecs-patches", group: "主界面", title: "补丁和远程引用", repo: "refspecs-patches", ready: ".commit-row" }),

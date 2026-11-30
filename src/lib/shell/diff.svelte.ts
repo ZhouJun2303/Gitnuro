@@ -3,7 +3,7 @@ import { cancelReads, isReadSuperseded } from "../read-scheduler";
 import { commits, diffs, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import type { Token } from "../highlight";
 import { comparePixels, PixelDiffLimitError } from "../pixel-diff";
-import { branchGroup, changedRanges, commitGraph, formatWhen, gravatarUrl, laneColors, markTokens, numberedDiff, splitDiff, windowSlice, type GraphCell, type SplitRow } from "../view";
+import { branchGroup, changedRanges, formatWhen, gravatarUrl, markTokens, numberedDiff, splitDiff, windowSlice, type SplitRow } from "../view";
 import {
     badge,
     type BlameLine,

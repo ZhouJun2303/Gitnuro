@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 提交图按 Fork 绘制泳道交叉、汇合与合并节点，默认展开。支持单个和批量折叠，长历史按帧续算并复用已布局的行。实现见本条所在提交 `feat: 按 Fork 绘制提交图并默认展开合并`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph` 和 `history fold` 用例，覆盖三套主题。
+
 - [x] 补齐桌面工作树状态命令的权限，侧栏显示主检出和关联工作树的「干净」或「未提交改动」。修复见本条所在提交 `fix: 修复桌面侧栏工作树状态未显示`。回归见 `command_acl::main_window_can_invoke_registered_commands`、`command_acl::worktree_statuses_is_only_allowed_in_local_workspace_windows` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`。
 
 - [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口，普通文件用独立 IDE 窗口打开。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft`、`cursor_file_open_uses_a_fresh_window_and_temporary_profile` 和 `e2e/conflict-agent.spec.ts`。
