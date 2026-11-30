@@ -5,6 +5,7 @@ import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 import { agentDesktopMenu } from "./agent-desktop";
 import { beginAiMerge } from "./ai-merge";
+import { terminalMenu } from "./terminal-menu";
 import type { CheckoutStatus, WorktreeIntegration } from "./worktree-status.svelte";
 
 export type WorktreeDialogState = {
@@ -264,8 +265,7 @@ export function worktreeMenu(shell: ShellState, row: WorktreeRow): MenuItem[] {
     ] : []),
     { label: shell.tr("worktree.manage"), run: worktreeAction("manage") },
     { label: shell.tr("chrome.explorer"), disabled: unavailable, run: () => void shell.openLocal(row.path, true) },
-    { label: shell.tr("chrome.terminal"), disabled: unavailable, run: () =>
-      void invoke("open_terminal", { path: row.path }).catch((error) => { shell.actionError = shell.message(error); }) },
+    terminalMenu(shell, row.path, unavailable),
     ...(agent ? [agent] : []),
     { label: shell.tr("worktree.editor"), disabled: unavailable, run: () => {
       const editor = shell.defaultTool("editor");

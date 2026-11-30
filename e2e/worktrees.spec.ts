@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import type { TerminalCli } from "../src/lib/status";
 import { openLabScene, pinLabSettings } from "./helpers";
 
 const main = resolve(".lab/repos/worktree");
@@ -327,6 +328,49 @@ test("worktree sidebar reads the viewport and reuses comparisons while scrolling
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`worktree terminal menu launches in the selected checkout (${theme})`, async ({ page }) => {
+    const locale = theme === "dark" ? "en" : "zh";
+    const openTerminal = locale === "zh" ? "打开终端" : "Open terminal";
+    const cli = { id: "codex", name: "Codex CLI", path: "codex" };
+    const disabled = { id: "grok", name: "Grok CLI", path: "grok", disabled: true };
+    await pinLabSettings(page, {
+      terminalClis: [cli, disabled, { id: "claude", name: "Claude CLI", path: "claude" }],
+      terminalCliFound: { codex: "C:/lab/codex.cmd", grok: "C:/lab/grok.cmd" },
+    });
+    const launches: { path: string; cli?: TerminalCli }[] = [];
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "open_terminal") return route.fallback();
+      launches.push({ path: args.path, cli: args.cli });
+      return route.fulfill({ json: { ok: true, value: null } });
+    });
+
+    const menu = page.locator('[data-layer="menu"]');
+    const terminal = menu.getByRole("menuitem", { name: /^(终端|Terminal)( ›)?$/ });
+    const submenu = page.locator('[data-layer="submenu"]');
+    await openLabScene(page, "worktree", '[data-worktree-path$="/detached"]', { theme, locale });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const detached = row(page, "detached");
+    const path = await detached.getAttribute("data-worktree-path");
+
+    await detached.click({ button: "right" });
+    await terminal.hover();
+    await expect(submenu.getByRole("menuitem")).toHaveText([openTerminal, cli.name]);
+    await submenu.getByRole("menuitem", { name: cli.name }).click();
+    await expect.poll(() => launches).toEqual([{ path, cli }]);
+
+    await row(page, "missing").click({ button: "right" });
+    await expect(terminal).toBeDisabled();
+    await expect(submenu).toHaveCount(0);
+
+    await openLabScene(page, "worktree-manage", ".checkout-list-row.active", { theme, locale });
+    await dialog(page).locator('.checkout-list-row[title$="/detached"]').click({ button: "right" });
+    await terminal.press("ArrowRight");
+    await expect(submenu.getByRole("menuitem")).toHaveText([openTerminal, cli.name]);
+    await submenu.getByRole("menuitem", { name: openTerminal }).click();
+    await expect.poll(() => launches).toEqual([{ path, cli }, { path, cli: undefined }]);
+  });
+
   test(`worktree dialog context menu stays above the dialog (${theme})`, async ({ page }) => {
     await openLabScene(page, "worktree-manage", ".checkout-list-row.active", { theme, locale: "zh" });
     await dialog(page).locator(".checkout-list-row").filter({ hasText: "游离 HEAD" }).click({ button: "right" });

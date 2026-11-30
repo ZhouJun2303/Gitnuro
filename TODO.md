@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 工作树侧栏和管理窗口的右键「终端」菜单列出默认终端及已启用且检测到的 CLI，从所选工作树目录启动。实现见本条所在提交 `feat: 为工作树右键补上终端二级菜单`。回归见 `e2e/worktrees.spec.ts` 的 `worktree terminal menu launches in the selected checkout`，覆盖三套主题。
+
 - [x] 侧栏的分支状态和远程默认分支标签可在「偏好设置 → 工作区 → 扫描与显示」中开启，默认关闭。实现见本条所在提交 `feat: 为侧栏分支标签添加显示开关`。回归见 `branch_status_labels_default_off_and_preserve_an_explicit_choice` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
 
 - [x] 内置文本合并对照 Fork 增加上下分栏和三列布局、逐行及整块选择、冲突总览和就地编辑。三栏按 Git 合并段同步滚动，长文件只挂载视口附近的行。实现见本条所在提交 `feat: 按 Fork 重做内置文本合并面板`。回归见 `combined merge context preserves branch line numbers and automatic changes`、`merge layouts support line picks, resizing and edited drafts` 及 `one huge merge hunk stays virtual while scrolling, selecting and previewing`。

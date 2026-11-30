@@ -1,12 +1,12 @@
 <script lang="ts">
   import { getShell } from "./context";
-  import { fillWorkspaceTabs, workspaceTabFontDefault, workspaceTabFontMin, type TerminalCli } from "../status";
+  import { fillWorkspaceTabs, workspaceTabFontDefault, workspaceTabFontMin } from "../status";
   import "./Chrome.css";
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
   import { agentDesktopMenu } from "./agent-desktop";
-  import { availableAgents } from "./agent-profiles";
+  import { terminalMenu } from "./terminal-menu";
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
@@ -27,43 +27,9 @@
     return () => { current = false; };
   });
 
-  async function openTerminal(path: string, cli?: TerminalCli) {
-    try {
-      await invoke("open_terminal", { path, cli });
-    } catch (error) {
-      const message = shell.message(error);
-      if (cli && message === "terminal-cli-missing") {
-        const found = shell.settings.terminalCliFound;
-        if (found?.[cli.id]) {
-          const next = { ...found };
-          delete next[cli.id];
-          shell.settings.terminalCliFound = next;
-        }
-        shell.actionError = shell.tr("dialog.terminalCliLaunchMissing", { cli: cli.name.trim() || cli.path.trim() || cli.id });
-        void shell.savePrefs(false);
-      } else {
-        shell.actionError = message;
-      }
-    }
-  }
-
   function tabAgentMenu(path: string): MenuItem[] {
     const item = agentDesktopMenu(shell, path);
     return item ? [item] : [];
-  }
-
-  function terminalMenu(path: string): MenuItem {
-    const plain = { label: shell.tr("chrome.terminal"), disabled: shell.mode !== "live", run: () => openTerminal(path) };
-    if (plain.disabled) return plain;
-    const installed = availableAgents(shell.settings.terminalClis, shell.settings.terminalCliFound);
-    if (installed.length === 0) return plain;
-    return {
-      label: plain.label,
-      children: [
-        { label: shell.tr("shortcuts.terminal"), run: plain.run },
-        ...installed.map(({ profile: cli }) => ({ label: cli.name.trim() || cli.path.trim() || cli.id, run: () => openTerminal(path, cli) })),
-      ],
-    };
   }
 
   $effect(() => {
@@ -380,7 +346,7 @@
         {@const job = shell.jobs[shell.jobKey(repo)] ?? shell.backgroundJobs[shell.jobKey(repo)]}
         <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("repoInfo.title"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
-          terminalMenu(repo),
+          terminalMenu(shell, repo, shell.mode !== "live"),
           ...tabAgentMenu(repo),
           { label: shell.tr("chrome.explorer"), run: () => void shell.openLocal(repo) },
           { label: shell.tr("menu.copyProjectPath"), run: () => shell.copyText(repo) },

@@ -1,0 +1,42 @@
+import { invoke } from "../perf";
+import type { TerminalCli } from "../status";
+import { availableAgents } from "./agent-profiles";
+import type { ShellState } from "./state.svelte";
+import type { MenuItem } from "./types";
+
+export function terminalMenu(shell: ShellState, path: string, disabled: boolean): MenuItem {
+  const plain = { label: shell.tr("chrome.terminal"), disabled, run: () => void openTerminal(shell, path) };
+  if (disabled) return plain;
+  const installed = availableAgents(shell.settings.terminalClis, shell.settings.terminalCliFound);
+  if (installed.length === 0) return plain;
+  return {
+    label: plain.label,
+    children: [
+      { label: shell.tr("shortcuts.terminal"), run: plain.run },
+      ...installed.map(({ profile: cli }) => ({
+        label: cli.name.trim() || cli.path.trim() || cli.id,
+        run: () => void openTerminal(shell, path, cli),
+      })),
+    ],
+  };
+}
+
+async function openTerminal(shell: ShellState, path: string, cli?: TerminalCli) {
+  try {
+    await invoke("open_terminal", { path, cli });
+  } catch (error) {
+    const message = shell.message(error);
+    if (cli && message === "terminal-cli-missing") {
+      const found = shell.settings.terminalCliFound;
+      if (found?.[cli.id]) {
+        const next = { ...found };
+        delete next[cli.id];
+        shell.settings.terminalCliFound = next;
+      }
+      shell.actionError = shell.tr("dialog.terminalCliLaunchMissing", { cli: cli.name.trim() || cli.path.trim() || cli.id });
+      void shell.savePrefs(false);
+    } else {
+      shell.actionError = message;
+    }
+  }
+}
