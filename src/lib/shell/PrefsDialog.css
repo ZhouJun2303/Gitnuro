@@ -745,3 +745,9 @@
   .pref-control > input { width: 160px; }
   .tool-grid { grid-template-columns: 1fr; }
 }
+@media (max-height: 700px) {
+  .pref-nav { gap: 1px; }
+  .pref-nav-group { margin-top: 6px; }
+  .pref-nav-item { min-height: 26px; padding: 3px 8px; }
+  .dialog .pref-title { margin: 0 0 8px; }
+}

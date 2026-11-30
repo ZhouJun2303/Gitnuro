@@ -1424,10 +1424,10 @@ export class ShellState {
   diffPicked = $derived(new Set(this.diffSelected));
 
 
-  menu = $state<{ x: number; y: number; items: MenuItems; anchorTop?: number } | null>(null);
+  menu = $state<{ x: number; y: number; items: MenuItems; anchorTop?: number; anchorLeft?: number } | null>(null);
 
 
-  submenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  submenu = $state<{ x: number; y: number; items: MenuItem[]; anchorTop?: number; anchorLeft?: number } | null>(null);
 
 
   menuOpener: HTMLElement | null = null;
@@ -5796,13 +5796,16 @@ export class ShellState {
 
 
 
-  fitMenu(node: HTMLElement, spot: { x: number; y: number; anchorTop?: number }) {
-    const place = (next: { x: number; y: number; anchorTop?: number }) => {
+  fitMenu(node: HTMLElement, spot: { x: number; y: number; anchorTop?: number; anchorLeft?: number }) {
+    const place = (next: { x: number; y: number; anchorTop?: number; anchorLeft?: number }) => {
       const margin = 8;
       const { width, height } = node.getBoundingClientRect();
       let left = next.x;
       let top = next.y;
-      if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
+      if (left + width > window.innerWidth - margin) {
+        const flipped = next.anchorLeft !== undefined ? next.anchorLeft - width + 4 : Number.NaN;
+        left = Number.isFinite(flipped) && flipped >= margin ? flipped : window.innerWidth - width - margin;
+      }
       if (top + height > window.innerHeight - margin) {
         top = next.anchorTop !== undefined && next.anchorTop - height - 2 >= margin ? next.anchorTop - height - 2 : window.innerHeight - height - margin;
       }

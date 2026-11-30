@@ -111,6 +111,7 @@ export const zh: Messages = {
   },
   chrome: {
     open: "打开",
+    search: "搜索分支或标签",
     workspace: "工作区",
     recentWorkspace: "最近工作区",
     pinnedInRecent: "已固定到最近工作区",

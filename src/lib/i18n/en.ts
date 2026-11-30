@@ -110,6 +110,7 @@ export const en: Messages = {
   },
   chrome: {
     open: "Open",
+    search: "Search branches or tags",
     workspace: "Workspace",
     recentWorkspace: "Recent workspace",
     pinnedInRecent: "Pinned in Recent workspace",

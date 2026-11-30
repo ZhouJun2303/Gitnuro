@@ -128,6 +128,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await menuItem(page, "Push selected branches…").click();
     const dialog = page.locator('[data-dialog="pushRefs"]');
     await expect(dialog.getByRole("checkbox", { name: "review", exact: true })).toBeChecked();
+    await expect(dialog.getByRole("searchbox")).toHaveAttribute("placeholder", "Search branches or tags");
     await dialog.getByRole("searchbox").fill("inbox");
     await dialog.getByRole("checkbox", { name: "inbox", exact: true }).check();
     await expect(dialog.getByText("Selected: 2", { exact: true })).toBeVisible();

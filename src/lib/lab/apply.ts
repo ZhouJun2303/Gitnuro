@@ -537,6 +537,9 @@ async function fillSurface(shell: ShellState, id: string) {
     }
     if (id === "worktree-prune") beginWorktree(shell, { kind: "prune" });
     if (id === "worktree-history" && detached) viewWorktreeHistory(shell, detached);
+    if (id === "worktree-status") {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-worktree-path$="/topic"]')?.scrollIntoView({ block: "nearest" }));
+    }
     return;
   }
   if (id === "blame") {
