@@ -62,7 +62,7 @@
     position: relative;
     margin-top: 6px;
     color: var(--text-secondary);
-    font-size: var(--sidebar-section-font-size, 11px);
+    font-size: var(--sidebar-section-font-size, 16px);
     font-weight: 600;
     letter-spacing: 0.035em;
   }

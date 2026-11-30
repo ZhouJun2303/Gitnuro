@@ -325,7 +325,7 @@ export class ShellState {
     detailTabFontSize: 13,
     detailMetaFontSize: 12,
     sidebarFontSize: 20,
-    sidebarSectionFontSize: 22,
+    sidebarSectionFontSize: 16,
     dateRelative: true,
     dateFormat: "dd MMM yyyy",
     date24h: true,
@@ -4895,7 +4895,7 @@ export class ShellState {
       detailTabFontSize: boundedSetting(this.settings.detailTabFontSize, 13, 8, 32),
       detailMetaFontSize: boundedSetting(this.settings.detailMetaFontSize, 12, 8, 24),
       sidebarFontSize: boundedSetting(this.settings.sidebarFontSize, 20, 8, 32),
-      sidebarSectionFontSize: boundedSetting(this.settings.sidebarSectionFontSize, 22, 8, 24),
+      sidebarSectionFontSize: boundedSetting(this.settings.sidebarSectionFontSize, 16, 8, 24),
     };
     this.pruneErrorLog();
     if (!this.snapshot && isCommitType(this.settings.commitType)) this.commitType = this.settings.commitType;
@@ -8612,7 +8612,7 @@ export class ShellState {
     root.style.setProperty("--detail-tab-font-size", `${boundedSetting(this.settings.detailTabFontSize, 13, 8, 32)}px`);
     root.style.setProperty("--detail-meta-font-size", `${boundedSetting(this.settings.detailMetaFontSize, 12, 8, 24)}px`);
     root.style.setProperty("--sidebar-font-size", `${boundedSetting(this.settings.sidebarFontSize, 20, 8, 32)}px`);
-    root.style.setProperty("--sidebar-section-font-size", `${boundedSetting(this.settings.sidebarSectionFontSize, 22, 8, 24)}px`);
+    root.style.setProperty("--sidebar-section-font-size", `${boundedSetting(this.settings.sidebarSectionFontSize, 16, 8, 24)}px`);
     root.style.setProperty("--diff-row", `${this.diffRowHeight}px`);
     return () => media?.removeEventListener("change", paint);
     });

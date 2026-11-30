@@ -605,7 +605,7 @@ fn detail_body_font() -> u32 { 14 }
 fn detail_tab_font() -> u32 { 13 }
 fn detail_meta_font() -> u32 { 12 }
 fn sidebar_font() -> u32 { 20 }
-fn sidebar_section_font() -> u32 { 22 }
+fn sidebar_section_font() -> u32 { 16 }
 fn date_sort() -> String {
     "date".into()
 }
@@ -1763,7 +1763,7 @@ mod tests {
         assert_eq!(defaults.detail_tab_font_size, 13);
         assert_eq!(defaults.detail_meta_font_size, 12);
         assert_eq!(defaults.sidebar_font_size, 20);
-        assert_eq!(defaults.sidebar_section_font_size, 22);
+        assert_eq!(defaults.sidebar_section_font_size, 16);
         let saved: super::Settings = serde_json::from_str(r#"{"uiScale":13,"diffFontSize":16,"uiFont":"inter","codeFont":"jetbrains-mono","uiFontWeight":500,"codeFontWeight":600}"#).unwrap();
         assert_eq!(saved.ui_scale, 13);
         let senior: super::Settings = serde_json::from_str(r#"{"seniorMode":true}"#).unwrap();
