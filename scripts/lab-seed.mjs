@@ -65,11 +65,11 @@ function wipe(path) {
   rmSync(path, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
 }
 
-function git(cwd, args, { allowFail = false, extraEnv = {} } = {}) {
+function git(cwd, args, { allowFail = false, extraEnv = {}, input } = {}) {
   const result = spawnSync(
     "git",
     ["-c", "user.name=AweGit Lab", "-c", "user.email=lab@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args],
-    { cwd, env: { ...gitEnv, ...extraEnv }, encoding: "utf8" },
+    { cwd, env: { ...gitEnv, ...extraEnv }, encoding: "utf8", input, maxBuffer: 8 * 1024 * 1024 },
   );
   if (result.error) throw result.error;
   if (!allowFail && result.status !== 0) {
@@ -151,8 +151,7 @@ function dirtyBatch(repo, folder, count = FILL) {
   }
 }
 
-// Every entry is either shared context or one region both branches rewrite.
-// Together they merge into many separate conflict hunks in one file.
+// Include automatic changes between conflicts so both source line numbers can be checked.
 const manyHunkSpec = [
   {
     base: ['export const project = "base";'],
@@ -160,7 +159,13 @@ const manyHunkSpec = [
     main: ['export const project = "main";'],
   },
   {
-    stable: ["", 'import { readFile } from "node:fs/promises";', "", "// 02 · both sides replace one line"],
+    stable: ["", 'import { readFile } from "node:fs/promises";', "", "// Automatically merged from main"],
+    base: ["const retries = 1;"],
+    topic: ["const retries = 1;"],
+    main: ["const retries = 3;", "const logRetry = true;"],
+  },
+  {
+    stable: ["", "const read = readFile;", "", "// 02 · both sides replace one line"],
     base: ['export const mode = "base";'],
     topic: ['export const mode = "topic";'],
     main: ['export const mode = "main";'],
@@ -358,6 +363,54 @@ function seedConflictRepo() {
   conflictRepo(path, null);
 }
 
+function seedAiMergeManyRepo() {
+  const path = join(repos, "ai-merge-many");
+  wipe(path);
+  initWork(path);
+  commit(path, "README.md", "base\n", "base");
+  git(path, ["branch", "topic"]);
+  git(path, ["remote", "add", "origin", fileUrl(remote)]);
+  const head = git(path, ["rev-parse", "HEAD"]).stdout.trim();
+  const refs = Array.from({ length: 6_000 }, (_, index) => {
+    const suffix = String(index).padStart(4, "0");
+    return `create refs/heads/review/branch-${suffix} ${head}\ncreate refs/remotes/origin/review/branch-${suffix} ${head}\n`;
+  }).join("");
+  git(path, ["update-ref", "--stdin"], { input: refs });
+  git(path, ["pack-refs", "--all"]);
+  write(path, ".fakeignore", Array.from({ length: 2_000 }, (_, index) =>
+    `local/generated-fixture-${String(index).padStart(4, "0")}/cache-and-test-outputs/**\n`).join(""));
+}
+
+function seedAiConflictManyRepo() {
+  const path = join(repos, "ai-conflict-many");
+  wipe(path);
+  initWork(path);
+  const files = Array.from({ length: 3_996 }, (_, index) =>
+    `tasks/batch-${Math.floor(index / 100)}/conflict-${String(index).padStart(4, "0")}.txt`);
+  files.push(`zz/${"long-directory-".repeat(5)}end/${"long-file-".repeat(6)}last.txt`);
+  function change(side) {
+    for (const file of files) write(path, file, `${side}\n`);
+    write(path, "tasks/data.bin", Buffer.from(`binary\0${side}`));
+    if (side !== "base") write(path, "tasks/both-added.txt", `${side}\n`);
+    if (side !== "topic") write(path, "tasks/modified-here.txt", `${side}\n`);
+    else git(path, ["rm", "--", "tasks/modified-here.txt"]);
+    git(path, ["add", "--all"]);
+    git(path, ["commit", "-m", side]);
+  }
+  write(path, ".fakeignore", "tasks/batch-0/conflict-0000.txt\n");
+  change("base");
+  git(path, ["checkout", "-b", "topic"]);
+  change("topic");
+  git(path, ["checkout", "main"]);
+  change("main");
+  const result = git(path, ["merge", "--no-edit", "topic"], { allowFail: true });
+  const unmerged = git(path, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout;
+  if (result.status !== 1 || unmerged.split("\0").length !== 4_001) {
+    throw new Error(`Expected 4,000 conflicts in ${path}`);
+  }
+  dirtyBatch(path, "untracked", 2_000);
+}
+
 function seedMergeRepo() {
   const path = join(repos, "merge");
   wipe(path);
@@ -427,10 +480,10 @@ function seedDiscardUnstagedRepo() {
   write(path, "other.txt", "keep this file\n");
 }
 
-function seedWorktreeRepo() {
-  const main = join(repos, "worktree");
-  const checkouts = join(repos, "worktree-checkouts");
-  const bare = join(repos, "worktree-bare.git");
+function seedWorktreeRepo(name = "worktree") {
+  const main = join(repos, name);
+  const checkouts = join(repos, `${name}-checkouts`);
+  const bare = join(repos, `${name}-bare.git`);
   for (const path of [main, checkouts, bare]) wipe(path);
   initWork(main);
   mkdirSync(checkouts, { recursive: true });
@@ -451,6 +504,14 @@ function seedWorktreeRepo() {
   git(main, ["worktree", "add", "-b", "missing", missing]);
   wipe(missing);
   commit(main, "main.txt", "only on main\n", "worktree main commit");
+  if (name === "worktree-status") {
+    const picked = join(checkouts, "picked");
+    git(main, ["worktree", "add", "--detach", picked, "base"]);
+    commit(picked, "picked.txt", "picked onto main\n", "worktree picked commit");
+    git(main, ["cherry-pick", git(picked, ["rev-parse", "HEAD"]).stdout.trim()]);
+    git(main, ["worktree", "add", "--detach", join(checkouts, "aligned", "checkout"), "HEAD"]);
+    git(main, ["worktree", "add", "--detach", join(checkouts, "integrated", "checkout"), "base"]);
+  }
   git(main, ["clone", "--bare", main, bare]);
   git(main, ["remote", "add", "origin", bare]);
   git(main, ["update-ref", "refs/remotes/origin/topic", "refs/heads/topic"]);
@@ -552,6 +613,29 @@ function seedGoneUpstreamRepo() {
   git(path, ["push", "origin", "--delete", "Dev/EnterFast_2026_10_27"]);
 }
 
+function seedBranchSyncRepo() {
+  const path = join(repos, "branch-sync");
+  const bare = join(lab, "branch-sync.git");
+  wipe(path); wipe(bare);
+  initBare(bare);
+  git(bare, ["symbolic-ref", "HEAD", "refs/heads/master"]);
+  initWork(path);
+  commit(path, "note.txt", "base\n", "base");
+  git(path, ["branch", "-m", "dev-local"]);
+  git(path, ["remote", "add", "origin", fileUrl(bare)]);
+  git(path, ["push", "origin", "HEAD:refs/heads/master", "HEAD:refs/heads/develop",
+    "HEAD:refs/heads/stable", "HEAD:refs/heads/topic", "HEAD:refs/heads/removed"]);
+  git(path, ["remote", "set-head", "origin", "--auto"]);
+  git(path, ["branch", "--set-upstream-to=origin/develop", "dev-local"]);
+  git(path, ["branch", "--track", "stable", "origin/stable"]);
+  git(path, ["branch", "--no-track", "topic"]);
+  git(path, ["branch", "--track", "removed", "origin/removed"]);
+  git(path, ["push", "origin", "--delete", "removed"]);
+  const remoteTip = git(path, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "remote update"]).stdout.trim();
+  git(path, ["push", "origin", `${remoteTip}:refs/heads/develop`]);
+  commit(path, "note.txt", "local update\n", "local update");
+}
+
 function seedRevertRepo() {
   const path = join(repos, "revert");
   wipe(path);
@@ -583,6 +667,26 @@ function seedTagsRepo() {
   for (const [index, name] of ["archive/v9", "release/v8", "archive/v1", "release/v1"].entries()) {
     git(path, ["tag", "-a", name, "HEAD", "-m", name], dated(index + 5));
   }
+}
+
+function seedRefspecsPatchesRepo() {
+  const path = join(repos, "refspecs-patches");
+  const bare = join(lab, "refspecs-patches.git");
+  wipe(path);
+  wipe(bare);
+  initWork(path);
+  initBare(bare);
+  commit(path, "readme.txt", "base\n", "patch base");
+  git(path, ["branch", "inbox"]);
+  commit(path, "asset.bin", Buffer.from([0, 11, 22, 33]), "add binary asset");
+  commit(path, "notes.txt", "patch notes\n", "add patch notes");
+  git(path, ["branch", "review"]);
+  git(path, ["branch", "keep-local"]);
+  git(path, ["tag", "review"]);
+  git(path, ["tag", "-a", "v1.0", "-m", "lab release"]);
+  git(path, ["tag", "-a", "keep-local", "-m", "local only"]);
+  git(path, ["config", "push.followTags", "true"]);
+  git(path, ["remote", "add", "origin", fileUrl(bare)]);
 }
 
 function seedUnityRepo() {
@@ -769,19 +873,24 @@ const restore = {
   "unstage-initial": seedUnstageInitialRepo,
   "discard-unstaged": seedDiscardUnstagedRepo,
   worktree: seedWorktreeRepo,
+  "worktree-status": () => seedWorktreeRepo("worktree-status"),
   "stage-conflict-paths": seedStageConflictPathsRepo,
   "submodule-diff": seedSubmoduleDiffRepo,
   "submodule-remote": seedSubmoduleRemoteRepo,
   "submodule-foreign-path": seedSubmoduleForeignPathRepo,
   "submodule-health": seedSubmoduleHealthRepo,
   "gone-upstream": seedGoneUpstreamRepo,
+  "branch-sync": seedBranchSyncRepo,
   "pull-deleted": seedPullDeletedRepo,
   "pull-noop": seedPullNoopRepo,
   "pull-disjoint": () => seedPullNoopRepo("pull-disjoint"),
   tags: seedTagsRepo,
+  "refspecs-patches": seedRefspecsPatchesRepo,
   unity: seedUnityRepo,
   operation: seedOperationRepo,
   conflict: seedConflictRepo,
+  "ai-merge-many": seedAiMergeManyRepo,
+  "ai-conflict-many": seedAiConflictManyRepo,
   merge: seedMergeRepo,
   rebase: seedRebaseRepo,
   cherry: seedCherryRepo,
@@ -988,12 +1097,15 @@ cloneFrom(fileUrl(remotePush), pushbox);
 write(pushbox, "note.txt", "lab push note\n");
 
 seedConflictRepo();
+seedAiMergeManyRepo();
+seedAiConflictManyRepo();
 seedMergeRepo();
 seedRebaseRepo();
 seedOperationRepo();
 seedUnstageInitialRepo();
 seedDiscardUnstagedRepo();
 seedWorktreeRepo();
+seedWorktreeRepo("worktree-status");
 seedStageConflictPathsRepo();
 seedPullDeletedRepo();
 seedPullNoopRepo();
@@ -1001,10 +1113,12 @@ seedPullNoopRepo("pull-disjoint");
 seedCherryRepo();
 seedRevertRepo();
 seedTagsRepo();
+seedRefspecsPatchesRepo();
 seedHistoryImagesRepo();
 seedStageManyRepo();
 seedStageManyRepo("stage-dense", true);
 seedGoneUpstreamRepo();
+seedBranchSyncRepo();
 
 const detached = join(repos, "detached");
 initWork(detached);

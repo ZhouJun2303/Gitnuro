@@ -111,6 +111,28 @@ fn fast_forward_pull_fetches_once_and_restores_local_changes() {
 }
 
 #[test]
+fn previously_fetched_fast_forward_keeps_disjoint_staged_and_unstaged_edits() {
+    for rebase in [false, true] {
+        let (upstream, local) = pair();
+        fs::write(upstream.path.join("remote.txt"), "incoming\n").unwrap();
+        upstream.git(&["commit", "-am", "incoming"]);
+        local.git(&["fetch", "origin"]);
+        fs::write(local.path.join("keep.txt"), "staged\n").unwrap();
+        local.git(&["add", "keep.txt"]);
+        fs::write(local.path.join("keep.txt"), "working\n").unwrap();
+        let time = fs::metadata(local.path.join("keep.txt")).unwrap().modified().unwrap();
+        let (result, log) = awegit_git::capture_output(|| pull(&local, rebase, true));
+        result.unwrap();
+        assert_eq!(local.output(&["rev-parse", "HEAD"]), upstream.output(&["rev-parse", "HEAD"]));
+        assert_eq!(local.output(&["show", ":keep.txt"]), "staged\n");
+        assert_eq!(fs::read_to_string(local.path.join("keep.txt")).unwrap(), "working\n");
+        assert_eq!(fs::metadata(local.path.join("keep.txt")).unwrap().modified().unwrap(), time);
+        assert_eq!(log.lines().filter(|line| line.starts_with("$ git fetch ")).count(), 1, "{log}");
+        assert!(!log.contains("$ git stash ") && !log.contains("$ git pull "), "{log}");
+    }
+}
+
+#[test]
 fn fast_forward_pull_carries_many_disjoint_changes_without_rewriting_them() {
     for include in [false, true] {
         awegit_git::configure(awegit_git::Session { autostash_include_untracked: include, ..Default::default() });

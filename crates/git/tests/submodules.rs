@@ -144,6 +144,7 @@ impl Fixture {
                 force_with_lease: false,
                 force: false,
                 remote_branch: "published".into(),
+                remote_ref: None,
                 set_upstream: false,
                 tags: false,
                 killer_push: false,

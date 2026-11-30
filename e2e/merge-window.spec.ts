@@ -28,12 +28,13 @@ test("merge preview preserves the manual draft and guards replacing it with side
   const draft = "hand edited result\n\nwith a final newline\n";
   await page.locator(".merge-result-edit").fill(draft);
   await page.locator(".merge-edit-entry").click();
-  await expect(page.locator(".merge-manual-preview")).toHaveText(draft);
+  const preview = page.locator(".merge-result-scroll .merge-code");
+  await expect(preview).toHaveText(["hand edited result", "", "with a final newline"]);
   await page.locator(".merge-party input").last().click();
   const confirm = page.locator("[data-confirm]");
   await expect(confirm).toBeVisible();
   await confirm.locator(".text-button").click();
-  await expect(page.locator(".merge-manual-preview")).toHaveText(draft);
+  await expect(preview).toHaveText(["hand edited result", "", "with a final newline"]);
   await expect(page.locator(".merge-party input").last()).not.toBeChecked();
   await page.locator(".merge-edit-entry").click();
   await expect(page.locator(".merge-result-edit")).toHaveValue(draft);
@@ -46,19 +47,68 @@ test("a manual result can resolve pending conflict blocks", async ({ page }) => 
   await expect(page.locator(".merge-panel .commit")).toBeEnabled();
 });
 
-test("merge drafts restore choices and the three-way base after reopening", async ({ page }) => {
+test("merge drafts restore choices and the chosen layout after reopening", async ({ page }) => {
   await openLabScene(page, "text-merge", ".merge-panel");
-  await expect(page.locator(".merge-column.base")).toBeVisible();
-  await expect(page.locator(".merge-column")).toHaveCount(3);
-  await page.locator(".merge-side.left .merge-hover-btn").first().click();
+  await expect(page.locator(".merge-column")).toHaveCount(2);
+  await page.locator(".merge-layout-toggle").click();
+  await expect(page.locator(".merge-top")).toHaveClass(/\bcolumns\b/);
+  const pick = page.locator(".merge-side.left .merge-hover-btn").first();
+  await pick.focus();
+  await page.keyboard.press("Enter");
   await page.locator(".merge-draft-button").click();
   await expect(page.locator(".merge-draft-button")).toHaveText(/Draft saved|草稿已保存/);
   await page.locator(".merge-close").click();
   await expect(page.locator(".merge-panel")).toHaveCount(0);
   await page.reload();
   await expect(page.locator(".merge-panel")).toBeVisible();
+  await expect(page.locator(".merge-top")).toHaveClass(/\bcolumns\b/);
   await expect(page.locator(".merge-side.left .merge-hover-btn").first()).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".merge-draft-button")).toHaveText(/Draft saved|草稿已保存/);
+});
+
+for (const theme of ["apple", "light", "dark"] as const) test("merge layouts support line picks, resizing and edited drafts in " + theme, async ({ page }) => {
+  await openLabScene(page, "text-merge-window", ".merge-top", { theme, locale: "en" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  const result = page.locator(".merge-result-pane");
+  const left = page.locator(".merge-side.left");
+  const right = page.locator(".merge-side.right");
+  const splitter = page.getByRole("separator", { name: "Resize merge panes" });
+  const original = await result.boundingBox();
+  const divider = await splitter.boundingBox();
+  expect(original).not.toBeNull();
+  expect(divider).not.toBeNull();
+  await page.mouse.move(divider!.x + divider!.width / 2, divider!.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(divider!.x + divider!.width / 2, divider!.y - 48, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await result.boundingBox())?.height ?? 0).toBeGreaterThan(original!.height + 30);
+
+  const leftPick = left.locator(".merge-line-pick").first();
+  await leftPick.click();
+  await right.locator(".merge-line-pick").nth(1).click();
+  await expect(leftPick).toHaveAttribute("aria-pressed", "true");
+  const lines = result.locator(".merge-result-hunk .merge-edit-line");
+  await expect(lines).toHaveCount(2);
+  await lines.first().click();
+  await result.locator(".merge-inline-edit").fill("edited one\nedited two");
+  await page.locator(".merge-draft-button").click();
+  await expect(lines).toHaveCount(3);
+  await expect(lines.first()).toHaveText("edited one");
+  await page.locator(".merge-layout-toggle").click();
+  await expect(splitter).toHaveCount(0);
+  const incoming = await left.boundingBox(), output = await result.boundingBox(), current = await right.boundingBox();
+  expect(incoming!.x).toBeLessThan(output!.x);
+  expect(output!.x).toBeLessThan(current!.x);
+
+  await leftPick.click();
+  const confirm = page.locator("[data-confirm]");
+  await expect(confirm).toBeVisible();
+  await confirm.locator(".text-button").click();
+  await expect(lines.first()).toHaveText("edited one");
+  await page.reload();
+  await expect(page.locator(".merge-top")).toHaveClass(/\bcolumns\b/);
+  await expect(lines.nth(1)).toHaveText("edited two");
+  await expect(leftPick).toHaveAttribute("aria-pressed", "true");
 });
 
 test("a superseded conflict view is read again and the merge is drawn", async ({ page }) => {
@@ -242,17 +292,17 @@ test("one huge merge hunk stays virtual while scrolling, selecting and previewin
   await left.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect(left).toContainText("topic line 24999");
   await expect.poll(() => right.evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
-  expect(await page.locator(".merge-block").count()).toBeLessThan(100);
+  expect(await page.locator(".merge-row").count()).toBeLessThan(200);
   await page.locator(".merge-party input").first().check();
   await expect(page.locator(".merge-panel .commit")).toBeEnabled();
   const result = page.locator(".merge-result-scroll");
   await result.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect(result).toContainText("topic line 24999");
-  expect(await page.locator(".merge-block").count()).toBeLessThan(150);
+  expect(await page.locator(".merge-row").count()).toBeLessThan(200);
   await page.locator(".merge-edit-entry").click();
   await expect(page.locator(".merge-result-edit")).toHaveValue(theirs);
   await page.locator(".merge-edit-entry").click();
-  expect(await page.locator(".merge-block").count()).toBeLessThan(150);
+  expect(await page.locator(".merge-row").count()).toBeLessThan(200);
 });
 
 test("unequal merge sides can scroll in both directions without a feedback loop", async ({ page }) => {
@@ -293,10 +343,15 @@ test("merge conflict navigation reaches virtual hunks across large context", asy
   await openLabScene(page, "conflict-large-asset", ".merge-large");
   await page.locator(".merge-large button").click();
   await expect(page.locator(".merge-count")).toHaveText("0/1000");
-  await page.locator(".merge-nav-btn").first().click();
+  await expect(page.locator(".merge-side.left .merge-cell.hunk").filter({ hasText: "topic 0" })).toBeInViewport();
+  const map = page.locator(".merge-overview");
+  const bounds = await map.boundingBox();
+  expect(bounds).not.toBeNull();
+  await map.click({ position: { x: 2, y: bounds!.height - 1 } });
   const target = page.locator(".merge-side.left .merge-cell.hunk").filter({ hasText: "topic 999" });
   await expect(target).toBeInViewport();
   await expect(page.locator(".merge-side.right")).toContainText("main 999");
+  await target.hover();
   await target.locator(".merge-hover-btn").click();
   await expect(page.locator(".merge-result-hunk")).toContainText("topic 999");
   expect(await page.locator(".merge-block").count()).toBeLessThan(100);
@@ -304,8 +359,10 @@ test("merge conflict navigation reaches virtual hunks across large context", asy
   const metrics = await page.evaluate(() => ({ renderedBlocks: document.querySelectorAll(".merge-block").length,
     nodes: document.querySelectorAll("*").length }));
   await info.attach("virtual-context-metrics", { body: JSON.stringify(metrics), contentType: "application/json" });
+  await page.locator(".merge-nav-btn").first().click();
+  await expect(page.locator(".merge-side.left")).toContainText("topic 998");
   await page.locator(".merge-nav-btn").last().click();
-  await expect(page.locator(".merge-side.left")).toContainText("topic 0");
+  await expect(target).toBeInViewport();
 });
 
 test("closing a merge while a large file loads prevents the late response reopening it", async ({ page }) => {

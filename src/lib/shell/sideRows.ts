@@ -1,6 +1,6 @@
 import type { ShellState } from "./state.svelte";
 import { branchGroup, orderRefNames } from "../view";
-import type { SubmoduleRemoteCommit, SubmoduleRow, WorktreeRow } from "../status";
+import type { BranchRow, RefSnapshot, SubmoduleRemoteCommit, SubmoduleRow, WorktreeRow } from "../status";
 
 export type SideAdd = "branch" | "remote" | "submodule" | "worktree";
 type PagedSection = "tags" | "stashes";
@@ -10,9 +10,8 @@ export type SideRow =
   | { key: string; kind: "section"; id: string; label: string; count: number | null; filter: boolean; add: SideAdd | null; showAll: boolean; empty: boolean }
   | { key: string; kind: "more"; section: PagedSection }
   | { key: string; kind: "folder"; folderKey: string; label: string; deep: boolean }
-  | { key: string; kind: "local"; name: string; current: boolean; ahead: number; behind: number; upstream: string; group: string; deep: boolean }
-  | { key: string; kind: "remote"; name: string; url: string; empty: boolean }
-  | { key: string; kind: "remoteHead"; remote: string; head: string }
+  | (BranchRow & { key: string; kind: "local"; group: string; deep: boolean })
+  | { key: string; kind: "remote"; name: string; url: string; head: string | null; empty: boolean }
   | { key: string; kind: "remoteBranch"; remote: string; name: string; label: string; deeper: boolean }
   | { key: string; kind: "tag"; name: string; label: string; deep: boolean }
   | { key: string; kind: "stash"; name: string; summary: string; id?: string }
@@ -21,6 +20,35 @@ export type SideRow =
   | { key: string; kind: "worktree"; worktree: WorktreeRow };
 
 type SubmoduleHealth = { tone: SubmoduleTone; note: string; title: string };
+
+export function sidebarBranchTracking(refs: RefSnapshot | null) {
+  const remoteRefs = new Set<string>();
+  const remoteNames = new Set<string>();
+  const defaultRefs = new Map<string, string>();
+  for (const remote of refs?.remotes ?? []) {
+    for (const branch of remote.branches) {
+      remoteRefs.add(`${remote.name}/${branch}`);
+      remoteNames.add(branch);
+    }
+    if (remote.head) {
+      const target = `${remote.name}/${remote.head}`;
+      if (remoteRefs.has(target)) defaultRefs.set(`${remote.name}/HEAD`, target);
+    }
+  }
+  const locals = new Set<string>();
+  const trackers = new Map<string, BranchRow[]>();
+  let currentUpstream: string | undefined;
+  for (const branch of refs?.branches ?? []) {
+    locals.add(branch.name);
+    if (!branch.remoteUpstream) continue;
+    const upstream = defaultRefs.get(branch.remoteUpstream) ?? branch.remoteUpstream;
+    if (branch.current) currentUpstream = upstream;
+    const localBranches = trackers.get(upstream);
+    if (localBranches) localBranches.push(branch);
+    else trackers.set(upstream, [branch]);
+  }
+  return { remoteRefs, remoteNames, defaultRefs, locals, trackers, currentUpstream };
+}
 
 export function submoduleHealth(shell: ShellState, row: SubmoduleRow): SubmoduleHealth {
   const short = (id: string) => (id ? id.slice(0, 7) : "—");
@@ -137,13 +165,9 @@ export function liveSideRows(shell: ShellState, limits: Record<PagedSection, num
       previous = group;
       if (shell.groupOpen(branch.name)) {
         rows.push({
+          ...branch,
           key: `local:${branch.name}`,
           kind: "local",
-          name: branch.name,
-          current: branch.current,
-          ahead: branch.ahead,
-          behind: branch.behind,
-          upstream: branch.upstream ?? "",
           group,
           deep: group.length > 0,
         });
@@ -175,18 +199,16 @@ export function liveSideRows(shell: ShellState, limits: Record<PagedSection, num
           }
         }
       }
-      if (!named && !branchMatch) continue;
-      const empty = remote.branches.length === 0 && !remote.head;
-      rows.push({ key: remoteKey, kind: "remote", name: remote.name, url: remote.url ?? "", empty });
-      if (!shell.sideOpen(remoteKey)) continue;
+      const headMatch = Boolean(remote.head && shell.matchesQuery(remote.head, query));
+      if (!named && !branchMatch && !headMatch) continue;
+      const empty = remote.branches.length === 0;
+      rows.push({ key: remoteKey, kind: "remote", name: remote.name, url: remote.url ?? "", head: remote.head, empty });
+      if (empty || !shell.sideOpen(remoteKey)) continue;
       const ordered = orderRefNames(remote.branches);
       const groups = new Set<string>();
       for (const branch of ordered) {
         const folder = branchGroup(branch);
         if (folder && shell.matchesQuery(branch, query)) groups.add(folder);
-      }
-      if (remote.head && query.trim() === "") {
-        rows.push({ key: `${remoteKey}:HEAD`, kind: "remoteHead", remote: remote.name, head: remote.head });
       }
       let previous = "";
       for (const branch of ordered) {

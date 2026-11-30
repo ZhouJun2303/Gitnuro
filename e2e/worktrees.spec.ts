@@ -1,12 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
-import { openLabScene } from "./helpers";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import type { TerminalCli } from "../src/lib/status";
+import { openLabScene, pinLabSettings } from "./helpers";
 
 const main = resolve(".lab/repos/worktree");
 const checkouts = resolve(".lab/repos/worktree-checkouts");
-const git = (path: string, ...args: string[]) => execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
+const git = (path: string, ...args: string[]) => execFileSync("git", args, {
+  cwd: path, encoding: "utf8",
+  env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: resolve(".lab/gitconfig") },
+}).trim();
 const row = (page: Page, name: string) => page.locator(`[data-worktree-path$="/${name}"]`);
 const dialog = (page: Page) => page.locator('[data-dialog="worktree"]');
 const button = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true });
@@ -22,17 +26,112 @@ function tabCount(page: Page, suffix: string) {
   ).length, suffix);
 }
 
-test.beforeEach(async ({ request }) => {
+async function restoreWorktree(request: APIRequestContext, name: string) {
   // A background Git read from the previous page can briefly hold a Windows directory handle.
   await expect.poll(async () => {
-    const response = await request.post("http://127.0.0.1:1429/invoke", {
-      data: { cmd: "lab_restore", args: { name: "worktree" } },
+    const response = await request.post("/__lab/invoke", {
+      data: { cmd: "lab_restore", args: { name } },
     });
     return response.json();
   }).toMatchObject({ ok: true });
-});
+}
+
+test.beforeEach(async ({ request }) => restoreWorktree(request, "worktree"));
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`worktree sidebar shows file status for each checkout (${theme})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const locale = theme === "dark" ? "en" : "zh";
+    const clean = locale === "zh" ? "干净" : "Clean";
+    const status = (name: string) => row(page, name).locator("[data-worktree-status]");
+    const fileState = (name: string, state: string) => row(page, name).locator(`[data-worktree-file-state="${state}"]`);
+    const scanned: string[] = [];
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd === "worktree_statuses") scanned.push(...args.targets);
+      await route.fallback();
+    });
+    await openLabScene(page, "worktree-tabs", '[data-worktree-path$="/detached"]', { theme, locale });
+    await expect(row(page, "worktree")).toHaveAttribute("aria-current", "true");
+    await expect(status("worktree")).toHaveText(clean);
+    await expect(fileState("topic", "modified")).toBeVisible();
+    await expect(fileState("topic", "untracked")).toBeVisible();
+    await expect(status("detached")).toHaveText(clean);
+    await expect(status("missing")).toHaveCount(0);
+    await expect(fileState("missing", "missing")).toBeVisible();
+    expect(scanned.every((path) => /\/(detached|topic)$/.test(path))).toBe(true);
+
+    const referencedCheckout = resolve(checkouts, "detached");
+    const loose = resolve(referencedCheckout, "new.txt");
+    writeFileSync(loose, "untracked change\n");
+    await expect(fileState("detached", "untracked")).toBeVisible();
+    git(referencedCheckout, "add", "new.txt");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(fileState("detached", "staged")).toBeVisible();
+    await expect(fileState("detached", "untracked")).toHaveCount(0);
+    git(referencedCheckout, "reset", "HEAD", "--", "new.txt");
+    unlinkSync(loose);
+    writeFileSync(resolve(referencedCheckout, "ignored.txt"), "ignored by Git\n");
+    await expect(status("detached")).toHaveText(clean, { timeout: 20_000 });
+  });
+
+  test(`worktree sidebar shows and refreshes integration status (${theme})`, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    await restoreWorktree(request, "worktree-status");
+    const repo = resolve(".lab/repos/worktree-status");
+    const locale = theme === "dark" ? "en" : "zh";
+    const history = (name: string, state: string) => row(page, name).locator(`[data-worktree-integration="${state}"]`);
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const calls: { base: string; heads: string[] }[] = [];
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await pinLabSettings(page, { theme, locale, fetchAutomatically: false, statusInterval: 0 });
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd === "worktree_integrations") {
+        calls.push(args);
+        await gate;
+      }
+      await route.fallback();
+    });
+    try {
+      await page.goto(`/?scene=worktree-status&theme=${theme}&locale=${locale}`, { waitUntil: "domcontentloaded" });
+      await expect(history("detached", "loading")).toBeVisible();
+      await expect(row(page, "detached").locator('[data-worktree-status="clean"]')).toBeVisible();
+      await expect(history("aligned/checkout", "same")).toBeVisible();
+      await expect(row(page, "aligned/checkout").locator(".worktree-title .name")).toHaveText("aligned/checkout");
+      await expect(row(page, "integrated/checkout").locator(".worktree-title .name")).toHaveText("integrated/checkout");
+      await row(page, "detached").click();
+      await expect(row(page, "detached").locator("..")).toHaveClass(/\bselected\b/);
+      release();
+
+      await expect(history("picked", "cherryPicked")).toHaveText(locale === "zh" ? "已全部拣选" : "All picked");
+      await expect(history("integrated/checkout", "merged")).toBeVisible();
+      await expect(history("detached", "pending")).toHaveText(locale === "zh" ? "待纳入 1" : "1 pending");
+      await expect(row(page, "topic").locator('[data-worktree-file-state="untracked"]')).toBeVisible();
+      await page.locator(".sidebar").screenshot({ path: `.lab/worktree-status/${theme}.png` });
+      const firstBase = git(repo, "rev-parse", "HEAD");
+      const detached = resolve(".lab/repos/worktree-status-checkouts/detached");
+      const firstTip = git(detached, "rev-parse", "HEAD");
+      writeFileSync(resolve(detached, "extra.txt"), "not picked yet\n");
+      git(detached, "add", "extra.txt");
+      git(detached, "commit", "-m", "test: extra worktree commit");
+      git(repo, "cherry-pick", firstTip);
+      await page.keyboard.press("F5");
+      await expect(history("detached", "partial")).toBeVisible();
+      const secondBase = git(repo, "rev-parse", "HEAD");
+      await page.keyboard.press("F5");
+      await expect(history("detached", "partial")).toBeVisible();
+      const tip = git(detached, "rev-parse", "HEAD");
+      await worktreeAction(page, "detached", locale === "zh" ? "合并到 main" : "Merge into main");
+      await expect(history("detached", "merged")).toBeVisible();
+      expect(calls.filter(({ base, heads }) => base === firstBase && heads.includes(firstTip))).toHaveLength(1);
+      expect(calls.filter(({ base, heads }) => base === secondBase && heads.includes(tip))).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
   test(`one-click worktree merge reuses tabs (${theme})`, async ({ page }) => {
     test.setTimeout(90_000);
     await openLabScene(page, "worktree-tabs", '[data-worktree-path$="/detached"]', { theme, locale: "zh" });
@@ -192,7 +291,86 @@ for (const theme of ["apple", "light", "dark"] as const) {
   });
 }
 
+test("worktree sidebar reads the viewport and reuses comparisons while scrolling", async ({ page }) => {
+  const scanned = new Set<string>();
+  const compared: string[] = [];
+  let detachedHead = "";
+  await page.route("**/__lab/invoke", async (route) => {
+    const { cmd, args } = route.request().postDataJSON();
+    if (cmd === "repository_refs") {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const rows = payload.value?.worktrees ?? [];
+      const checkout = rows.find((row: { detached: boolean }) => row.detached);
+      if (checkout) {
+        detachedHead = checkout.head;
+        for (let index = 0; index < 80; index++) rows.push({ ...checkout, path: `${checkout.path}/offscreen-${index}` });
+      }
+      return route.fulfill({ response, json: payload });
+    }
+    if (cmd === "worktree_statuses") {
+      for (const target of args.targets) scanned.add(target);
+      if (args.targets.every((path: string) => path.includes("/offscreen-"))) {
+        return route.fulfill({ json: { ok: true, value: {} } });
+      }
+    }
+    if (cmd === "worktree_integrations") compared.push(...args.heads);
+    return route.fallback();
+  });
+  await openLabScene(page, "worktree", "[data-worktree-integration='pending']", { theme: "apple" });
+  await expect(row(page, "detached").locator("[data-worktree-integration='pending']")).toBeVisible();
+  expect([...scanned]).toEqual(expect.not.arrayContaining([expect.stringMatching(/\/offscreen-79$/)]));
+  await page.locator(".side-scroll").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(row(page, "offscreen-79").locator("[data-worktree-file-state='unavailable']")).toBeVisible();
+  expect([...scanned].some((path) => path.endsWith("/offscreen-79"))).toBe(true);
+  expect([...scanned].some((path) => path.endsWith("/offscreen-40"))).toBe(false);
+  expect(compared.filter((head) => head === detachedHead)).toHaveLength(1);
+});
+
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`worktree terminal menu launches in the selected checkout (${theme})`, async ({ page }) => {
+    const locale = theme === "dark" ? "en" : "zh";
+    const openTerminal = locale === "zh" ? "打开终端" : "Open terminal";
+    const cli = { id: "codex", name: "Codex CLI", path: "codex" };
+    const disabled = { id: "grok", name: "Grok CLI", path: "grok", disabled: true };
+    await pinLabSettings(page, {
+      terminalClis: [cli, disabled, { id: "claude", name: "Claude CLI", path: "claude" }],
+      terminalCliFound: { codex: "C:/lab/codex.cmd", grok: "C:/lab/grok.cmd" },
+    });
+    const launches: { path: string; cli?: TerminalCli }[] = [];
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "open_terminal") return route.fallback();
+      launches.push({ path: args.path, cli: args.cli });
+      return route.fulfill({ json: { ok: true, value: null } });
+    });
+
+    const menu = page.locator('[data-layer="menu"]');
+    const terminal = menu.getByRole("menuitem", { name: /^(终端|Terminal)( ›)?$/ });
+    const submenu = page.locator('[data-layer="submenu"]');
+    await openLabScene(page, "worktree", '[data-worktree-path$="/detached"]', { theme, locale });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const detached = row(page, "detached");
+    const path = await detached.getAttribute("data-worktree-path");
+
+    await detached.click({ button: "right" });
+    await terminal.hover();
+    await expect(submenu.getByRole("menuitem")).toHaveText([openTerminal, cli.name]);
+    await submenu.getByRole("menuitem", { name: cli.name }).click();
+    await expect.poll(() => launches).toEqual([{ path, cli }]);
+
+    await row(page, "missing").click({ button: "right" });
+    await expect(terminal).toBeDisabled();
+    await expect(submenu).toHaveCount(0);
+
+    await openLabScene(page, "worktree-manage", ".checkout-list-row.active", { theme, locale });
+    await dialog(page).locator('.checkout-list-row[title$="/detached"]').click({ button: "right" });
+    await terminal.press("ArrowRight");
+    await expect(submenu.getByRole("menuitem")).toHaveText([openTerminal, cli.name]);
+    await submenu.getByRole("menuitem", { name: openTerminal }).click();
+    await expect.poll(() => launches).toEqual([{ path, cli }, { path, cli: undefined }]);
+  });
+
   test(`worktree dialog context menu stays above the dialog (${theme})`, async ({ page }) => {
     await openLabScene(page, "worktree-manage", ".checkout-list-row.active", { theme, locale: "zh" });
     await dialog(page).locator(".checkout-list-row").filter({ hasText: "游离 HEAD" }).click({ button: "right" });

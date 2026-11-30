@@ -1,5 +1,7 @@
 <script lang="ts">
   import WorktreeDialog from "./WorktreeDialog.svelte";
+  import ConflictAgentDialog from "./ConflictAgentDialog.svelte";
+  import AiMergeBranchField from "./AiMergeBranchField.svelte";
   import { getShell } from "./context";
   import "./DialogHost.css";
   import PrefsDialog from "./PrefsDialog.svelte";
@@ -9,23 +11,34 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { cloneTarget, cloneUrl } from "../clonePath";
   import { buildRebaseSteps, type RebaseStep } from "./dialogs.svelte";
-  import { recentWorkspaceId, type Account } from "../status";
+  import type { Account } from "../status";
   import { resolveRemoteAccount } from "./remoteAccount";
   import RepoInfoPanel from "./RepoInfoPanel.svelte";
   import AccountAvatar from "./AccountAvatar.svelte";
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
   import { patchFiles } from "../patch-preview";
+  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergePromptLanguage, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
+  import AgentPicker from "./AgentPicker.svelte";
+  import AgentPromptEditor from "./AgentPromptEditor.svelte";
+  import AgentLaunchTest from "./AgentLaunchTest.svelte";
+  import WorkspaceList from "./WorkspaceList.svelte";
+  import type { AiMergePromptLanguage } from "./types";
 
   const shell = getShell();
   const rebaseEntries = $derived(shell.rebaseSteps.map((step) => ({ text: "", step })));
   const rebasePicked = $derived(new Set(shell.rebasePicked));
   const staleEntries = $derived(shell.staleNames.map((name) => ({ text: "", name })));
   const stalePicked = $derived(new Set(shell.stalePicked));
-  const loading = $derived(shell.dialogLoading !== null && shell.dialogLoading === shell.dialog);
+  let testingAgents = $state(false);
+  const loading = $derived((shell.dialogLoading !== null && shell.dialogLoading === shell.dialog) || (shell.dialog === "aiMerge" && testingAgents));
   const subjectError = $derived(shell.dialog === "reword" || (shell.dialog === "continue" && shell.editContinue) ? shell.commitSubjectError(shell.draft) : "");
   const messageBlockReason = $derived(subjectError || (shell.dialog === "continue" ? shell.continueBlockReason : ""));
-  const patchTargets = $derived(shell.dialog === "patch" ? patchFiles(shell.draft) : []);
+  const patchTargets = $derived(shell.dialog === "patch" && !shell.patchFile ? patchFiles(shell.draft) : []);
+  const patchReady = $derived(!!shell.patchFile || (shell.patchCommit ? !!shell.draft.trim() : patchTargets.length > 0));
+  const pushRefsEntries = $derived(shell.dialog === "pushRefs"
+    ? (shell.refs?.[shell.pushRefsKind] ?? []).filter(({ name }) => shell.matchesQuery(name, shell.pushRefsQuery)).map(({ name }) => ({ text: name }))
+    : []);
   let remoteAccountPick = $state("");
   let remoteDialogKey = "";
   let remoteLoadedOverride = "";
@@ -93,7 +106,7 @@
   }
   let primedDialog = "";
   let lastFocus: HTMLElement | null = null;
-  const largeDialogs = new Set(["prefs", "stats", "rebase", "output", "mergeConflict"]);
+  const largeDialogs = new Set(["prefs", "stats", "rebase", "output", "mergeConflict", "conflictAgent", "aiMerge"]);
   const smallDialogs = new Set(["reset", "branch", "tag", "rename", "upstream", "reword", "remote", "submodule", "worktree", "continue", "about", "features", "checkoutNotice", "stashRename", "stashBranch", "renameTab", "colorTab", "groupRename", "askInput", "workspace", "credential"]);
   function dialogSize(kind: string) {
     if (kind === "worktree" && shell.worktreeDialog.kind === "manage") return "lg";
@@ -113,6 +126,54 @@
       shell.stashSelectedFiles = [];
     }
     shell.dialog = null;
+  }
+
+  async function pickPatchFile() {
+    const path = shell.repoPath();
+    const gen = ++shell.dialogLoadGen;
+    shell.dialogLoading = "patch";
+    try {
+      const file = await invoke<string | null>("pick_file", { initial: shell.patchFile || path, kind: "patch" });
+      if (file && shell.viewing(path) && shell.dialogLoadGen === gen) {
+        shell.patchFile = file;
+        shell.actionError = null;
+      }
+    } catch (error) {
+      if (shell.viewing(path) && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
+  }
+
+  async function exportPatch() {
+    const path = shell.repoPath(), first = shell.draft.trim(), last = shell.draftExtra.trim();
+    if (!first || !last) return;
+    const gen = ++shell.dialogLoadGen;
+    shell.dialogLoading = "exportPatch";
+    shell.actionError = null;
+    try {
+      const saved = await invoke<boolean>("export_patch", { path, first, last });
+      if (saved && shell.viewing(path) && shell.dialogLoadGen === gen) closeDialog();
+    } catch (error) {
+      if (shell.viewing(path) && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
+  }
+
+  async function saveRefspecs() {
+    const expected = shell.refspecsBefore;
+    if (!expected) return;
+    const lines = (text: string, original: string[]) => text === original.join("\n")
+      ? original : text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const gen = shell.dialogLoadGen;
+    shell.dialogLoading = "remoteRefspecs";
+    try {
+      await shell.mutate({ action: "setRemoteRefspecs", name: shell.draft, expected,
+        refspecs: { fetch: lines(shell.draftExtra, expected.fetch), push: lines(shell.draftUser, expected.push) } });
+    } finally {
+      if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
+    }
   }
 
   function toggleStashFile(file: string, checked: boolean) {
@@ -170,6 +231,11 @@
       } else {
         box.setAttribute("aria-label", shell.tr("dialog.preferences"));
       }
+      if (box.dataset.dialog === "conflictAgent") {
+        const cancel = box.querySelector<HTMLElement>("[data-conflict-cancel]");
+        (cancel ?? box).focus({ preventScroll: true });
+        return;
+      }
       const fields = [...box.querySelectorAll<HTMLElement>('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="color"]), select, textarea, [role="combobox"]')];
       const target = fields.find((item) => item.offsetParent !== null) ?? box;
       target.focus({ preventScroll: true });
@@ -209,6 +275,17 @@
   <label class="check"><input type="checkbox" checked={stalePicked.has(name)} onchange={() => { shell.stalePicked = stalePicked.has(name) ? shell.stalePicked.filter((item) => item !== name) : [...shell.stalePicked, name]; }} /> {name}</label>
 {/snippet}
 
+{#snippet pushRef(name: string)}
+  <label class="check" title={name}>
+    <input type="checkbox" checked={shell.pushRefsSelected.has(name)} onchange={(event) => {
+      const next = new Set(shell.pushRefsSelected);
+      if (event.currentTarget.checked) next.add(name);
+      else next.delete(name);
+      shell.pushRefsSelected = next;
+    }} /> <span>{name}</span>
+  </label>
+{/snippet}
+
 {#if shell.dialog}
     <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs") return; closeDialog(); }}>
       <div class="dialog {dialogSize(shell.dialog ?? "")}" class:prefs={shell.dialog === "prefs"} class:slider-dragging={shell.dialog === "prefs" && shell.prefSliderDragging} class:path-dialog={shell.dialog === "clone"} class:workspace={shell.dialog === "workspace"} data-dialog={shell.dialog} role="dialog" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={trapTab}>
@@ -217,6 +294,8 @@
         {#key shell.worktreeDialog}
           <WorktreeDialog view={shell.worktreeDialog} />
         {/key}
+      {:else if shell.dialog === "conflictAgent"}
+        <ConflictAgentDialog />
       {:else}
       <form
         onchange={() => { if (shell.dialog === "prefs") void shell.savePrefs(false); }}
@@ -277,13 +356,27 @@
           }
           else if (shell.dialog === "push") {
             const target = shell.pushTarget(shell.pushBranch, shell.pushTo);
+            const custom = shell.pushCustom?.trim();
+            if (shell.pushCustom !== null && (!custom || !target || !shell.pushBranch)) return;
+            const remoteRef = custom?.startsWith("refs/") ? custom : undefined;
             const request = target && shell.pushBranch
-              ? { action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteBranch: target.branch, setUpstream: target.setUpstream, tags: shell.syncTags, forceWithLease: shell.syncForce, force: false, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }
+              ? {
+                action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteRef,
+                remoteBranch: remoteRef ? "" : custom ?? target.branch, setUpstream: !remoteRef && target.setUpstream,
+                tags: shell.syncTags, forceWithLease: shell.syncForce, force: false,
+                killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
+              }
               : { action: "push", remote: shell.draft || null, setUpstream: !shell.refs?.branches.some((branch) => branch.current && branch.upstream), tags: shell.syncTags, forceWithLease: shell.syncForce, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase };
             shell.settings = { ...shell.settings, pushAllTags: shell.syncTags };
             void shell.savePrefs(false);
             shell.dialog = null;
             void shell.mutate(request);
+          }
+          else if (shell.dialog === "pushRefs") {
+            const kind = shell.pushRefsKind;
+            if (!shell.draft || !shell.pushRefsSelected.size || shell.pushRefsDisabled(kind)) return;
+            void shell.mutate({ action: "pushRefs", kind, remote: shell.draft, names: [...shell.pushRefsSelected],
+              forceWithLease: shell.syncForce, setUpstream: kind === "branches" && shell.pushRefsUpstream });
           }
           else if (shell.dialog === "stash") {
             const hasPaths = shell.stashFiles.length > 0;
@@ -300,6 +393,10 @@
           else if (shell.dialog === "upstream") void shell.mutate({ action: "setUpstream", branch: shell.draft, upstream: shell.draftExtra });
           else if (shell.dialog === "reword") void shell.mutate({ action: "reword", rev: shell.draftExtra || "HEAD", summary: shell.draft });
           else if (shell.dialog === "rebase" && shell.selectedCommit) void shell.mutate({ action: "rebaseInteractive", onto: shell.selectedCommit, drop: [], steps: buildRebaseSteps(shell.rebaseSteps, shell.rebasePicked), autostash: true, updateRefs: shell.updateRefs });
+          else if (shell.dialog === "aiMerge") {
+            await launchAiMerge(shell);
+            return;
+          }
           else if (shell.dialog === "merge") void shell.mutate({ action: "merge", name: shell.draft, squash: shell.draftExtra === "squash", noFf: shell.draftExtra === "no-ff", autostash: true, summary: shell.mergeSummary, description: shell.mergeBody });
           else if (shell.dialog === "continue") void shell.mutate({ action: "continue", message: shell.editContinue ? shell.draft : "" });
           else if (shell.dialog === "repo") {
@@ -313,7 +410,15 @@
               shell.actionError = shell.message(error);
             }
           }
-          else if (shell.dialog === "patch") void shell.mutate({ action: "applyPatch", patch: shell.draft });
+          else if (shell.dialog === "patch") {
+            if (!patchReady || shell.writeBlocked || shell.progress || shell.conflicted) return;
+            if (shell.patchFile || shell.patchCommit) {
+              const source = shell.patchFile ? { file: shell.patchFile } : { text: shell.draft };
+              void shell.mutate({ action: "importPatch", source, createCommits: shell.patchCommit });
+            } else void shell.mutate({ action: "applyPatch", patch: shell.draft });
+          }
+          else if (shell.dialog === "exportPatch") void exportPatch();
+          else if (shell.dialog === "remoteRefspecs") void saveRefspecs();
           else if (shell.dialog === "submodule") void shell.mutate({ action: "submoduleAdd", url: shell.draft, path: shell.draftExtra });
           else if (shell.dialog === "workspace") {
             if (shell.draft.trim()) {
@@ -343,7 +448,15 @@
               if (shell.dialog === "ssh" && shell.dialogLoadGen === gen) shell.actionError = shell.message(error);
             }
           }
-          else if (shell.dialog === "pushAs") void shell.mutate({ action: "pushRef", remote: shell.draftExtra || "origin", branch: shell.draft, remoteBranch: shell.draftUser, forceWithLease: false, force: false, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase });
+          else if (shell.dialog === "pushAs") {
+            const target = shell.draftUser.trim();
+            const remoteRef = target.startsWith("refs/") ? target : undefined;
+            void shell.mutate({
+              action: "pushRef", remote: shell.draftExtra || "origin", branch: shell.draft,
+              remoteBranch: remoteRef ? "" : target, remoteRef,
+              forceWithLease: false, force: false, killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
+            });
+          }
           else if (shell.dialog === "askInput" && shell.pendingCommand) {
             const answers = Object.keys(shell.fieldValues).length > 0 ? { ...shell.fieldValues } : { input: shell.draft };
             const text = shell.fillCommand(shell.pendingCommand.command, answers);
@@ -623,11 +736,19 @@
                     {/each}
                   </div>
                 {/if}
-                <select bind:value={shell.pushTo} aria-label={shell.tr("dialog.remoteBranch")}>
+                <select value={shell.pushCustom === null ? shell.pushTo : "custom"} aria-label={shell.tr("dialog.remoteBranch")} onchange={(event) => {
+                  const value = event.currentTarget.value;
+                  shell.pushCustom = value === "custom" ? "" : null;
+                  if (shell.pushCustom === null) shell.pushTo = value;
+                }}>
                   {#each shell.pushBranchOptions() as option (option.value)}
                     <option value={option.value}>{option.label}</option>
                   {/each}
+                  <option value="custom">{shell.tr("dialog.pushCustomDestination")}</option>
                 </select>
+                {#if shell.pushCustom !== null}
+                  <input aria-label={shell.tr("dialog.pushDestination")} placeholder={shell.tr("dialog.pushDestination")} bind:value={shell.pushCustom} required />
+                {/if}
               {:else}
                 <span class="remote-target-empty">{shell.tr("dialog.noRemotes")}</span>
               {/if}
@@ -637,7 +758,7 @@
           <label class="check sync-indent"><input type="checkbox" bind:checked={shell.syncForce} /> {shell.tr("dialog.forcePush")}</label>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading}>{shell.tr("chrome.push")}</button>
+            <button class="commit" type="submit" disabled={loading || shell.pushCustom !== null && !shell.pushCustom.trim()}>{shell.tr("chrome.push")}</button>
           </div>
         {:else if shell.dialog === "stash"}
           <h2>{shell.tr("chrome.stash")}</h2>
@@ -708,13 +829,67 @@
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={shell.mode !== "live" || shell.rebasePicked.length === 0 || loading}>{shell.tr("dialog.startRebase")}</button>
           </div>
+        {:else if shell.dialog === "pushRefs"}
+          <h2>{shell.tr(shell.pushRefsKind === "branches" ? "menu.pushSelectedBranches" : "menu.pushSelectedTags")}</h2>
+          <label>{shell.tr("dialog.remoteName")}
+            <select bind:value={shell.draft}>
+              {#each shell.refs?.remotes ?? [] as remote (remote.name)}<option value={remote.name}>{remote.name}</option>{/each}
+            </select>
+          </label>
+          <input type="search" aria-label={shell.tr("chrome.search")} placeholder={shell.tr("chrome.search")} bind:value={shell.pushRefsQuery} />
+          <div class="branch-pick-list">
+            {#if pushRefsEntries.length > 100}
+              <WrappedRows items={pushRefsEntries} rowHeight={26}>
+                {#snippet children(entry)}<div class="push-ref-entry">{@render pushRef(entry.text)}</div>{/snippet}
+              </WrappedRows>
+            {:else}
+              {#each pushRefsEntries as entry (entry.text)}{@render pushRef(entry.text)}{/each}
+            {/if}
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={shell.syncForce} /> {shell.tr("dialog.forceWithLease")}</label>
+          {#if shell.pushRefsKind === "branches"}
+            <label class="check"><input type="checkbox" bind:checked={shell.pushRefsUpstream} /> {shell.tr("dialog.pushRefsUpstream")}</label>
+          {/if}
+          <div class="composer-row actions">
+            <span class="meta" aria-live="polite">{shell.tr("dialog.pushRefsCount", { count: String(shell.pushRefsSelected.size) })}</span>
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.draft || !shell.pushRefsSelected.size || shell.pushRefsDisabled(shell.pushRefsKind)}>{shell.tr("chrome.push")}</button>
+          </div>
         {:else if shell.dialog === "patch"}
           <h2>{shell.tr("dialog.applyPatch")}</h2>
-          <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
-          <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
+          <div class="composer-row">
+            <button class="text-button" type="button" disabled={loading} onclick={pickPatchFile}>{shell.tr("dialog.patchFile")}</button>
+            {#if shell.patchFile}<button class="text-button" type="button" disabled={loading} onclick={() => (shell.patchFile = "")}>{shell.tr("dialog.usePatchText")}</button>{/if}
+          </div>
+          {#if shell.patchFile}
+            <p class="patch-targets" title={shell.patchFile}>{shell.patchFile}</p>
+          {:else}
+            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
+            <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
+          {/if}
+          <label class="check"><input type="checkbox" bind:checked={shell.patchCommit} /> {shell.tr("dialog.patchCreateCommits")}</label>
+          {#if shell.patchCommit}<p class="empty">{shell.tr("dialog.patchCommitHint")}</p>{/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading || patchTargets.length === 0}>{shell.tr("dialog.applyNow")}</button>
+            <button class="commit" type="submit" disabled={loading || !patchReady || shell.writeBlocked || !!shell.progress || shell.conflicted}>{shell.tr("dialog.applyNow")}</button>
+          </div>
+        {:else if shell.dialog === "exportPatch"}
+          <h2>{shell.tr("menu.exportPatch")}</h2>
+          <p class="empty">{shell.tr("dialog.patchRangeHint")}</p>
+          <label>{shell.tr("dialog.patchFirstCommit")}<input spellcheck="false" bind:value={shell.draft} disabled={loading} /></label>
+          <label>{shell.tr("dialog.patchLastCommit")}<input spellcheck="false" bind:value={shell.draftExtra} disabled={loading} /></label>
+          <div class="composer-row actions">
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.draft.trim() || !shell.draftExtra.trim()}>{shell.tr("dialog.save")}</button>
+          </div>
+        {:else if shell.dialog === "remoteRefspecs"}
+          <h2>{shell.tr("menu.editRefspecs")} {shell.draft}</h2>
+          <p class="empty">{shell.tr("dialog.refspecsHint")}</p>
+          <label>{shell.tr("dialog.fetchRefspecs")}<textarea rows="4" spellcheck="false" bind:value={shell.draftExtra} disabled={loading || !shell.refspecsBefore}></textarea></label>
+          <label>{shell.tr("dialog.pushRefspecs")}<textarea rows="4" spellcheck="false" bind:value={shell.draftUser} disabled={loading || !shell.refspecsBefore}></textarea></label>
+          <div class="composer-row actions">
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="commit" type="submit" disabled={loading || !shell.refspecsBefore || shell.writeBlocked}>{shell.tr("dialog.save")}</button>
           </div>
         {:else if shell.dialog === "submodule"}
           <h2>{shell.tr("dialog.addSubmodule")}</h2>
@@ -726,22 +901,7 @@
           </div>
         {:else if shell.dialog === "workspace"}
           <h2>{shell.tr("chrome.workspace")}</h2>
-          <div class="workspace-list">
-            {#each shell.settings.workspaces as item (item.id)}
-              <div class="workspace-row" class:current={item.id === shell.settings.currentWorkspace}>
-                <span class="workspace-mark" aria-hidden="true"></span>
-                {#if item.id === recentWorkspaceId}
-                  <span class="workspace-name-fixed" title={shell.workspaceName(item)}>{shell.workspaceName(item)}</span>
-                {:else}
-                  <input value={item.name} aria-label={shell.tr("chrome.workspaceName")} onchange={(event) => shell.renameWorkspace(item.id, event.currentTarget.value)} />
-                {/if}
-                <span class="workspace-count" title={shell.tr("chrome.manager")}>{item.repositories.length}</span>
-                {#if item.id !== recentWorkspaceId}
-                  <button class="text-button workspace-delete" type="button" onclick={() => shell.ask(shell.tr("dialog.deleteWorkspace"), shell.tr("dialog.deleteWorkspaceBody"), () => void shell.deleteWorkspace(item.id), [], { subject: item.name, danger: true })}>{shell.tr("menu.delete")}</button>
-                {/if}
-              </div>
-            {/each}
-          </div>
+          <WorkspaceList />
           <div class="composer-row actions workspace-create">
             <label class="grow">{shell.tr("chrome.workspaceName")}<input bind:value={shell.draft} /></label>
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
@@ -775,6 +935,61 @@
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={loading}>{shell.tr("dialog.merge")}</button>
+          </div>
+        {:else if shell.dialog === "aiMerge" && shell.aiMerge}
+          {@const state = shell.aiMerge}
+          {@const options = aiMergeBranchOptions(shell.refs)}
+          {@const agent = state.agentPicker.selected}
+          {@const sourceName = state.source.trim()}
+          {@const targetName = state.target.trim()}
+          {@const targetLocal = targetIsLocal(shell, targetName)}
+          {@const repo = shell.repoPath() ?? ""}
+          {@const dirty = !!repo && shell.pathsMatch(state.directory, repo) && ((shell.snapshot?.staged.length ?? 0) > 0 || !!shell.snapshot?.unstaged.some((file) => file.kind !== "untracked"))}
+          <h2>{shell.tr("dialog.aiMergeTitle")}</h2>
+          <div class="agent-dialog-body">
+          <div class="ai-merge-route">
+            <AiMergeBranchField side="source" label={shell.tr("dialog.aiMergeFrom")} branches={options.sources} value={state.source} disabled={loading} onchange={(branch) => setAiMergeSource(shell, branch)} />
+            <span aria-hidden="true">→</span>
+            <AiMergeBranchField side="target" label={shell.tr("dialog.aiMergeTo")} branches={options.targets} value={state.target} disabled={loading} onchange={(branch) => setAiMergeTarget(shell, branch)} />
+          </div>
+          <p data-ai-merge-directory>{shell.tr("dialog.aiMergeDirectory", { path: state.directory })}</p>
+          {#if sourceName !== "" && sourceName === targetName}<p class="empty" role="status">{shell.tr("dialog.aiMergeSameBranch")}</p>{/if}
+          {#if targetName !== "" && !targetLocal}<p class="empty" role="status">{shell.tr("dialog.aiMergeTargetLocal")}</p>{/if}
+          {#if shell.progress}<p class="empty" role="status">{shell.tr("dialog.aiMergeInProgress")}</p>{/if}
+          {#if !state.checkedOut}<p class="empty" role="status">{shell.tr("dialog.aiMergeSituationCheckout")}</p>{/if}
+          {#if dirty}<p class="empty" role="status">{shell.tr("dialog.aiMergeDirty")}</p>{/if}
+          <AgentPicker picker={state.agentPicker} disabled={loading} />
+          {#if agent}
+            <p class="empty" data-ai-merge-note>{shell.tr(agent.kind === "desktop" ? "dialog.aiMergeDesktopNote" : "dialog.aiMergeCliNote")}</p>
+          {/if}
+          <label class="ai-merge-prompt-language">
+            <span>{shell.tr("dialog.aiMergePromptLanguage")}</span>
+            <select value={state.promptLanguage} disabled={loading} onchange={(event) => setAiMergePromptLanguage(shell, event.currentTarget.value as AiMergePromptLanguage)}>
+              <option value="zh">{shell.tr("dialog.chinese")}</option>
+              <option value="en">{shell.tr("dialog.english")}</option>
+              {#if shell.settings.aiMergePrompt.trim()}
+                <option value="custom">{shell.tr("dialog.aiMergePromptCustom")}</option>
+              {/if}
+            </select>
+          </label>
+          {#key state.promptRevision}
+            <AgentPromptEditor id="ai-merge-prompt" label={shell.tr("dialog.aiMergePrompt")} pages={state.promptPages} disabled={loading} onedit={(page, text) => touchAiMergePrompt(shell, page, text)} />
+          {/key}
+          {#if state.promptFile}
+            <div class="conflict-agent-launched" role="status">
+              <p>{shell.tr("dialog.agentPastePromptFile")}</p>
+              <p class="conflict-agent-brief" data-ai-merge-prompt-file>{state.promptFile}</p>
+              <button class="text-button" type="button" data-agent-copy-file onclick={() => shell.copyText(state.promptFile)}>{shell.tr("dialog.agentCopyPromptFile")}</button>
+            </div>
+          {/if}
+          </div>
+          {#if state.rulesPending}<p class="empty" role="status">{shell.tr("dialog.aiMergeLoadingRules")}</p>{/if}
+          {#if state.rulesError}<p class="dialog-error" role="alert">{state.rulesError}</p>{/if}
+          <div class="composer-row actions">
+            <AgentLaunchTest path={state.directory} disabled={loading} bind:testing={testingAgents} />
+            <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
+            <button class="text-button" type="button" disabled={loading || state.rulesPending} onclick={() => regenerateAiMergePrompt(shell)}>{shell.tr("dialog.aiMergeRegenerate")}</button>
+            <button class="commit" type="submit" data-ai-merge-launch disabled={loading || !aiMergeCanLaunch(shell)}>{shell.tr("dialog.aiMergeLaunch")}</button>
           </div>
         {:else if shell.dialog === "repo"}
           <h2>{shell.tr("chrome.repoSettings")}</h2>
@@ -967,7 +1182,7 @@
           <h2>{shell.tr("menu.pushAs")}</h2>
           <label>{shell.tr("dialog.branch")}<input bind:value={shell.draft} /></label>
           <label>{shell.tr("dialog.remoteName")}<input bind:value={shell.draftExtra} /></label>
-          <label>{shell.tr("dialog.remoteBranch")}<input bind:value={shell.draftUser} /></label>
+          <label>{shell.tr("dialog.pushDestination")}<input bind:value={shell.draftUser} /></label>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={loading}>{shell.tr("chrome.push")}</button>

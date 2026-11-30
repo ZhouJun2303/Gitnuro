@@ -32,6 +32,12 @@ export type StatusSnapshot = {
   fingerprint?: StatusFingerprint | null;
 };
 
+/** Index blob size of one staged path, as returned by the `staged_sizes` command. */
+export type StagedFileSize = {
+  path: string;
+  bytes: number;
+};
+
 /** Match Rust's UTF-8 path order, including supplementary Unicode characters. */
 export function statusPathBefore(left: string, right: string) {
   const length = Math.min(left.length, right.length);
@@ -112,11 +118,14 @@ export type CommitRow = {
   email?: string;
   unpushed?: boolean;
   remoteOnly?: boolean;
+  remoteMarksPending?: boolean;
 };
 
 export type BranchRow = {
   name: string;
   upstream: string | null;
+  /** Remote-tracking ref without the refs/remotes/ prefix. */
+  remoteUpstream?: string;
   ahead: number;
   behind: number;
   current: boolean;
@@ -178,6 +187,7 @@ export type RefSnapshot = {
   labels?: Record<string, string[]>;
   revision?: number;
   head?: string | null;
+  currentHistoryTips?: string[];
   branches: BranchRow[];
   remotes: RemoteRow[];
   tags: TagRow[];
@@ -191,7 +201,7 @@ export type RefSnapshot = {
   signOffFormat?: string;
 };
 
-export type InProgress = "merge" | "rebase" | "cherryPick" | "revert";
+export type InProgress = "merge" | "rebase" | "cherryPick" | "revert" | "am";
 
 export type MergeState = {
   source: string;
@@ -232,11 +242,27 @@ export type ToolRecord = {
 };
 
 /** One configured terminal CLI: a label and the command or path to launch. */
-export type TerminalCli = {
+export type AgentLaunchOptions = {
+  args?: string;
+  env?: string;
+};
+
+export type TerminalCli = AgentLaunchOptions & {
   id: string;
   name: string;
+  disabled?: boolean;
   /** A command on PATH or an absolute executable path. Empty launches `name`. */
   path: string;
+};
+
+/** One agent desktop. `{path}` in `url` is the repository directory. */
+export type AgentDesktop = AgentLaunchOptions & {
+  id: string;
+  name: string;
+  disabled?: boolean;
+  url: string;
+  /** Absolute launcher path, used in place of the URL when set. */
+  path?: string;
 };
 
 export type Settings = {
@@ -307,7 +333,10 @@ export type Settings = {
   aiLanguage: string;
   aiMaxChars: number;
   aiPrompt: string;
+  aiMergePrompt: string;
+  conflictPrompt: string;
   aiPromptStyle: string;
+  aiReasoningEffort: "low" | "medium" | "high";
   aiTemperature: number;
   logDirectory: string;
   recent: string[];
@@ -357,6 +386,10 @@ export type Settings = {
   terminalClis: TerminalCli[];
   /** CLI id to the executable found by the last scan. null means not scanned yet. */
   terminalCliFound: Record<string, string> | null;
+  /** Agent desktops, in menu order. */
+  agentDesktops: AgentDesktop[];
+  /** App id to the last scan. `url:` opens the template. A bare path is started with the directory. null means not scanned yet. */
+  agentDesktopFound: Record<string, string> | null;
   diffToolName: string;
   diffToolPath: string;
   diffToolArgs: string;
@@ -389,6 +422,7 @@ export type Settings = {
   diffContext: number;
   statusInterval: number;
   showWorktrees: boolean;
+  showBranchStatusLabels: boolean;
   maxCommits: number;
   rebaseUpdateRefs: boolean;
   applyStashDelete: boolean;
@@ -411,6 +445,10 @@ export type Settings = {
   recoveryNotice?: string;
   /** Draw the full conflicted file and every block in the changes pane. Off, because large files stall the window. */
   showConflictPreview: boolean;
+  /** Warn when the staged content of the next commit exceeds this many MiB. Zero turns the warning off. */
+  sizeWarningTotalMb: number;
+  /** Warn when one staged file exceeds this many MiB. Zero turns the warning off. */
+  sizeWarningFileMb: number;
 };
 
 export type ForkImport = {
@@ -507,6 +545,7 @@ export type ConflictSides = {
   base?: string;
   /** Backend fingerprint used to reject writes after an external change. */
   version?: string;
+  combined?: string;
   ours: string;
   theirs: string;
   working: string;

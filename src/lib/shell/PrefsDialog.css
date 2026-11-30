@@ -332,6 +332,31 @@
 
 .dialog .pref-row.wide .pref-control > :is(input, select, textarea) { width: 100%; }
 
+.dialog .pref-row.agent-prompt-row {
+  align-items: flex-start;
+}
+
+.dialog .pref-row.agent-prompt-row .pref-control {
+  flex: 1;
+  max-width: none;
+}
+
+.dialog .pref-row.agent-prompt-row .pref-control > textarea.agent-prompt {
+  width: 100%;
+  min-height: 170px;
+  max-height: 40vh;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.agent-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0 10px;
+}
+
 .dialog .pref-row.pref-toggle {
   justify-content: flex-start;
   gap: 10px;
@@ -480,14 +505,16 @@
 
 .tool-grid { display: grid; grid-template-columns: 200px 1fr; gap: 12px; }
 
-.cli-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
+.cli-list { display: flex; flex-direction: column; max-height: 280px; overflow-y: auto; }
+
+.cli-list:has(.cli-launch[open]) { max-height: min(460px, 57vh); }
 
 .cli-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 56px auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto auto auto;
   align-items: center;
-  gap: 8px;
-  padding: 5px 0;
+  gap: 4px 8px;
+  padding: 6px 0;
   font-size: 13px;
 }
 
@@ -497,9 +524,74 @@
 
 .cli-command { font-family: var(--mono); font-size: 12px; }
 
+.cli-mode { color: var(--text-secondary); font-size: 12px; }
+
+.cli-location, .cli-launch { grid-column: 1 / -1; }
+
+.cli-location {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.cli-location > span { flex: none; }
+
+.cli-location code {
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.cli-launch summary {
+  width: fit-content;
+  padding: 2px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cli-launch summary:hover, .cli-launch[open] summary { color: var(--accent); }
+
+.cli-launch-fields { display: grid; gap: 8px; }
+
+.cli-launch label {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding-top: 4px;
+  font-size: 12px;
+}
+
+.cli-launch small { color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+
+.cli-launch textarea { min-height: 46px; resize: vertical; font-family: var(--mono); font-size: 12px; }
+
 .cli-status { text-align: right; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
 
 .cli-status.found { color: var(--accent); }
+
+.cli-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cli-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 
 .cli-remove { margin-left: 0; padding: 2px 6px; color: var(--text-secondary); }
 

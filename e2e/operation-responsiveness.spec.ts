@@ -11,7 +11,7 @@ const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encodi
 
 async function restore(request: APIRequestContext) {
   await expect.poll(async () => {
-    const response = await request.post("http://127.0.0.1:1429/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    const response = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
     return (await response.json()).ok;
   }, { timeout: 30_000, intervals: [200, 500, 1000] }).toBe(true);
 }

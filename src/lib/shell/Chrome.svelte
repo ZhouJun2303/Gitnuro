@@ -1,10 +1,12 @@
 <script lang="ts">
   import { getShell } from "./context";
-  import { fillWorkspaceTabs, workspaceTabFontDefault, workspaceTabFontMin, type TerminalCli } from "../status";
+  import { fillWorkspaceTabs, workspaceTabFontDefault, workspaceTabFontMin } from "../status";
   import "./Chrome.css";
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
+  import { agentDesktopMenu } from "./agent-desktop";
+  import { terminalMenu } from "./terminal-menu";
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
@@ -25,39 +27,9 @@
     return () => { current = false; };
   });
 
-  async function openTerminal(path: string, cli?: TerminalCli) {
-    try {
-      await invoke("open_terminal", { path, cli });
-    } catch (error) {
-      const message = shell.message(error);
-      if (cli && message === "terminal-cli-missing") {
-        const found = shell.settings.terminalCliFound;
-        if (found?.[cli.id]) {
-          const next = { ...found };
-          delete next[cli.id];
-          shell.settings.terminalCliFound = next;
-        }
-        shell.actionError = shell.tr("dialog.terminalCliLaunchMissing", { cli: cli.name.trim() || cli.path.trim() || cli.id });
-        void shell.savePrefs(false);
-      } else {
-        shell.actionError = message;
-      }
-    }
-  }
-
-  function terminalMenu(path: string): MenuItem {
-    const plain = { label: shell.tr("chrome.terminal"), disabled: shell.mode !== "live", run: () => openTerminal(path) };
-    if (plain.disabled) return plain;
-    const found = shell.settings.terminalCliFound;
-    const installed = shell.settings.terminalClis.filter((cli) => found?.[cli.id]);
-    if (installed.length === 0) return plain;
-    return {
-      label: plain.label,
-      children: [
-        { label: shell.tr("shortcuts.terminal"), run: plain.run },
-        ...installed.map((cli) => ({ label: cli.name.trim() || cli.path.trim() || cli.id, run: () => openTerminal(path, cli) })),
-      ],
-    };
+  function tabAgentMenu(path: string): MenuItem[] {
+    const item = agentDesktopMenu(shell, path);
+    return item ? [item] : [];
   }
 
   $effect(() => {
@@ -254,6 +226,7 @@
 
 <p class="sr-only" role="status" aria-live="polite">{shell.floorNotice?.title ?? ""}</p>
   <nav class="menubar">
+    <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.fileItems())}>{shell.tr("chrome.file")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.viewItems())}>{shell.tr("chrome.view")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.repositoryItems())}>{shell.tr("chrome.repository")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.windowItems())}>{shell.tr("chrome.window")}</button>
@@ -277,6 +250,8 @@
         <button class="tool-btn stack" type="button" title={shell.settings.killerPush ? `${shell.tr("chrome.push")} · ${shell.tr("chrome.killerPushTooltip")}` : shell.tr("chrome.push")} disabled={shell.syncDisabled("push")} onclick={() => shell.confirmSync("push")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.push"), shortcut: shortcutLabel("push"), disabled: shell.syncDisabled("push"), run: () => void shell.doPush() },
           { label: shell.tr("chrome.pushTags"), disabled: shell.syncDisabled("push"), run: () => void shell.mutate({ action: "push", remote: null, setUpstream: true, tags: true, forceWithLease: shell.settings.forceWithLease, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }) },
+          { label: shell.tr("menu.pushSelectedBranches"), disabled: shell.pushRefsDisabled("branches"), run: () => shell.openPushRefs("branches") },
+          { label: shell.tr("menu.pushSelectedTags"), disabled: shell.pushRefsDisabled("tags"), run: () => shell.openPushRefs("tags") },
         ])}>{#if shell.settings.killerPush}<svg class="push-icon solid" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{:else}<svg class="line-icon push-icon outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{/if}<span>{shell.tr("chrome.push")}</span>{#if shell.currentBranch && shell.currentBranch.ahead > 0}<em class="sync-count">{shell.currentBranch.ahead > 99 ? "99+" : shell.currentBranch.ahead}</em>{/if}</button>
         <button class="tool-btn stack" type="button" title={shell.tr("chrome.stash")} disabled={shell.writeBlocked || shell.mode !== "live"} onclick={() => shell.openStash([])} oncontextmenu={(event) => shell.openMenu(event, shell.stashItems())}>
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
@@ -371,7 +346,8 @@
         {@const job = shell.jobs[shell.jobKey(repo)] ?? shell.backgroundJobs[shell.jobKey(repo)]}
         <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("repoInfo.title"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
-          terminalMenu(repo),
+          terminalMenu(shell, repo, shell.mode !== "live"),
+          ...tabAgentMenu(repo),
           { label: shell.tr("chrome.explorer"), run: () => void shell.openLocal(repo) },
           { label: shell.tr("menu.copyProjectPath"), run: () => shell.copyText(repo) },
           shell.recentRepoPinItem(repo),

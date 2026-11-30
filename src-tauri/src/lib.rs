@@ -77,6 +77,7 @@ fn facts_cache() -> &'static Mutex<HashMap<String, CachedFacts>> {
 const WATCH_QUIET: Duration = Duration::from_millis(300);
 const WATCH_MAX_WAIT: Duration = Duration::from_secs(2);
 const WATCH_BATCH: usize = 2_000;
+const STATUS_PATH_LIMIT: usize = 512;
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -259,7 +260,7 @@ fn read_status(repo: &Path) -> Result<awegit_git::StatusSnapshot, String> {
 
 fn read_status_paths(repo: &Path, paths: Option<&[String]>) -> Result<awegit_git::StatusSnapshot, String> {
     tasks::verifying();
-    let _phase = perf::phase("status");
+    let _phase = perf::phase(if paths.is_some() { "status.paths" } else { "status.full" });
     let revision = changes::revision(repo);
     let mut status = match paths {
         Some(paths) => awegit_git::status_paths_with(repo, use_fakeignore(), paths),
@@ -268,6 +269,7 @@ fn read_status_paths(repo: &Path, paths: Option<&[String]>) -> Result<awegit_git
     status.revision = revision;
     // A full read can vouch for the index. Path-limited reads must not replace that fingerprint.
     if paths.is_none() {
+        let _fingerprint = perf::phase("status.fingerprint");
         if let Ok(fingerprint) = awegit_git::status_fingerprint(repo) {
             status.fingerprint = Some(fingerprint.clone());
             status_cache::remember(repo, &status, &fingerprint);
@@ -295,9 +297,12 @@ fn net_options() -> http::NetOptions {
 }
 
 fn apply_session() {
-    let values = settings::load().unwrap_or_default();
+    configure_session(&settings::load().unwrap_or_default());
+}
+
+fn configure_session(values: &settings::Settings) {
     awegit_git::configure(awegit_git::Session {
-        proxy: http::compose_proxy(&values),
+        proxy: http::compose_proxy(values),
         author_name: values.author_name.trim().to_string(),
         author_email: values.author_email.trim().to_string(),
         ssl_verify: values.ssl_verify,
@@ -371,14 +376,20 @@ fn workspace_status(path: Option<String>) -> Result<awegit_git::StatusSnapshot, 
 fn workspace_status_paths(path: Option<String>, files: Vec<String>) -> Result<ChangeReport, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
-    // A submodule git dir is `../../.git/modules/...`. Those events are metadata.
-    // Dropping them here keeps one stray path from failing the whole refresh.
-    let files: Vec<String> = files.into_iter().filter(|file| awegit_git::check_path(file).is_ok()).collect();
-    if files.is_empty() {
-        return Ok(ChangeReport { status: read_status(&repo)?, log: String::new(), status_paths: None });
+    if files.is_empty() || files.len() > STATUS_PATH_LIMIT || files.iter().any(|file| awegit_git::check_path(file).is_err()) {
+        let status = read_status(&repo)?;
+        flows::reconcile(&repo);
+        return Ok(ChangeReport { status, log: String::new(), status_paths: None });
     }
     let status = read_status_paths(&repo, Some(&files))?;
     Ok(ChangeReport { status, log: String::new(), status_paths: Some(files) })
+}
+
+#[tauri::command]
+fn staged_sizes(path: Option<String>, files: Vec<String>) -> Result<Vec<awegit_git::StagedFileSize>, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    awegit_git::staged_sizes(&repo, &files).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -529,6 +540,7 @@ fn commit_log(
     revs: Option<Vec<String>>,
     offset: Option<usize>,
     default_branch: Option<bool>,
+    defer_remote_state: Option<bool>,
 ) -> Result<Vec<awegit_git::CommitRow>, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -536,14 +548,32 @@ fn commit_log(
     let topo = order.as_deref() == Some("topo");
     let revision = changes::revision(&repo);
     let default_branch = default_branch.unwrap_or(false);
-    let key = format!("log:{}:{revision}:{limit}:{topo}:{all:?}:{revs:?}:{offset:?}:{default_branch}", awegit_git::repo_key(&repo));
+    let defer_remote_state = defer_remote_state.unwrap_or(false) && limit <= 500
+        && offset.unwrap_or(0) == 0 && all.unwrap_or(true) && revs.as_ref().is_none_or(Vec::is_empty);
+    let key = format!("log:{}:{revision}:{limit}:{topo}:{all:?}:{revs:?}:{offset:?}:{default_branch}:{defer_remote_state}", awegit_git::repo_key(&repo));
     reads::shared(key, || {
         let mut revisions = revs.unwrap_or_default();
         if default_branch && revisions.is_empty() {
             revisions = awegit_git::current_branch_log_revisions(&repo).map_err(|error| error.to_string())?;
         }
+        if defer_remote_state {
+            return awegit_git::initial_commit_log(&repo, limit, &revisions, topo).map_err(|error| error.to_string());
+        }
         awegit_git::commit_log_page_with_revision(&repo, limit, all.unwrap_or(true), &revisions, topo, offset.unwrap_or(0), Some(revision)).map_err(|error| error.to_string())
     })
+}
+
+#[tauri::command]
+fn commit_remote_marks(path: Option<String>, ids: Vec<String>, default_branch: bool) -> Result<awegit_git::CommitRemoteMarks, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    let revision = changes::revision(&repo);
+    let revisions = if default_branch {
+        awegit_git::current_branch_log_revisions(&repo).map_err(|error| error.to_string())?
+    } else {
+        Vec::new()
+    };
+    Ok(awegit_git::commit_remote_marks(&repo, &revisions, ids, revision))
 }
 
 #[tauri::command]
@@ -590,6 +620,51 @@ fn linked_worktree_paths(paths: Vec<String>) -> Vec<String> {
             awegit_git::worktree::is_linked(&repo).unwrap_or(false)
         })
         .collect()
+}
+
+#[tauri::command]
+async fn worktree_statuses(
+    path: Option<String>,
+    targets: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, awegit_git::worktree::CheckoutStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(path)?;
+        let common = awegit_git::worktree::common_dir(&repo).map_err(|error| error.to_string())?;
+        lab::ensure_lab_path(&common)?;
+        let key = awegit_git::repo_key(&common);
+        Ok(targets.into_iter().filter_map(|target| {
+            let path = Path::new(&target);
+            lab::ensure_lab_path(path).ok()?;
+            let status = reads::shared(format!("worktree-status:{key}:{}", awegit_git::repo_key(path)), || {
+                awegit_git::worktree::checkout_status(path, &common).map_err(|error| error.to_string())
+            }).ok()?;
+            Some((target, status))
+        }).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn worktree_integrations(
+    path: Option<String>,
+    base: String,
+    heads: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, awegit_git::worktree::WorktreeIntegration>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(path)?;
+        let common = awegit_git::worktree::common_dir(&repo).map_err(|error| error.to_string())?;
+        lab::ensure_lab_path(&common)?;
+        let key = awegit_git::repo_key(&common);
+        Ok(heads.into_iter().filter_map(|head| {
+            let state = reads::shared(format!("worktree-integration:{key}:{base}:{head}"), || {
+                awegit_git::worktree::integration(&repo, &base, &head).map_err(|error| error.to_string())
+            }).ok()?;
+            Some((head, state))
+        }).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -642,6 +717,13 @@ fn in_progress(path: Option<String>) -> Result<Option<awegit_git::InProgress>, S
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
     awegit_git::in_progress(&repo).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn remote_refspecs(path: Option<String>, name: String) -> Result<awegit_git::remote::Refspecs, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_writes(&repo);
+    awegit_git::remote::refspecs(&repo, &name).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -731,6 +813,9 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
     };
     let _turn = repo_turn(&next);
     tasks::validate_intent(&repo)?;
+    if let awegit_git::Mutation::ImportPatch { source: awegit_git::patch::Source::File(file), .. } = &request {
+        lab::ensure_lab_path(Path::new(file))?;
+    }
     use awegit_git::Mutation::{AddWorktree, MergeWorktree, MoveWorktree, PruneWorktrees, RemoveWorktree, RepairWorktree, SetWorktreeLock};
     if matches!(&request, AddWorktree { .. } | MoveWorktree { .. } | PruneWorktrees { .. } |
         RemoveWorktree { .. } | RepairWorktree { .. } | SetWorktreeLock { .. } | MergeWorktree { .. }) {
@@ -763,30 +848,32 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         _ => None,
     };
     let killer_push = matches!(&request,
-        awegit_git::Mutation::Push { killer_push: true, .. } | awegit_git::Mutation::PushRef { killer_push: true, .. });
+        awegit_git::Mutation::Push { killer_push: true, .. } | awegit_git::Mutation::PushRef { killer_push: true, remote_ref: None, .. });
     let mut refresh_areas = request.refresh_areas().to_vec();
     let (result, log) = awegit_git::capture_output(|| -> Result<MutationReport, String> {
         development::check_delete(&repo, &request)?;
         let action_name = action_label(&request);
-        let push_noop = matches!(action_name, "push" | "pushRef") && awegit_git::push_is_up_to_date(&repo, &request);
-        apply_session();
-        let _https = (!push_noop).then(|| accounts::install_https(&repo, &request));
-        record_action(&request);
-        let before_refs = (!push_noop && matches!(action_name,
+        let values = settings::load().unwrap_or_default();
+        configure_session(&values);
+        let _https = accounts::install_https(&repo, &request, &values);
+        record_action(&request, &values);
+        let before_refs = matches!(action_name,
             "fetch" | "pull" | "pullRef" | "push" | "pushRef" | "checkout" | "checkoutRemote"
             | "merge" | "rebase" | "rebaseInteractive" | "reset" | "cherryPick" | "revert"
             | "stash" | "stashPop" | "stashApply" | "stashDrop" | "stashPaths"
-        )).then(|| awegit_git::pull_refresh_state(&repo)).flatten();
-        let before_head = before_refs.as_ref().map(|state| state.head().to_string());
-        let excel_session = if settings::load().map(|values| values.excel_auto_save_on_pull).unwrap_or(true)
+        ).then(|| {
+            let _phase = perf::phase("refs-before-write");
+            awegit_git::pull_refresh_state(&repo)
+        }).flatten();
+        let before_head = killer_push.then(|| before_refs.as_ref().map(|state| state.head().to_string())
+            .or_else(|| awegit_git::current_head(&repo))).flatten();
+        let excel_session = if values.excel_auto_save_on_pull
             && matches!(action_name, "pull" | "pullRef") {
             excel::prepare(&repo)?
         } else {
             None
         };
-        let flow = if push_noop {
-            None
-        } else {
+        let flow = {
             let _phase = perf::phase("flow-begin");
             flows::begin(&repo, &request)
         };
@@ -804,18 +891,19 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
             }
             Ok::<_, awegit_git::Error>(output)
         });
-        let result = if push_noop {
-            Ok(String::new())
-        } else if let Some(flow) = &flow {
+        let result = if let Some(flow) = &flow {
             awegit_git::flow::observe(flow.observer(), action)
         } else {
             action()
         };
+        if matches!(action_name, "pull" | "pullRef" | "push" | "pushRef" | "pushRefs") {
+            tasks::verifying();
+        }
         let excel_restore_error = excel_session.as_ref().and_then(|session| excel::restore(session).err());
         // Killer recovery integrated remote history in a push, so the work tree,
         // index, and history changed with HEAD. A plain push never moves HEAD.
         if killer_push && result.is_ok() && before_head.as_deref().is_some_and(|head|
-            awegit_git::pull_refresh_state(&repo).map(|state| state.head() != head).unwrap_or(false)) {
+            awegit_git::current_head(&repo).as_deref() != Some(head)) {
             refresh_areas = vec!["worktree", "index", "refs", "history", "flow"];
         }
         // A killed Git process can leave index.lock behind and make the write fail
@@ -829,12 +917,12 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         let status = if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
             Some(awegit_git::without_cancellation(|| read_status_paths(&next, status_paths.as_deref()))?)
         } else { None };
-        let refresh_scope = if push_noop {
-            Some("status")
-        } else if result.is_ok() && before_refs.is_some()
-            && before_refs == awegit_git::pull_refresh_state(&repo) { Some("status") } else { None };
+        let refresh_scope = if result.is_ok() && before_refs.is_some() {
+            let _phase = perf::phase("refs-after-write");
+            (before_refs == awegit_git::pull_refresh_state(&repo)).then_some("status")
+        } else { None };
         let conflict_capable = matches!(action_name, "pull" | "pullRef" | "merge" | "rebase" | "rebaseInteractive" | "revert" | "cherryPick"
-            | "checkout" | "checkoutRemote" | "stashPop" | "stashApply" | "stashBranch" | "continue" | "skip" | "abort" | "gitFlowFinish");
+            | "checkout" | "checkoutRemote" | "stashPop" | "stashApply" | "stashBranch" | "continue" | "skip" | "abort" | "gitFlowFinish" | "importPatch");
         let conflicted = conflict_capable && status.as_ref().is_some_and(|status| status.staged.iter().chain(&status.unstaged).any(|file| file.kind == awegit_git::ChangeKind::Conflict));
         let outcome = if conflicted { "conflict" } else if result.is_err() { "failed" } else { "completed" }.to_string();
         let error = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
@@ -877,8 +965,7 @@ fn operation_history(path: Option<String>, offset: Option<usize>, limit: Option<
     flows::history(&repo_from(path)?, offset.unwrap_or(0), limit.unwrap_or(25))
 }
 
-fn record_action(request: &awegit_git::Mutation) {
-    let Ok(values) = settings::load() else { return };
+fn record_action(request: &awegit_git::Mutation, values: &settings::Settings) {
     let directory = values.log_directory.trim();
     if directory.is_empty() {
         return;
@@ -947,15 +1034,18 @@ fn action_label(request: &awegit_git::Mutation) -> &'static str {
         awegit_git::Mutation::DeleteRemoteBranch { .. } => "deleteRemoteBranch",
         awegit_git::Mutation::CheckoutRemote { .. } => "checkoutRemote",
         awegit_git::Mutation::PushRef { .. } => "pushRef",
+        awegit_git::Mutation::PushRefs { .. } => "pushRefs",
         awegit_git::Mutation::PullRef { .. } => "pullRef",
         awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } => "discard",
         awegit_git::Mutation::DiscardUnstaged { .. } => "discardUnstaged",
         awegit_git::Mutation::Delete { .. } => "delete",
         awegit_git::Mutation::DeletePaths { .. } => "deletePaths",
         awegit_git::Mutation::ApplyPatch { .. } => "applyPatch",
+        awegit_git::Mutation::ImportPatch { .. } => "importPatch",
         awegit_git::Mutation::AddRemote { .. } => "addRemote",
         awegit_git::Mutation::RemoveRemote { .. } => "removeRemote",
         awegit_git::Mutation::SetRemoteUrl { .. } => "setRemoteUrl",
+        awegit_git::Mutation::SetRemoteRefspecs { .. } => "setRemoteRefspecs",
         awegit_git::Mutation::AddWorktree { .. } => "addWorktree",
         awegit_git::Mutation::RemoveWorktree { .. } => "removeWorktree",
         awegit_git::Mutation::SetWorktreeLock { .. } => "setWorktreeLock",
@@ -1051,10 +1141,18 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
         Mutation::SetUpstream { branch, upstream } => join([scrub(branch), scrub(upstream)]),
         Mutation::DeleteRemoteBranch { remote, branch }
         | Mutation::CheckoutRemote { remote, branch }
-        | Mutation::PushRef { remote, branch, .. }
         | Mutation::PullRef { remote, branch, .. } => join([scrub(remote), scrub(branch)]),
+        Mutation::PushRef { remote, branch, remote_ref, remote_branch, .. } => {
+            join([scrub(remote), scrub(branch), scrub(remote_ref.as_deref().unwrap_or(remote_branch))])
+        }
+        Mutation::PushRefs { remote, names, .. } => format!("{} refs={}", scrub(remote), names.len()),
         Mutation::ApplyPatch { patch } => format!("bytes={}", patch.len()),
+        Mutation::ImportPatch { source, create_commits } => match source {
+            awegit_git::patch::Source::Text(patch) => format!("bytes={} create_commits={create_commits}", patch.len()),
+            awegit_git::patch::Source::File(file) => format!("{} create_commits={create_commits}", scrub(file)),
+        },
         Mutation::AddRemote { name, url } | Mutation::SetRemoteUrl { name, url } => join([scrub(name), public_url(url)]),
+        Mutation::SetRemoteRefspecs { name, .. } => scrub(name),
         Mutation::AddWorktree { path, branch, .. } => join([scrub(path), scrub(branch)]),
         Mutation::RemoveWorktree { path, .. } | Mutation::SetWorktreeLock { path, .. } => scrub(path),
         Mutation::MoveWorktree { path, to } => join([scrub(path), scrub(to)]),
@@ -1160,7 +1258,11 @@ fn save_settings(mut values: settings::Settings, fields: Option<Vec<String>>, be
         let edited = serde_json::to_value(&values).map_err(|error| error.to_string())?;
         for field in fields {
             if let Some(value) = edited.get(&field) {
-                current[&field] = if let Some(base) = before.as_ref().and_then(|base| base.get(&field)) { settings_merge::apply(&current[&field], base, value) } else { value.clone() };
+                current[&field] = match before.as_ref().and_then(|base| base.get(&field)) {
+                    Some(base) if field == "workspaces" => settings_merge::apply_workspaces(&current[&field], base, value),
+                    Some(base) => settings_merge::apply(&current[&field], base, value),
+                    None => value.clone(),
+                };
             }
         }
         values = serde_json::from_value(current).map_err(|error| error.to_string())?;
@@ -1216,6 +1318,16 @@ fn terminal_cli_presets() -> Vec<tools::TerminalCli> {
 }
 
 #[tauri::command]
+async fn detect_agent_desktops(apps: Vec<tools::AgentDesktop>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || tools::detected_agent_desktops(&apps)).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn agent_desktop_presets() -> Vec<tools::AgentDesktop> {
+    tools::default_agent_desktops()
+}
+
+#[tauri::command]
 fn editor_tools() -> Vec<tools::EditorTool> {
     tools::editor_tools()
 }
@@ -1255,10 +1367,12 @@ fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, p
     }
     let (sender, receiver) = mpsc::channel::<(u64, Vec<PathBuf>)>();
     let event_repo = repo.clone();
+    let roots = WatchRoots::new(&repo);
+    let event_roots = roots.clone();
     let mut watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
         match result {
             Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) => {
-                if event.paths.iter().any(|path| watch_relevant(&event_repo, path)) || event.need_rescan() {
+                if event.need_rescan() || event.paths.iter().any(|path| watch_relevant(&event_roots, path)) {
                     let revision = changes::changed(&event_repo);
                     let _ = sender.send((revision, if event.need_rescan() { vec![event_repo.join(".git/HEAD")] } else { event.paths }));
                 }
@@ -1273,12 +1387,12 @@ fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, p
     .map_err(|error| error.to_string())?;
     let started = Instant::now();
     let mut watched = WatchSet::default();
-    let git_dir = git_metadata_dir(&repo);
     watch_one(&mut watcher, &repo, RecursiveMode::NonRecursive, &mut watched)?;
-    if let Some(git) = &git_dir {
+    if let Some(git) = &roots.git {
         watch_git_metadata(&mut watcher, git, &mut watched);
-        let common = common_metadata_dir(git);
-        if common != *git { watch_git_metadata(&mut watcher, &common, &mut watched); }
+    }
+    if let Some(common) = &roots.common {
+        watch_git_metadata(&mut watcher, common, &mut watched);
     }
     watch_submodule_metadata(&mut watcher, &repo, &mut watched);
     watch_tracked_directories(&mut watcher, &repo, &mut watched);
@@ -1303,7 +1417,7 @@ fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, p
     let root = repo.clone();
     std::thread::Builder::new()
         .name("awegit-watch".into())
-        .spawn(move || settle_changes(&app, &root, git_dir, receiver, watched, thread_slot))
+        .spawn(move || settle_changes(&app, &root, roots, receiver, watched, thread_slot))
         .map_err(|error| error.to_string())?;
     slots.insert(key, shared);
     Ok(())
@@ -1354,8 +1468,7 @@ fn safe_submodule_path(path: &str) -> bool {
         && !path.split(['/', '\\']).any(|part| part.is_empty() || part == "." || part == "..")
 }
 
-fn submodule_watch_needs_rearm(repo: &Path, path: &Path) -> bool {
-    let Some(relative) = watched_relative(repo, path) else { return false };
+fn submodule_watch_needs_rearm(repo: &Path, relative: &str, path: &Path) -> bool {
     if relative == ".gitmodules" { return true; }
     if relative.ends_with("/.git") && submodule_relative(&submodule_worktrees(repo), path).as_deref() == Some(".git") {
         return true;
@@ -1593,7 +1706,7 @@ fn watch_git_metadata(watcher: &mut RecommendedWatcher, git: &Path, set: &mut Wa
     if let Err(error) = watch_one(watcher, git, RecursiveMode::NonRecursive, set) {
         perf::write("WARN", "watch", &error);
     }
-    for name in ["refs", "logs", "worktrees"] {
+    for name in ["refs", "logs", "worktrees", "info"] {
         let path = git.join(name);
         if path.is_dir() {
             if let Err(error) = watch_one(watcher, &path, RecursiveMode::Recursive, set) {
@@ -1630,7 +1743,7 @@ fn attach_new_dirs(repo: &Path, git_dir: Option<&Path>, paths: &[PathBuf], set: 
 fn settle_changes(
     app: &tauri::AppHandle,
     repo: &Path,
-    git_dir: Option<PathBuf>,
+    roots: WatchRoots,
     receiver: Receiver<(u64, Vec<PathBuf>)>,
     mut watched: WatchSet,
     slot: Arc<WatchSlot>,
@@ -1652,24 +1765,35 @@ fn settle_changes(
             }
         }
         let paths: Vec<_> = unique.into_iter().collect();
-        attach_new_dirs(repo, git_dir.as_deref(), &paths, &mut watched, &slot);
-        let rearm_submodules = paths.iter().any(|path| submodule_watch_needs_rearm(repo, path));
-        let rearm_git = paths.iter().any(|path| watched_relative(repo, path).is_some_and(|path| path == ".git/worktrees"));
-        if overflow || rearm_git || rearm_submodules || paths.iter().any(|path| watched_relative(repo, path).is_some_and(|path| path == ".git/index" || path == ".git")) {
+        attach_new_dirs(repo, roots.git.as_deref(), &paths, &mut watched, &slot);
+        let mut rearm_submodules = false;
+        let mut rearm_git = HashSet::new();
+        let mut rearm_tracked = overflow;
+        for path in &paths {
+            let Some(relative) = roots.relative(path) else { continue };
+            rearm_submodules |= submodule_watch_needs_rearm(repo, &relative, path);
+            match relative.as_str() {
+                ".git/worktrees" | ".git/info" => { rearm_git.insert(lexical_clean(path)); }
+                ".git/index" | ".git" => rearm_tracked = true,
+                _ => {}
+            }
+        }
+        if rearm_tracked || rearm_submodules || !rearm_git.is_empty() {
             if let Ok(mut guard) = slot.watcher.lock() {
                 if let Some(watcher) = guard.as_mut() {
-                    watch_tracked_directories(watcher, repo, &mut watched);
+                    if rearm_tracked { watch_tracked_directories(watcher, repo, &mut watched); }
                     if rearm_submodules { watch_submodule_metadata(watcher, repo, &mut watched); }
-                    if let Some(git) = git_dir.as_ref().filter(|_| rearm_git || overflow) {
-                        let common = common_metadata_dir(git);
-                        // The worktree directory can disappear after the final removal.
-                        let registry = common.join("worktrees");
-                        let key = watch_key(&registry);
-                        if rearm_git && watched.exact.remove(&key) {
-                            watched.recursive.retain(|path| path != &key);
-                            let _ = watcher.unwatch(&registry);
+                    if !rearm_git.is_empty() || overflow {
+                        for directory in rearm_git {
+                            let key = watch_key(&directory);
+                            if watched.exact.remove(&key) {
+                                watched.recursive.retain(|path| path != &key);
+                                let _ = watcher.unwatch(&directory);
+                            }
                         }
-                        watch_git_metadata(watcher, &common, &mut watched);
+                        for dir in [&roots.git, &roots.common].into_iter().flatten() {
+                            watch_git_metadata(watcher, dir, &mut watched);
+                        }
                     }
                 }
             }
@@ -1689,7 +1813,7 @@ fn settle_changes(
             );
             continue;
         }
-        let Some(mut change) = classify_changes(repo, &paths) else { continue };
+        let Some(mut change) = classify_changes(repo, &roots, &paths) else { continue };
         change.revision = revision;
         flows::reconcile(repo);
         perf::write("INFO", "watch", &format!("repo-changed refs={} paths={}", change.refs, paths.len()));
@@ -1699,13 +1823,13 @@ fn settle_changes(
 }
 
 /// `None` when every path is Git bookkeeping the UI does not show, or matched by ignore rules.
-fn classify_changes(repo: &Path, paths: &[PathBuf]) -> Option<RepoChange> {
+fn classify_changes(repo: &Path, roots: &WatchRoots, paths: &[PathBuf]) -> Option<RepoChange> {
     let mut status = false;
     let mut files = Vec::new();
     let mut submodules = None;
     let event = |refs, paths| RepoChange { refs, path: repo.display().to_string(), revision: changes::revision(repo), paths };
     for path in paths {
-        let Some(relative) = watched_relative(repo, path) else { continue };
+        let Some(relative) = roots.relative(path) else { continue };
         if relative.is_empty() {
             continue;
         }
@@ -1721,6 +1845,8 @@ fn classify_changes(repo: &Path, paths: &[PathBuf]) -> Option<RepoChange> {
                     }
                     status = true;
                 }
+                "info" if matches!(inner, "info" | "info/exclude" | "info/attributes") => status = true,
+                "info" => {}
                 "modules" if module_metadata_relevant(inner) => {
                     return Some(event(true, None));
                 }
@@ -1743,38 +1869,55 @@ fn classify_changes(repo: &Path, paths: &[PathBuf]) -> Option<RepoChange> {
             status = true;
             continue;
         }
-        files.push(relative);
+        if relative == ".fakeignore" || matches!(relative.rsplit('/').next(), Some(".gitignore" | ".gitattributes")) {
+            status = true;
+        } else if !status {
+            files.push(relative);
+        }
     }
-    let entire_index = status;
+    if status {
+        return Some(event(false, None));
+    }
     if !files.is_empty() {
+        if files.len() > STATUS_PATH_LIMIT {
+            return Some(event(false, None));
+        }
         files.sort();
         files.dedup();
         let ignored: HashSet<String> = awegit_git::ignored_paths(repo, &files).into_iter().collect();
         files.retain(|file| !ignored.contains(file));
-        status |= !files.is_empty();
     }
-    status.then(|| event(false, (!entire_index).then_some(files)))
+    (!files.is_empty()).then(|| event(false, Some(files)))
 }
 
-fn watched_relative(repo: &Path, path: &Path) -> Option<String> {
-    let path = lexical_clean(path);
-    let repo_root = lexical_clean(repo);
-    let git = git_metadata_dir(repo);
-    if git.as_ref() == Some(&repo_root) {
-        let relative = path.strip_prefix(&repo_root).ok()?.to_string_lossy().replace('\\', "/");
-        return Some(if relative.is_empty() { ".git".into() } else { format!(".git/{relative}") });
+#[derive(Clone)]
+struct WatchRoots {
+    worktree: PathBuf,
+    git: Option<PathBuf>,
+    common: Option<PathBuf>,
+}
+
+impl WatchRoots {
+    fn new(repo: &Path) -> Self {
+        let worktree = lexical_clean(repo);
+        let git = git_metadata_dir(repo);
+        let common = git.as_ref().map(|path| lexical_clean(&common_metadata_dir(path)))
+            .filter(|path| Some(path) != git.as_ref());
+        Self { worktree, git, common }
     }
-    if let Ok(relative) = path.strip_prefix(&repo_root) {
-        return Some(relative.to_string_lossy().replace('\\', "/"));
-    }
-    let git = git?;
-    for root in [git.clone(), common_metadata_dir(&git)] {
-        if let Ok(relative) = path.strip_prefix(&lexical_clean(&root)) {
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            return Some(if relative.is_empty() { ".git".into() } else { format!(".git/{relative}") });
+
+    fn relative(&self, path: &Path) -> Option<String> {
+        let path = lexical_clean(path);
+        if self.git.as_ref() != Some(&self.worktree) {
+            if let Ok(relative) = path.strip_prefix(&self.worktree) {
+                return Some(relative.to_string_lossy().replace('\\', "/"));
+            }
         }
+        let relative = [&self.git, &self.common].into_iter().flatten()
+            .find_map(|root| path.strip_prefix(root).ok())?;
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        Some(if relative.is_empty() { ".git".into() } else { format!(".git/{relative}") })
     }
-    None
 }
 
 fn common_metadata_dir(git: &Path) -> PathBuf {
@@ -1783,14 +1926,15 @@ fn common_metadata_dir(git: &Path) -> PathBuf {
         .unwrap_or_else(|| git.to_path_buf())
 }
 
-fn watch_relevant(repo: &Path, path: &Path) -> bool {
-    let Some(relative) = watched_relative(repo, path) else { return false };
+fn watch_relevant(roots: &WatchRoots, path: &Path) -> bool {
+    let Some(relative) = roots.relative(path) else { return false };
     if let Some(inner) = relative.strip_prefix(".git/") {
         if inner.ends_with(".lock") { return false; }
         return match inner.split('/').next().unwrap_or("") {
             "objects" | "lfs" | "FETCH_HEAD" | "COMMIT_EDITMSG" | "awegit-flow" | "fsmonitor--daemon" => false,
             "modules" => module_metadata_relevant(inner),
             "logs" => inner == "logs/refs/stash",
+            "info" => matches!(inner, "info" | "info/exclude" | "info/attributes"),
             "worktrees" => {
                 let mut segments = inner.split('/').skip(2);
                 matches!(segments.next(), None | Some("HEAD" | "gitdir" | "commondir" | "locked" | "config.worktree"))
@@ -1819,13 +1963,33 @@ fn submodule_relative(checkouts: &[PathBuf], path: &Path) -> Option<String> {
     })
 }
 
-#[tauri::command]
-async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>) -> Result<(), String> {
-    if let Some(cli) = cli {
-        return tauri::async_runtime::spawn_blocking(move || tools::open_terminal_cli(&cli, &repo_from(path)?))
-            .await.map_err(|error| error.to_string())?;
+fn agent_launch_directory(path: Option<String>, test_launch: Option<bool>) -> Result<PathBuf, String> {
+    if test_launch == Some(true) {
+        if !cfg!(debug_assertions) {
+            return Err("Agent launch tests require a debug build.".into());
+        }
+        return tools::agent_test_directory();
     }
-    let repo = repo_from(path)?;
+    repo_from(path)
+}
+
+#[tauri::command]
+async fn open_agent_desktop(path: Option<String>, app: tools::AgentDesktop, found: String, prompt: Option<String>, test_launch: Option<bool>) -> Result<tools::AgentDesktopOpened, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = agent_launch_directory(path, test_launch)?;
+        tools::open_agent_desktop(&app, &directory, &found, prompt.as_deref())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, prompt: Option<String>, test_launch: Option<bool>) -> Result<(), String> {
+    if let Some(cli) = cli {
+        return tauri::async_runtime::spawn_blocking(move || {
+            let directory = agent_launch_directory(path, test_launch)?;
+            tools::open_terminal_cli(&cli, &directory, prompt.as_deref())
+        }).await.map_err(|error| error.to_string())?;
+    }
+    let repo = agent_launch_directory(path, test_launch)?;
     let loaded = settings::load().ok();
     if let Some(values) = loaded.as_ref() {
         if values.shell_kind != "default" && !values.shell_path.trim().is_empty() {
@@ -1847,6 +2011,133 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>) ->
     }
     command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(all(test, debug_assertions, windows))]
+#[test]
+fn agent_launch_test_keeps_cli_and_desktop_writes_outside_the_checkout() {
+    use std::{fs, time::{Duration, Instant}};
+
+    let fixture = tools::agent_test_directory().unwrap();
+    let repo = fixture.join("checkout");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join("lib.rs"), "checkout source").unwrap();
+    let probe = fixture.join("agent.ps1");
+    fs::write(&probe, r#"
+$directory = (Get-Location).Path
+[IO.File]::WriteAllText((Join-Path $directory 'lib.rs'), 'agent write')
+[IO.File]::WriteAllText($env:TEST_AGENT_CAPTURE, $directory)
+"#).unwrap();
+
+    let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe").display().to_string();
+    let capture = fixture.join("cwd.txt");
+    let launch = tools::AgentLaunch {
+        args: format!("-NoProfile\n-NonInteractive\n-ExecutionPolicy\nBypass\n-File\n{}", probe.display()),
+        env: format!("TEST_AGENT_CAPTURE={}", capture.display()),
+    };
+    let cli = tools::TerminalCli { id: "fixture".into(), name: "Fixture".into(), disabled: false, path: powershell.clone(), launch: launch.clone() };
+    let app = tools::AgentDesktop { id: "fixture".into(), name: "Fixture".into(), disabled: false, path: powershell.clone(), url: String::new(), launch };
+
+    let directory = Some(repo.display().to_string());
+    let prompt = Some("你好".into());
+    let wait_for_capture = || {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let recorded = loop {
+            if let Ok(text) = fs::read_to_string(&capture) {
+                let directory = PathBuf::from(text);
+                if directory.is_absolute() && directory.join("lib.rs").is_file() { break directory; }
+            }
+            assert!(Instant::now() < deadline, "Agent did not report its working directory");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        fs::remove_file(&capture).unwrap();
+        assert_ne!(recorded, repo);
+        assert_eq!(recorded.parent(), fixture.parent());
+        assert!(recorded.file_name().unwrap().to_string_lossy().starts_with("awegit-agent-test-"));
+        assert!(awegit_git::discover(&recorded).is_none());
+        assert_eq!(fs::read_to_string(recorded.join("lib.rs")).unwrap(), "agent write");
+        recorded
+    };
+
+    tauri::async_runtime::block_on(open_terminal(directory.clone(), Some(cli), prompt.clone(), Some(true))).unwrap();
+    let cli_directory = wait_for_capture();
+    let opened = tauri::async_runtime::block_on(open_agent_desktop(directory, app, powershell, prompt, Some(true))).unwrap();
+    let desktop_directory = wait_for_capture();
+
+    assert_ne!(cli_directory, desktop_directory);
+    assert_eq!(fs::read_to_string(repo.join("lib.rs")).unwrap(), "checkout source");
+    for directory in [cli_directory, desktop_directory] {
+        fs::remove_file(directory.join("lib.rs")).unwrap();
+        let _ = fs::remove_dir(directory);
+    }
+    let _ = fs::remove_file(opened.prompt_file.unwrap());
+    let _ = fs::remove_dir_all(fixture);
+}
+
+#[tauri::command]
+async fn conflict_agent_plan(
+    path: Option<String>,
+    locale: Option<String>,
+    template: Option<String>,
+    fakeignore: Option<bool>,
+) -> Result<awegit_git::ConflictAgentPlan, String> {
+    let read = move || {
+        let repo = repo_from(path)?;
+        let locale = locale.unwrap_or_default();
+        let template = template.unwrap_or_default();
+        let use_fakeignore = fakeignore.unwrap_or(true);
+        awegit_git::conflict_agent_plan(&repo, &locale, &template, use_fakeignore)
+            .map_err(|error| error.to_string())
+    };
+    // The lab guard is thread-local. Running the read here keeps the path check on the lab thread.
+    if lab::lab_guarded() {
+        return read();
+    }
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|error| error.to_string())?
+}
+
+/// Default skeleton for the conflict prompt, with its placeholders intact.
+#[tauri::command]
+fn conflict_prompt_default(locale: Option<String>) -> String {
+    awegit_git::prompt_template(&locale.unwrap_or_default())
+}
+
+/// `.fakeignore` rules worded for an agent prompt. Empty when the file has none.
+#[tauri::command]
+async fn fakeignore_prompt(
+    path: Option<String>,
+    locale: Option<String>,
+    purpose: Option<String>,
+) -> Result<String, String> {
+    let read = move || {
+        let repo = repo_from(path)?;
+        Ok(awegit_git::fakeignore_prompt(
+            &repo,
+            &locale.unwrap_or_default(),
+            &purpose.unwrap_or_default(),
+        ))
+    };
+    if lab::lab_guarded() {
+        return read();
+    }
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn launch_conflict_agent(
+    path: Option<String>,
+    prompt: String,
+    kind: String,
+    cli: Option<tools::TerminalCli>,
+    app: Option<tools::AgentDesktop>,
+    found: Option<String>,
+) -> Result<tools::ConflictAgentOpened, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tools::launch_conflict_agent(&repo_from(path)?, &prompt, &kind, cli.as_ref(), app.as_ref(), found.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn split_command_args(text: &str) -> Vec<String> {
@@ -2012,15 +2303,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
 fn pick_file(initial: Option<String>, kind: Option<String>) -> Result<Option<String>, String> {
     let start = initial.unwrap_or_default();
     let program = kind.as_deref() == Some("program");
+    let patch = kind.as_deref() == Some("patch");
     #[cfg(windows)]
     {
         let filter = if program {
             "Programs (*.exe;*.bat;*.cmd;*.com)|*.exe;*.bat;*.cmd;*.com|All files (*.*)|*.*"
+        } else if patch {
+            "Patch files (*.patch;*.diff;*.mbox;*.eml)|*.patch;*.diff;*.mbox;*.eml|All files (*.*)|*.*"
         } else {
             "JSON (*.json)|*.json|All files (*.*)|*.*"
         };
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Filter = $env:AWEGIT_PICK_FILTER
 $dialog.CheckFileExists = $true
@@ -2051,8 +2346,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
     #[cfg(target_os = "macos")]
     {
         let _ = start;
-        let kinds = if program { "{\"public.executable\", \"public.unix-executable\"}" } else { "{\"public.json\"}" };
-        let script = format!("try\nPOSIX path of (choose file of type {kinds})\non error number -128\n\"\"\nend try");
+        let kind = if program { " of type {\"public.executable\", \"public.unix-executable\"}" } else if patch { "" } else { " of type {\"public.json\"}" };
+        let script = format!("try\nPOSIX path of (choose file{kind})\non error number -128\n\"\"\nend try");
         let output = std::process::Command::new("osascript")
             .args(["-e", &script])
             .output()
@@ -2062,7 +2357,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Ou
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (start, program);
+        let _ = (start, program, patch);
         Err("This system has no file picker.".into())
     }
 }
@@ -2307,15 +2602,44 @@ struct ConflictSidesReport {
     #[serde(flatten)]
     sides: awegit_git::ConflictSides,
     version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combined: Option<String>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ConflictLayout {
+    Auto,
+    Full,
 }
 
 #[tauri::command]
-fn conflict_sides(path: Option<String>, file: String) -> Result<ConflictSidesReport, String> {
+async fn conflict_sides(path: Option<String>, file: String, layout: Option<ConflictLayout>) -> Result<ConflictSidesReport, String> {
+    tauri::async_runtime::spawn_blocking(move || read_conflict_sides(path, file, layout))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn read_conflict_sides(path: Option<String>, file: String, layout: Option<ConflictLayout>) -> Result<ConflictSidesReport, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_file_writes(&repo);
     let sides = awegit_git::conflict_sides(&repo, &file).map_err(|error| error.to_string())?;
     let version = tasks::content_version(&sides);
-    Ok(ConflictSidesReport { sides, version })
+    let combined = if let Some(layout) = layout {
+        let (bytes, lines) = match layout {
+            ConflictLayout::Auto => (200_000, 8_000),
+            ConflictLayout::Full => (8_000_000, 200_000),
+        };
+        if [&sides.base, &sides.ours, &sides.theirs, &sides.working].into_iter().all(|text| {
+            text.len() <= bytes && text.as_bytes().iter().filter(|&&byte| byte == b'\n').take(lines).count() < lines
+        }) {
+            awegit_git::conflict_combined_diff(&repo, &file).ok().flatten()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(ConflictSidesReport { sides, version, combined })
 }
 
 #[tauri::command]
@@ -2826,9 +3150,8 @@ fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<Strin
         return awegit_git::launch_editor(&repo, &tool, &file, line).map_err(|error| error.to_string());
     }
     let full = repo.join(&file);
-    let spec = format!("{}:{line}", full.display());
-    for bin in ["cursor", "code"] {
-        if std::process::Command::new(bin).arg("-g").arg(&spec).spawn().is_ok() {
+    for editor in [r#"cursor -g "{file}:{line}""#, r#"code -g "{file}:{line}""#] {
+        if awegit_git::launch_editor(&repo, editor, &file, line).is_ok() {
             return Ok(());
         }
     }
@@ -2907,11 +3230,27 @@ fn save_revision(path: Option<String>, rev: String, file: String) -> Result<(), 
     std::fs::write(dest, bytes).map_err(|error| error.to_string())
 }
 
+fn export_patch_to(repo: &Path, first: &str, last: &str, dest: &Path) -> Result<(), String> {
+    lab::ensure_lab_path(dest)?;
+    awegit_git::patch::export(repo, first, last, dest).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn export_patch(path: Option<String>, first: String, last: String) -> Result<bool, String> {
+    let repo = repo_from(path)?;
+    let Some(dest) = pick_save("commits.patch")? else {
+        return Ok(false);
+    };
+    export_patch_to(&repo, &first, &last, Path::new(&dest))?;
+    Ok(true)
+}
+
 fn pick_save(name: &str) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $dialog = New-Object System.Windows.Forms.SaveFileDialog
 $dialog.Filter = "All files (*.*)|*.*"
 $dialog.FileName = $env:AWEGIT_SAVE_NAME
@@ -3049,7 +3388,11 @@ fn encode_query(text: &str) -> String {
 }
 
 #[tauri::command]
-fn suggest_commit_message(path: Option<String>, style: Option<String>) -> Result<ai::Suggestion, String> {
+fn suggest_commit_message(
+    path: Option<String>,
+    style: Option<String>,
+    reasoning_effort: Option<settings::ReasoningEffort>,
+) -> Result<ai::Suggestion, String> {
     let repo = repo_from(path)?;
     let mut values = settings::load()?;
     if let Some(style) = style.as_deref().map(str::trim).filter(|style| !style.is_empty()) {
@@ -3061,7 +3404,11 @@ fn suggest_commit_message(path: Option<String>, style: Option<String>) -> Result
             };
         }
     }
-    http::with_net(http::NetOptions::from_settings(&values), || ai::suggest(&repo, &values))
+    if let Some(effort) = reasoning_effort {
+        values.ai_reasoning_effort = effort;
+    }
+    let options = http::NetOptions { timeout_secs: 90, ..http::NetOptions::from_settings(&values) };
+    http::with_net(options, || ai::suggest(&repo, &values))
 }
 
 #[tauri::command]
@@ -3223,6 +3570,7 @@ pub fn run() {
     let handler: std::sync::Arc<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = std::sync::Arc::new(tauri::generate_handler![
             workspace_status,
             workspace_status_paths,
+            staged_sizes,
             status_probe,
             load_status_cache,
             stage_all,
@@ -3232,17 +3580,21 @@ pub fn run() {
             commit_changes,
             file_diff,
             commit_log,
+            commit_remote_marks,
             commit_detail,
             locate_ref,
             repository_refs,
             submodule_remote_status,
             linked_worktree_paths,
+            worktree_statuses,
+            worktree_integrations,
             worktree_details,
             worktree_compare,
             worktree_prune_preview,
             commit_files,
             show_commit_file,
             in_progress,
+            remote_refspecs,
             mutate,
             operation_flow,
             operation_history,
@@ -3268,10 +3620,17 @@ pub fn run() {
             common_tools,
             detect_terminal_clis,
             terminal_cli_presets,
+            detect_agent_desktops,
+            agent_desktop_presets,
             editor_tools,
             program_exists,
             watch_repository,
             open_terminal,
+            conflict_agent_plan,
+            conflict_prompt_default,
+            fakeignore_prompt,
+            launch_conflict_agent,
+            open_agent_desktop,
             clipboard_text,
             pick_directory,
             pick_file,
@@ -3349,6 +3708,7 @@ pub fn run() {
             reveal_commit,
             request_history_action,
             save_revision,
+            export_patch,
             log_client,
             perf_snapshot,
             diagnostics,
@@ -3460,10 +3820,18 @@ mod build_stamp_tests {
 
 #[cfg(test)]
 mod watch_plan_tests {
-    use super::{heavy_dir, scan_worktree, watch_modes};
+    use super::{heavy_dir, scan_worktree, watch_modes, RepoChange, WatchRoots};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn watch_relevant(repo: &Path, path: &Path) -> bool {
+        super::watch_relevant(&WatchRoots::new(repo), path)
+    }
+
+    fn classify_changes(repo: &Path, paths: &[PathBuf]) -> Option<RepoChange> {
+        super::classify_changes(repo, &WatchRoots::new(repo), paths)
+    }
 
     #[test]
     fn heavy_names_skip_dependency_directories() {
@@ -3486,20 +3854,38 @@ mod watch_plan_tests {
         fs::create_dir_all(&git).unwrap();
         fs::write(worktree.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
         fs::write(git.join("commondir"), "../..\n").unwrap();
-        assert!(super::watch_relevant(&worktree, &worktree.join("package.lock")));
-        assert!(!super::watch_relevant(&worktree, &git.join("index.lock")));
-        assert!(!super::watch_relevant(&worktree, &git.join("awegit-flow/flow.json")));
-        assert!(!super::watch_relevant(&worktree, &common.join("objects/ab/cd")));
-        assert!(super::classify_changes(&worktree, &[git.join("index")]).is_some_and(|change| !change.refs));
-        assert!(super::classify_changes(&worktree, &[common.join("refs/heads/main")]).is_some_and(|change| change.refs));
+        assert!(watch_relevant(&worktree, &worktree.join("package.lock")));
+        assert!(!watch_relevant(&worktree, &git.join("index.lock")));
+        assert!(!watch_relevant(&worktree, &git.join("awegit-flow/flow.json")));
+        assert!(!watch_relevant(&worktree, &common.join("objects/ab/cd")));
+        assert!(classify_changes(&worktree, &[git.join("index")]).is_some_and(|change| !change.refs));
+        assert!(classify_changes(&worktree, &[common.join("refs/heads/main")]).is_some_and(|change| change.refs));
         let other = common.join("worktrees/other");
         for name in ["HEAD", "gitdir", "locked"] {
             let path = other.join(name);
-            assert!(super::watch_relevant(&worktree, &path));
-            assert!(super::classify_changes(&worktree, &[path]).is_some_and(|change| change.refs));
+            assert!(watch_relevant(&worktree, &path));
+            assert!(classify_changes(&worktree, &[path]).is_some_and(|change| change.refs));
         }
-        assert!(!super::watch_relevant(&worktree, &other.join("index")));
-        assert!(super::classify_changes(&worktree, &[worktree.join(".git")]).is_some_and(|change| change.refs));
+        assert!(!watch_relevant(&worktree, &other.join("index")));
+        assert!(classify_changes(&worktree, &[worktree.join(".git")]).is_some_and(|change| change.refs));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn worktree_rules_and_large_batches_request_full_status() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+            .join(".lab/watch-tests").join(format!("rules-{nanos}"));
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+        for file in [".fakeignore", "nested/.gitignore", "nested/.gitattributes", ".git/info/exclude", ".git/info/attributes"] {
+            let path = root.join(file);
+            assert!(watch_relevant(&root, &path));
+            let change = classify_changes(&root, &[path, root.join("note.txt")]).unwrap();
+            assert!(!change.refs && change.paths.is_none(), "{file}");
+        }
+        assert!(!watch_relevant(&root, &root.join(".git/info/refs")));
+        let many: Vec<_> = (0..=super::STATUS_PATH_LIMIT).map(|index| root.join(format!("new/file-{index}"))).collect();
+        assert!(classify_changes(&root, &many).is_some_and(|change| !change.refs && change.paths.is_none()));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3517,26 +3903,26 @@ mod watch_plan_tests {
         fs::write(gitdir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::write(submodule.join("note.txt"), "note\n").unwrap();
         let escaped = |name: &str| submodule.join(format!("../../.git/modules/Packages/HlwdFramework/{name}"));
-        assert!(!super::watch_relevant(&submodule, &escaped("FETCH_HEAD")));
-        assert!(super::classify_changes(&submodule, &[escaped("FETCH_HEAD")]).is_none());
-        assert!(!super::watch_relevant(&submodule, &escaped("index.lock")));
-        assert!(super::classify_changes(&submodule, &[escaped("index")]).is_some_and(|change| !change.refs && change.paths.is_none()));
-        assert!(super::classify_changes(&root, &[escaped("FETCH_HEAD")]).is_none());
-        assert!(super::classify_changes(&submodule, &[submodule.join("note.txt")]).is_some_and(|change| change.paths.as_deref() == Some(&["note.txt".into()][..])));
-        assert!(super::watch_relevant(&root, &escaped("HEAD")));
-        assert!(super::classify_changes(&root, &[escaped("HEAD")]).is_some_and(|change| change.refs && change.paths.is_none()));
+        assert!(!watch_relevant(&submodule, &escaped("FETCH_HEAD")));
+        assert!(classify_changes(&submodule, &[escaped("FETCH_HEAD")]).is_none());
+        assert!(!watch_relevant(&submodule, &escaped("index.lock")));
+        assert!(classify_changes(&submodule, &[escaped("index")]).is_some_and(|change| !change.refs && change.paths.is_none()));
+        assert!(classify_changes(&root, &[escaped("FETCH_HEAD")]).is_none());
+        assert!(classify_changes(&submodule, &[submodule.join("note.txt")]).is_some_and(|change| change.paths.as_deref() == Some(&["note.txt".into()][..])));
+        assert!(watch_relevant(&root, &escaped("HEAD")));
+        assert!(classify_changes(&root, &[escaped("HEAD")]).is_some_and(|change| change.refs && change.paths.is_none()));
         for events in [
             [submodule.join("note.txt"), escaped("HEAD")],
             [escaped("HEAD"), submodule.join("note.txt")],
         ] {
-            assert!(super::classify_changes(&root, &events).is_some_and(|change| change.refs && change.paths.is_none()));
+            assert!(classify_changes(&root, &events).is_some_and(|change| change.refs && change.paths.is_none()));
         }
-        assert!(super::classify_changes(&root, &[root.join(".git/index")]).is_some_and(|change| change.refs));
-        assert!(!super::watch_relevant(&root, &escaped("logs/HEAD")));
-        assert!(super::classify_changes(&root, &[submodule.join("note.txt")]).is_some_and(|change| !change.refs && change.paths.is_none()));
-        assert!(super::classify_changes(&root, &[submodule.join(".git")]).is_some_and(|change| change.refs && change.paths.is_none()));
-        assert!(super::submodule_watch_needs_rearm(&root, &submodule.join(".git")));
-        assert!(super::classify_changes(&root, &[root.join(".gitmodules")]).is_some_and(|change| change.refs && change.paths.is_none()));
+        assert!(classify_changes(&root, &[root.join(".git/index")]).is_some_and(|change| change.refs));
+        assert!(!watch_relevant(&root, &escaped("logs/HEAD")));
+        assert!(classify_changes(&root, &[submodule.join("note.txt")]).is_some_and(|change| !change.refs && change.paths.is_none()));
+        assert!(classify_changes(&root, &[submodule.join(".git")]).is_some_and(|change| change.refs && change.paths.is_none()));
+        assert!(super::submodule_watch_needs_rearm(&root, "Packages/HlwdFramework/.git", &submodule.join(".git")));
+        assert!(classify_changes(&root, &[root.join(".gitmodules")]).is_some_and(|change| change.refs && change.paths.is_none()));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3557,9 +3943,9 @@ mod watch_plan_tests {
         fs::write(root.join("build/tracked.txt"), "tracked\n").unwrap();
         fs::write(root.join("build/ignored.txt"), "ignored\n").unwrap();
         git(&["add", "-f", "build/tracked.txt"]);
-        assert!(super::watch_relevant(&root, &root.join("build/tracked.txt")));
-        assert!(super::classify_changes(&root, &[root.join("build/tracked.txt")]).is_some_and(|change| !change.refs));
-        assert!(super::classify_changes(&root, &[root.join("build/ignored.txt")]).is_none());
+        assert!(watch_relevant(&root, &root.join("build/tracked.txt")));
+        assert!(classify_changes(&root, &[root.join("build/tracked.txt")]).is_some_and(|change| !change.refs));
+        assert!(classify_changes(&root, &[root.join("build/ignored.txt")]).is_none());
         assert!(awegit_git::tracked_directories(&root, 10).paths.contains(&root.join("build")));
         let mut watcher = notify::recommended_watcher(|_: Result<notify::Event, notify::Error>| {}).unwrap();
         let mut watched = super::WatchSet::default();
@@ -3742,6 +4128,7 @@ mod watch_plan_tests {
             "allow-open-editor",
             "allow-launch-tool",
             "allow-save-revision",
+            "allow-export-patch",
             "allow-open-path",
             "opener:allow-reveal-item-in-dir",
         ] {
@@ -3751,6 +4138,8 @@ mod watch_plan_tests {
         assert!(viewers.contains("allow-reveal-path"));
         assert!(viewers.contains("allow-open-file"));
         assert!(defaults.contains("allow-open-file"));
+        assert!(defaults.contains("allow-export-patch"));
+        assert!(defaults.contains("allow-remote-refspecs"));
         assert!(viewers.contains("allow-git-runtime"));
         assert!(!viewers.contains("**"));
         assert!(!defaults.contains("**"));

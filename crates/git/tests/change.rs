@@ -3,8 +3,34 @@ mod common;
 use std::fs;
 
 use awegit_git::{
-    commit, file_diff, stage_all, stage_paths, status, unstage_paths, ChangeKind, CommitRequest, DiffLineKind,
+    commit, file_diff, stage_all, stage_paths, staged_sizes, status, unstage_paths, ChangeKind, CommitRequest, DiffLineKind,
 };
+
+#[test]
+fn staged_sizes_report_index_blobs_and_skip_staged_deletions() {
+    let repo = common::TempRepo::new();
+    repo.git(&["init", "-b", "main"]);
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.git(&["config", "commit.gpgsign", "false"]);
+    repo.git(&["config", "user.name", "Test"]);
+    repo.git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo.path.join("keep.txt"), "old\n").unwrap();
+    fs::write(repo.path.join("gone.txt"), "remove me\n").unwrap();
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "initial"]);
+
+    fs::write(repo.path.join("keep.txt"), "0123456789").unwrap();
+    fs::write(repo.path.join("new.bin"), [0u8; 4096]).unwrap();
+    fs::remove_file(repo.path.join("gone.txt")).unwrap();
+    let paths = vec!["keep.txt".to_string(), "new.bin".to_string(), "gone.txt".to_string()];
+    stage_paths(&repo.path, &paths).unwrap();
+
+    let sizes = staged_sizes(&repo.path, &paths).unwrap();
+    let size = |path: &str| sizes.iter().find(|entry| entry.path == path).map(|entry| entry.bytes);
+    assert_eq!(size("keep.txt"), Some(10));
+    assert_eq!(size("new.bin"), Some(4096));
+    assert_eq!(size("gone.txt"), None);
+}
 
 #[test]
 fn stage_commit_and_diff_round_trip() {

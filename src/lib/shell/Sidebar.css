@@ -140,6 +140,37 @@
     background: var(--added);
   }
 
+.track-dot.available {
+    border: 1px solid var(--modified);
+    background: color-mix(in srgb, var(--modified) 22%, transparent);
+  }
+
+.track-dot.gone {
+    background: var(--deleted);
+  }
+
+.branch-status,
+.remote-default {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: max(11px, calc(var(--sidebar-font-size, 20px) * 0.6));
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+.branch-status.out-of-sync,
+.branch-status.gone {
+    padding: 1px 4px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--modified) 15%, transparent);
+    color: var(--text);
+  }
+
 .branch-switches {
     position: relative;
     right: auto;
@@ -531,8 +562,65 @@
 .side.nav.selected .count { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .reference-pending { width: 11px; height: 11px; flex: 0 0 11px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: reference-spin 1s linear infinite; opacity: .7; }
 @keyframes reference-spin { to { transform: rotate(360deg); } }
-.sidebar .worktree-note {
-  font-size: 0.85em;
+.side-scroll .worktree-virtual,
+.side.worktree-row {
+  height: var(--worktree-height);
+}
+
+.side.worktree-row > .file-select {
+  gap: 7px;
+}
+
+.worktree-content {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.worktree-title,
+.worktree-status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.worktree-title {
+  font-size: max(11px, .82em);
+  line-height: 1.15;
+}
+
+.worktree-note,
+.worktree-status-line {
   color: var(--text-secondary);
+  font-size: max(10px, .58em);
+  line-height: 1.2;
   white-space: nowrap;
+}
+
+.worktree-note { font-size: max(10px, .71em); }
+.worktree-note code { font-size: 1em; }
+.worktree-locked { color: var(--modified); }
+.worktree-folder { flex: none; max-width: 70%; }
+.worktree-detached { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.worktree-status {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.worktree-status-line .bad { color: var(--deleted); }
+.worktree-integration.ok { color: var(--added); }
+.worktree-integration.warn { color: var(--modified); }
+
+.worktree-integration {
+  margin-left: auto;
+  flex: none;
+  max-width: 58%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }

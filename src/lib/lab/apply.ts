@@ -5,6 +5,7 @@ import type { ShellState } from "../shell/state.svelte";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
+import { beginAiMerge } from "../shell/ai-merge";
 
 const FILL = 24;
 
@@ -145,6 +146,7 @@ async function showCommitBySummary(shell: ShellState, summary: string) {
   await shell.loadContext();
   const target = shell.commitsLive.find((row) => row.summary === summary);
   if (target) await shell.selectCommit(target.id);
+  return target;
 }
 
 async function fillSurface(shell: ShellState, id: string) {
@@ -206,6 +208,7 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings.aiEnabled = id !== "suggest-disabled";
     shell.settings.aiBaseUrl = id === "suggest-no-url" ? "" : "https://example.invalid/v1";
     shell.settings.aiApiKey = "";
+    if (id === "suggest-commit-message") shell.settings.aiPromptStyle = "long";
     return;
   }
   if (id === "changes-combined") {
@@ -234,7 +237,12 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings = { ...shell.settings, showEntireFile: true };
     return showChange(shell, "README.md", "unstaged");
   }
-  if (id === "history" || id === "commit" || id === "history-remote") return showHistory(shell);
+  if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
+  if (id === "history-graph") {
+    const merge = await showCommitBySummary(shell, "merge graph");
+    if (merge) shell.scrollToCommit(merge.id);
+    return;
+  }
   if (id === "history-multiselect" || id === "cherry-many-confirm") {
     await showHistory(shell);
     const commits = shell.commitsLive.slice(0, 3);
@@ -314,7 +322,7 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.loadBlobPane();
     return;
   }
-  if (id === "sidebar") {
+  if (id === "sidebar" || id === "branch-sync") {
     shell.collapsedSide = [];
     shell.sideQuery = "";
     return;
@@ -332,6 +340,23 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "workspace-recent") {
     shell.settings.verticalTabs = false;
     await shell.switchWorkspace(recentWorkspaceId);
+    return;
+  }
+  if (id === "missing-workspace") {
+    const layout = await invoke<{ full: string }>("lab_layout");
+    const missing = "D:\\MyGit\\TestNewR";
+    const live = layout.full;
+    shell.settings = {
+      ...shell.settings,
+      verticalTabs: false,
+      currentWorkspace: "lab-missing",
+      workspaces: [
+        { id: "lab-missing", name: "缺失", repositories: [missing, live], openTabs: [missing, live], selectedTab: 1, tabsSeeded: true },
+        { id: "lab-only-missing", name: "仅缺失", repositories: [missing], openTabs: [missing], selectedTab: 0, tabsSeeded: true },
+        { id: "lab-intact", name: "完好", repositories: [live], openTabs: [live], selectedTab: 0, tabsSeeded: true },
+      ],
+    };
+    shell.repos = [missing, live];
     return;
   }
   if (id === "workspace-tabs" || id === "workspace-tabs-many") {
@@ -804,6 +829,7 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       };
       if (sceneId === "prefs-language") shell.settings.locale = "zh";
       shell.prefTab = prefTabs[sceneId] ?? "general";
+      if (shell.prefTab === "advanced") shell.settingsPath = await invoke<string>("settings_path");
       if (sceneId === "prefs-autostash") {
         shell.section = "changes";
         shell.collapsedSide = [];
@@ -907,6 +933,9 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       shell.draft = "";
       shell.draftExtra = "https://github.com/lab/example.git";
       break;
+    case "remoteRefspecs":
+      await shell.openRemoteRefspecs(shell.refs?.remotes[0]?.name ?? "origin");
+      return;
     case "repoInfo":
       shell.repoInfoPath = shell.repoPath() ?? "";
       break;
@@ -932,6 +961,9 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       shell.resetPushTarget();
       shell.draft = "origin";
       break;
+    case "pushRefs":
+      shell.openPushRefs("branches", shell.refs?.branches.find((branch) => branch.current)?.name);
+      return;
     case "stash":
       shell.draft = "WIP before the palette";
       shell.stashFiles = Array.from({ length: FILL }, (_, index) => `pending/file-${pad(index + 1)}.txt`);
@@ -951,13 +983,19 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       return;
     }
     case "patch":
-      shell.draft = [
+      shell.openPatchImport([
         "diff --git a/README.md b/README.md",
         "--- a/README.md",
         "+++ b/README.md",
         ...Array.from({ length: FILL }, (_, index) => `+patch line ${index + 1}`),
-      ].join("\n");
-      break;
+      ].join("\n"));
+      return;
+    case "exportPatch": {
+      const last = shell.commitsLive[0]?.id ?? "HEAD";
+      const first = shell.commitsLive[1]?.id ?? last;
+      shell.openPatchExport(first, last);
+      return;
+    }
     case "submodule":
       shell.draft = "https://example.com/lab/lib.git";
       shell.draftExtra = "vendor";
@@ -983,6 +1021,15 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       break;
     case "workspace":
       shell.draft = "实验室工作区";
+      shell.settings.workspaces = ["Team", "Design", "Releases", "Frontend", "Backend", "Docs", "Tools", "Archive"].map((name) => ({
+        id: `lab-${name.toLowerCase()}`,
+        name: name === "Team" ? "Lab Team" : name,
+        repositories: [],
+        openTabs: [],
+        selectedTab: 0,
+        tabsSeeded: true,
+      }));
+      shell.syncRecentWorkspace();
       break;
     case "reword":
       shell.draft = "实验室改写提交说明";
@@ -995,6 +1042,21 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       await Promise.resolve();
       await shell.loadMergePreview();
       return;
+    case "aiMerge":
+      if (shell.settings.agentDesktopFound == null) {
+        const agentDesktops = shell.settings.agentDesktops.some((app) => app.id === "claude-desktop")
+          ? shell.settings.agentDesktops
+          : [...shell.settings.agentDesktops, { id: "claude-desktop", name: "Claude Desktop", url: "claude://code/new?folder={path}" }];
+        shell.settings = { ...shell.settings, agentDesktops, agentDesktopFound: { "claude-desktop": "url:claude://" } };
+      }
+      if (shell.settings.terminalCliFound == null) {
+        const terminalClis = shell.settings.terminalClis.some((cli) => cli.id === "claude")
+          ? shell.settings.terminalClis
+          : [...shell.settings.terminalClis, { id: "claude", name: "Claude Code", path: "claude" }];
+        shell.settings = { ...shell.settings, terminalClis, terminalCliFound: { claude: "C:/bin/claude.exe" } };
+      }
+      beginAiMerge(shell, { source: "topic", target: shell.snapshot?.branch || "main", kind: "branch" });
+      break;
     case "repo":
       shell.draft = shell.settings.authorName || "AweGit Lab";
       shell.draftExtra = shell.settings.authorEmail || "lab@example.com";
@@ -1088,6 +1150,13 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       break;
     case "groupRename":
       shell.draft = "工作";
+      break;
+    case "conflictAgent":
+      shell.settings = {
+        ...shell.settings,
+        terminalCliFound: { grok: "C:\\lab\\grok.exe" },
+        agentDesktopFound: { cursor: "C:\\lab\\Cursor.exe" },
+      };
       break;
     default:
       break;

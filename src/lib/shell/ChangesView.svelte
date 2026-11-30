@@ -5,10 +5,14 @@
   import SplitHandle from "../SplitHandle.svelte";
   import DiffPane from "./DiffPane.svelte";
   import { onVirtualScroll, syncVirtualScroll } from "../view";
+  import { formatBytes } from "../format";
   import type { Row, SearchKey, Side } from "./types";
   import type { CommitType } from "./commitMessage";
 
   const shell = getShell();
+  const suggestStyle = $derived(shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort"));
+  const suggestHint = $derived(shell.aiPending ? shell.tr("chrome.suggestGenerating")
+    : shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: suggestStyle }));
   const pickedPaths = $derived(new Set(shell.picked));
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const onStagedScroll = onVirtualScroll((top) => (shell.stagedTop = top));
@@ -27,6 +31,19 @@
     setTop: (top: number) => { shell.combinedTop = top; },
   };
   let typeOpen = $state(false);
+  let sizeTipOpen = $state(false);
+  let sizeTip = $state<HTMLElement | null>(null);
+
+  function onWindowPointer(event: PointerEvent) {
+    if (!sizeTipOpen) return;
+    const target = event.target as Node | null;
+    if (target && (sizeTip?.contains(target) || (target instanceof Element && target.closest(".size-warn")))) return;
+    sizeTipOpen = false;
+  }
+
+  function onWindowKey(event: KeyboardEvent) {
+    if (event.key === "Escape") sizeTipOpen = false;
+  }
 
   function treeIndent(depth: number) {
     return `calc(8px + ${depth} * var(--changes-indent-ch, 0.8) * 1ch)`;
@@ -159,6 +176,10 @@
   }
 
   $effect(() => {
+    if (!shell.stagedSizeWarning) sizeTipOpen = false;
+  });
+
+  $effect(() => {
     if (shell.writeBlocked) typeOpen = false;
   });
 
@@ -172,6 +193,8 @@
     void side;
   });
 </script>
+
+<svelte:window onpointerdown={onWindowPointer} onkeydown={onWindowKey} />
 
 <section class="changes-column" style:width="{shell.changesWidth}px">
         {#if shell.fileLayout === "combined"}
@@ -264,14 +287,15 @@
               class="suggest-message"
               class:long={shell.settings.aiPromptStyle === "long"}
               type="button"
-              title={shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}
-              aria-label={shell.staged.length === 0 ? shell.tr("chrome.suggestNeedStaged") : shell.tr("chrome.suggestTitle", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}
-              disabled={shell.aiPending || shell.staged.length === 0}
+              title={suggestHint}
+              aria-label={suggestHint}
+              aria-busy={shell.aiPending}
+              disabled={shell.writeBlocked || shell.aiPending || shell.staged.length === 0}
               onclick={() => void shell.suggestMessage()}
               oncontextmenu={(event) => shell.togglePromptStyle(event)}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.15 5.7 13.8 6.9 9.15 8.05 8 12.7 6.85 8.05 2.2 6.9l4.65-1.2z"/></svg>
-              <span>{shell.tr("chrome.suggestGenerate", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") })}</span>
+              <span>{shell.aiPending ? shell.tr("chrome.suggestGenerating") : shell.tr("chrome.suggestGenerate", { style: suggestStyle })}</span>
             </button>
           </div>
           {#if shell.progress && shell.actionError}
@@ -365,14 +389,49 @@
 
 {#snippet stagedPane()}
       {@const stagedPicked = shell.pickedIn(shell.shownStaged)}
-      <div class="pane-head">
+      <div class="pane-head staged-head">
         <div class="pane-label">
           <span class="pane-title">{shell.tr("chrome.staged")}</span>
           <span class="count">{shell.staged.length}</span>
+          {#if shell.stagedSizeReport}
+            <span class="commit-size" class:over={!!shell.stagedSizeWarning} title={shell.tr("chrome.commitSize")}>{formatBytes(shell.stagedSizeReport.totalBytes, shell.activeLocale)}</span>
+          {:else if shell.staged.length > 0 && !shell.stagedSizeFailed}
+            <span class="commit-size pending" aria-hidden="true">…</span>
+          {/if}
+          {#if shell.stagedSizeWarning}
+            <button
+              class="size-warn"
+              type="button"
+              aria-label={shell.tr("chrome.commitSizeWarning")}
+              aria-controls="staged-size-tip"
+              aria-expanded={sizeTipOpen}
+              title={shell.tr("chrome.commitSizeWarning")}
+              onclick={() => (sizeTipOpen = !sizeTipOpen)}
+            >!</button>
+          {/if}
         </div>
         <div class="pane-tools">
           <button class="pane-chip" type="button" disabled={shell.stageDisabled || shell.staged.length === 0} onclick={() => shell.runChange("unstage_all")}>{shell.tr("chrome.unstageAll")}</button>
         </div>
+        {#if sizeTipOpen && shell.stagedSizeWarning}
+          {@const warning = shell.stagedSizeWarning}
+          <div class="size-tip" id="staged-size-tip" role="tooltip" bind:this={sizeTip}>
+            {#if warning.overTotal}
+              <p class="size-tip-line">{shell.tr("chrome.commitSizeTotalOver", { size: formatBytes(warning.report.totalBytes, shell.activeLocale), limit: formatBytes(warning.limits.totalBytes, shell.activeLocale) })}</p>
+            {/if}
+            {#if warning.files.length > 0}
+              <p class="size-tip-line">{shell.tr("chrome.commitSizeFileOver", { count: String(warning.files.length) })}</p>
+              <ul class="size-tip-files">
+                {#each warning.files.slice(0, 6) as file (file.path)}
+                  <li><span class="size-tip-path" title={file.path}>{file.path}</span><span class="size-tip-bytes">{formatBytes(file.bytes, shell.activeLocale)}</span></li>
+                {/each}
+              </ul>
+              {#if warning.files.length > 6}
+                <p class="size-tip-line">{shell.tr("chrome.commitSizeMore", { count: String(warning.files.length - 6) })}</p>
+              {/if}
+            {/if}
+          </div>
+        {/if}
       </div>
       {@render pickedActions("staged", [], stagedPicked)}
       {#if shell.shownStaged.length === 0}
@@ -452,6 +511,12 @@
       {@const canStagedBatch = stagedFiles.length > 1}
       <div class="pick-bar">
         <span class="pick-count">{shell.tr("chrome.pickedCount", { count: String(unstagedFiles.length + stagedFiles.length) })}</span>
+        {#if shell.mode === "live" && shell.conflicted && pane !== "staged"}
+          <button class="conflict-agent-btn" type="button" title={shell.tr("chrome.conflictAgentTip")} onclick={() => (shell.dialog = "conflictAgent")}>
+            <svg class="conflict-agent-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.4 6.1 14.9 8 9.4 9.9 8 14.9 6.6 9.9 1.1 8 6.6 6.1z"/></svg>
+            {shell.tr("chrome.conflictAgent")}
+          </button>
+        {/if}
         <div class="pick-actions">
           {#if pane !== "staged"}
             <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stageSelected")} title={shell.tr("chrome.stageSelected")} disabled={!canUnstagedBatch || shell.stageDisabled} onclick={() => void shell.stagePicked(unstagedFiles)}>

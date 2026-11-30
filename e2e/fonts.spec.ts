@@ -277,6 +277,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
         fonts: cached ? [{ id: font.id, path: "D:\\Lab\\AweGit\\fonts\\google-outfit.ttf", bytes: bytes.length }] : [],
       } } });
       if (cmd === "font_data") return route.fulfill({ json: { ok: true, value: cached && args.id === font.id ? source : null } });
+      if (cmd === "recognize_google_font" && args.name === font.name) return route.fulfill({ json: { ok: true, value: { ...font, cached } } });
       if (cmd !== "download_google_font") return route.fallback();
       names.push(args.name);
       requestId = args.requestId;

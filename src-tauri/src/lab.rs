@@ -195,7 +195,7 @@ fn layout() -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({
+    let mut layout = json!({
         "root": text(root.clone()),
         "repos": text(repos.clone()),
         "recentList": recent.join("\n"),
@@ -237,7 +237,17 @@ fn layout() -> Result<Value, String> {
         "unity": text(repos.join("unity")),
         "duplicate": text(repos.join("copies").join("full")),
         "pushbox": text(repos.join("pushbox")),
-    }))
+    });
+    for name in [
+        "refspecs-patches",
+        "ai-merge-many",
+        "ai-conflict-many",
+        "worktree-status",
+        "branch-sync",
+    ] {
+        layout[name] = json!(text(repos.join(name)));
+    }
+    Ok(layout)
 }
 
 fn save_revision_lab(path: Option<String>, rev: String, file: String) -> Result<(), String> {
@@ -303,6 +313,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "lab_restore" => done_result(restore_repo(req(args, "name")?)),
         "workspace_status" => done_result(super::workspace_status(req(args, "path")?)),
         "workspace_status_paths" => done_result(super::workspace_status_paths(req(args, "path")?, req(args, "files")?)),
+        "staged_sizes" => done_result(super::staged_sizes(req(args, "path")?, req(args, "files")?)),
         "status_probe" => {
             let path: Option<String> = req(args, "path")?;
             let repo = super::repo_from(path)?;
@@ -343,12 +354,16 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "revs")?,
             req(args, "offset")?,
             req(args, "default_branch")?,
+            req(args, "defer_remote_state")?,
         )),
+        "commit_remote_marks" => done_result(super::commit_remote_marks(req(args, "path")?, req(args, "ids")?, req(args, "default_branch")?)),
         "commit_detail" => done_result(super::commit_detail(req(args, "path")?, req(args, "id")?)),
         "locate_ref" => done_result(super::locate_ref(req(args, "path")?, req(args, "name")?, req(args, "order")?)),
         "repository_refs" => done_result(super::repository_refs(req(args, "path")?)),
         "submodule_remote_status" => done_result(super::submodule_remote_status(req(args, "path")?, req(args, "submodule")?)),
         "linked_worktree_paths" => done(super::linked_worktree_paths(req(args, "paths")?)),
+        "worktree_statuses" => done_result(tauri::async_runtime::block_on(super::worktree_statuses(req(args, "path")?, req(args, "targets")?))),
+        "worktree_integrations" => done_result(tauri::async_runtime::block_on(super::worktree_integrations(req(args, "path")?, req(args, "base")?, req(args, "heads")?))),
         "worktree_details" => done_result(super::worktree_details(req(args, "path")?, req(args, "target")?)),
         "worktree_compare" => done_result(super::worktree_compare(req(args, "path")?, req(args, "head")?, req(args, "base")?)),
         "worktree_prune_preview" => done_result(super::worktree_prune_preview(req(args, "path")?)),
@@ -395,20 +410,63 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "common_tools" => done(crate::tools::common_tools()),
         "detect_terminal_clis" => done(std::collections::BTreeMap::<String, String>::new()),
         "terminal_cli_presets" => done(crate::tools::default_terminal_clis()),
+        "detect_agent_desktops" => done(std::collections::BTreeMap::<String, String>::new()),
+        "agent_desktop_presets" => done(crate::tools::default_agent_desktops()),
         "editor_tools" => done(super::editor_tools()),
         "program_exists" => done(super::program_exists(req(args, "path")?)),
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
+        "open_agent_desktop" => {
+            let prompt: Option<String> = req(args, "prompt")?;
+            let mut prompt_file = None;
+            let test_launch = args.get("testLaunch").and_then(Value::as_bool) == Some(true);
+            if let Some(prompt) = prompt.filter(|_| !test_launch) {
+                let repo = super::repo_from(req(args, "path")?)?;
+                let file = crate::tools::conflict_brief_path(&repo, &prompt)?;
+                prompt_file = Some(file.display().to_string());
+            }
+            done(crate::tools::AgentDesktopOpened { prefilled: false, prompt_file })
+        }
+        "conflict_agent_plan" => done_result(tauri::async_runtime::block_on({
+            let template = args.get("template").and_then(|value| value.as_str()).map(str::to_string);
+            super::conflict_agent_plan(req(args, "path")?, req(args, "locale")?, template, args.get("fakeignore").and_then(|value| value.as_bool()))
+        })),
+        "conflict_prompt_default" => done(awegit_git::prompt_template(
+            &req::<Option<String>>(args, "locale")?.unwrap_or_default(),
+        )),
+        "fakeignore_prompt" => done_result(tauri::async_runtime::block_on(super::fakeignore_prompt(
+            req(args, "path")?,
+            req(args, "locale")?,
+            req(args, "purpose")?,
+        ))),
+        "launch_conflict_agent" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let prompt: String = req(args, "prompt")?;
+            let brief = crate::tools::conflict_brief_path(&repo, &prompt)?;
+            done(crate::tools::ConflictAgentOpened {
+                brief_path: brief.display().to_string(),
+                opened: "lab".into(),
+                paste_required: args.get("kind").and_then(Value::as_str) == Some("desktop"),
+            })
+        }
         "clipboard_text" => done("lab clipboard"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {
-            let file = lab_root()?.join("repos").join("full").join("README.md");
+            let kind: Option<String> = req(args, "kind")?;
+            let file = if kind.as_deref() == Some("patch") {
+                lab_root()?.join("saved").join("commits.patch")
+            } else {
+                lab_root()?.join("repos").join("full").join("README.md")
+            };
             done(file.exists().then(|| file.display().to_string()))
         }
-        "suggest_commit_message" => done(crate::ai::Suggestion {
-            summary: "lab: describe the staged change".into(),
-            description: "实验室生成的提交说明。".into(),
-        }),
+        "suggest_commit_message" => {
+            let style: Option<String> = req(args, "style")?;
+            done(crate::ai::Suggestion {
+                summary: "fix: 更新实验室场景".into(),
+                description: if style.as_deref() == Some("long") { "实验室生成的提交说明。".into() } else { String::new() },
+            })
+        }
         "test_ai_endpoint" => done(1_u32),
         "list_ai_models" => done(vec!["lab-model".to_string()]),
         "file_preview" => done_result(super::file_preview(req(args, "path")?, req(args, "file")?, req(args, "staged")?)),
@@ -425,7 +483,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "app_info" => done(super::app_info()),
         "update_release_page" => done(super::updates::release_page()),
         "download_update" => Ok(Value::Null),
-        "conflict_sides" => done_result(super::conflict_sides(req(args, "path")?, req(args, "file")?)),
+        "conflict_sides" => done_result(super::read_conflict_sides(req(args, "path")?, req(args, "file")?, req(args, "layout")?)),
         "stash_patch" => done_result(super::stash_patch(req(args, "path")?, req(args, "rev")?)),
         "conflict_view" => done_result(super::conflict_view(req(args, "path")?, req(args, "file")?)),
         "compare_files" => done_result(super::compare_files(req(args, "path")?, req(args, "from")?, req(args, "to")?)),
@@ -524,6 +582,15 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "open_window" => Ok(Value::Null),
         "reveal_commit" => Ok(Value::Null),
         "save_revision" => done_result(save_revision_lab(req(args, "path")?, req(args, "rev")?, req(args, "file")?)),
+        "remote_refspecs" => done_result(super::remote_refspecs(req(args, "path")?, req(args, "name")?)),
+        "export_patch" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let first: String = req(args, "first")?;
+            let last: String = req(args, "last")?;
+            let dir = lab_root()?.join("saved");
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            done_result(super::export_patch_to(&repo, &first, &last, &dir.join("commits.patch")).map(|()| true))
+        }
         "log_client" => {
             crate::perf::client(req(args, "entries")?);
             Ok(Value::Null)
@@ -555,11 +622,13 @@ pub fn run_lab() {
     awegit_git::set_trace(crate::perf::git);
     awegit_git::set_timing_trace(crate::perf::stage);
     crate::tasks::install_progress();
-    let listener = TcpListener::bind("127.0.0.1:1429").unwrap_or_else(|error| {
-        eprintln!("awegit-lab could not listen on 127.0.0.1:1429: {error}");
+    let port = std::env::var("AWEGIT_LAB_PORT").unwrap_or_else(|_| "1429".into());
+    let address = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&address).unwrap_or_else(|error| {
+        eprintln!("awegit-lab could not listen on {address}: {error}");
         std::process::exit(1);
     });
-    eprintln!("awegit-lab listening on 127.0.0.1:1429");
+    eprintln!("awegit-lab listening on {address}");
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         std::thread::spawn(move || {

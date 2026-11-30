@@ -21,7 +21,7 @@
   import { fileAccessReport } from "./fileAccess";
   import { untrack } from "svelte";
   import { shortcutLabel } from "./keys";
-  import { branchGroup, gravatarUrl, laneColors, splitDiff, type SplitRow } from "./view";
+  import { branchGroup, gravatarUrl, splitDiff, type SplitRow } from "./view";
   import { type UpdateNotice } from "./status";
   import type { MenuItem, MenuItems, Row, SearchKey, Side, TreeEntry } from "./shell/types";
 

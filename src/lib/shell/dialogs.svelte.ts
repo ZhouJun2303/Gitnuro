@@ -35,6 +35,8 @@ import {
     workspaceTabWidth,
   } from "../status";
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StatusNoticeId } from "./types";
+import { MergeDocument, mergeConflictMark, type MergeChunkDraft, type MergeDocumentPiece } from "./mergeLayout";
+import { alignMergeInput, physicalLines } from "./mergeInput";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import type { ShellState } from "./state.svelte";
 import { alignCommitTemplate, commitTypeName, commitTypesOf, isCommentary, isCommitType, setCommitTypes, splitSubject, validCommitTypeName, withoutRepeatedSubject } from "./commitMessage";
@@ -155,8 +157,6 @@ export async function fillTemplate(shell: ShellState) {
     if (shell.description === description && (!description.trim() || isCommentary(description))) shell.description = aligned.description;
   }
 
-const MERGE_CONFLICT_MARK = "--- Merge Conflict ---";
-
 export function mergeTextReady(text: string) {
     return !/^(?:<<<<<<<.*|=======|>>>>>>>.*|--- Merge Conflict ---)\s*$/m.test(text);
   }
@@ -174,7 +174,7 @@ export function pickFromIncludes(theirs: boolean, ours: boolean): MergePick {
     return "none";
   }
 
-export function chosenHunkText(piece: Extract<MergePiece, { kind: "hunk" }>, emptyMark = MERGE_CONFLICT_MARK) {
+export function chosenHunkText(piece: Extract<MergePiece, { kind: "hunk" }>, emptyMark = mergeConflictMark) {
     const left = hunkIncludes(piece.pick, "theirs");
     const right = hunkIncludes(piece.pick, "ours");
     if (!left && !right) return emptyMark;
@@ -192,29 +192,37 @@ export function splitConflicts(shell: ShellState, working: string) {
     let base: string[] = [];
     let theirs: string[] = [];
     let mode: "text" | "ours" | "base" | "theirs" = "text";
+    let start = -1;
+    let markerSize = 7;
     let conflictNumber = 0;
     const flush = () => {
       if (text.length > 0) pieces.push({ kind: "text", text: text.join("\n") });
       text = [];
     };
-    for (const line of lines) {
-      if (line.startsWith("<<<<<<<")) {
-        flush();
-        mode = "ours";
-        ours = [];
-        base = [];
-        theirs = [];
+    for (const [index, line] of lines.entries()) {
+      if (mode === "text") {
+        const marker = /^(<{3,})(?:[ \t\r]|$)/.exec(line);
+        if (marker) {
+          start = index;
+          markerSize = marker[1].length;
+          mode = "ours";
+          ours = [];
+          base = [];
+          theirs = [];
+        } else text.push(line);
         continue;
       }
-      if (mode === "ours" && line.startsWith("|||||||")) {
+      if (mode === "ours" && line.startsWith("|".repeat(markerSize) + " ")) {
         mode = "base";
         continue;
       }
-      if ((mode === "ours" || mode === "base") && line.startsWith("=======")) {
+      if ((mode === "ours" || mode === "base") && line.trimEnd() === "=".repeat(markerSize)) {
         mode = "theirs";
         continue;
       }
-      if (mode === "theirs" && line.startsWith(">>>>>>>")) {
+      const end = ">".repeat(markerSize);
+      if (mode === "theirs" && (line.startsWith(end + " ") || line.trimEnd() === end)) {
+        flush();
         pieces.push({
           kind: "hunk",
           id: `merge-hunk-${conflictNumber++}`,
@@ -224,6 +232,7 @@ export function splitConflicts(shell: ShellState, working: string) {
           baseLines: base.length,
           oursLines: ours.length,
           theirsLines: theirs.length,
+          markers: [start, index],
           pick: "none",
         });
         mode = "text";
@@ -232,8 +241,8 @@ export function splitConflicts(shell: ShellState, working: string) {
       if (mode === "ours") ours.push(line);
       else if (mode === "base") base.push(line);
       else if (mode === "theirs") theirs.push(line);
-      else text.push(line);
     }
+    if (mode !== "text") text = text.concat(lines.slice(start));
     flush();
     return pieces;
   }
@@ -250,39 +259,12 @@ export function joinedPieces(shell: ShellState, pieces: MergePiece[]) {
       .join("\n");
   }
 
-export function pickHunk(shell: ShellState, index: number, pick: MergePick) {
-    shell.mergeDirty = true;
-    shell.mergeDraftSaved = false;
-    const piece = shell.mergePieces[index];
-    if (piece?.kind === "hunk") shell.mergePieces[index] = { ...piece, pick };
-  }
-
-/** Toggle one side of a conflict hunk (Fork Select / Remove). */
-export function toggleMergeSide(shell: ShellState, index: number, side: "ours" | "theirs") {
-    const piece = shell.mergePieces[index];
-    if (!piece || piece.kind !== "hunk") return;
-    const theirs = side === "theirs" ? !hunkIncludes(piece.pick, "theirs") : hunkIncludes(piece.pick, "theirs");
-    const ours = side === "ours" ? !hunkIncludes(piece.pick, "ours") : hunkIncludes(piece.pick, "ours");
-    pickHunk(shell, index, pickFromIncludes(theirs, ours));
-  }
-
-/** Set or clear one side across every hunk (header checkboxes). */
-export function takeMergeSide(shell: ShellState, side: "ours" | "theirs", on: boolean) {
-    shell.mergeDirty = true;
-    shell.mergeDraftSaved = false;
-    shell.mergePieces = shell.mergePieces.map((piece) => {
-      if (piece.kind !== "hunk") return piece;
-      const theirs = side === "theirs" ? on : hunkIncludes(piece.pick, "theirs");
-      const ours = side === "ours" ? on : hunkIncludes(piece.pick, "ours");
-      return { ...piece, pick: pickFromIncludes(theirs, ours) };
-    });
-    shell.mergeSource = shell.mergePieces;
-  }
-
 function piecesFromSides(shell: ShellState, sides: { base?: string; ours: string; theirs: string; working: string }) {
     const pieces = shell.splitConflicts(sides.working);
     if (pieces.some((piece) => piece.kind === "hunk")) return pieces;
-    return [{ kind: "hunk" as const, id: "merge-hunk-0", base: sides.base ?? "", ours: sides.ours, theirs: sides.theirs, baseLines: sides.base ? sides.base.split("\n").length : 0, oursLines: sides.ours.split("\n").length, theirsLines: sides.theirs.split("\n").length, pick: "none" as const }];
+    const base = physicalLines(sides.base ?? ""), ours = physicalLines(sides.ours), theirs = physicalLines(sides.theirs);
+    return [{ kind: "hunk" as const, id: "merge-hunk-0", base: base.join("\n"), ours: ours.join("\n"), theirs: theirs.join("\n"),
+      baseLines: base.length, oursLines: ours.length, theirsLines: theirs.length, pick: "none" as const }];
   }
 
 /** Past this, moving the whole text through the window costs more than a merge view is worth. */
@@ -325,9 +307,10 @@ function conflictReadTooLarge(error: unknown) {
 
 type MergeDraft = {
   version?: string;
-  result: string;
+  result?: string;
   edited: boolean;
-  /** Compact choice records keep localStorage from duplicating large side contents. */
+  chunks?: MergeChunkDraft[];
+  /** Kept for drafts written before line selection. */
   choices?: { id: string; pick: MergePick }[];
   /** Kept for drafts written by older builds. */
   pieces?: MergePiece[];
@@ -348,14 +331,16 @@ function mergeDraftKey(shell: ShellState, file = shell.mergeFile) {
   return `awegit.merge-draft.v1:${repo}\0${file}`;
 }
 
-function mergePieceSignature(pieces: MergePiece[]) {
+function mergePieceSignature(pieces: MergeDocumentPiece[]) {
   return pieces.map((piece, index) => {
     if (piece.kind === "text") return `t:${index}:${piece.text.length}:${piece.text.slice(0, 12)}:${piece.text.slice(-12)}`;
+    if (piece.kind === "context") return `c:${index}:${piece.lines.length}`;
+    if (piece.kind === "change") return `a:${index}:${piece.columns.ours.length}:${piece.columns.theirs.length}:${piece.columns.result.length}`;
     return `h:${index}:${piece.id ?? `merge-hunk-${index}`}:${piece.base?.length ?? 0}:${piece.ours.length}:${piece.theirs.length}:${piece.baseLines ?? 0}:${piece.oursLines ?? 0}:${piece.theirsLines ?? 0}`;
   }).join("|");
 }
 
-function readMergeDraft(shell: ShellState, sides: { version?: string }, pieces: MergePiece[]) {
+function readMergeDraft(shell: ShellState, sides: ConflictSides, legacy: MergePiece[], pieces: MergeDocumentPiece[]) {
   const storage = mergeStorage();
   if (!storage || !shell.mergeFile) return false;
   try {
@@ -363,14 +348,15 @@ function readMergeDraft(shell: ShellState, sides: { version?: string }, pieces: 
     const raw = storage.getItem(key);
     if (!raw) return false;
     const draft = JSON.parse(raw) as Partial<MergeDraft>;
-    if (typeof draft.result !== "string" || (!Array.isArray(draft.choices) && !Array.isArray(draft.pieces))) return false;
+    if (draft.edited && typeof draft.result !== "string") return false;
+    if (!Array.isArray(draft.chunks) && !Array.isArray(draft.choices) && !Array.isArray(draft.pieces)) return false;
     const currentVersion = sides.version?.trim() ?? "";
     const savedVersion = draft.version?.trim() ?? "";
     if ((currentVersion || savedVersion) && currentVersion !== savedVersion) {
       storage.removeItem(key);
       return false;
     }
-    if (draft.signature && draft.signature !== mergePieceSignature(pieces)) {
+    if (draft.signature && draft.signature !== mergePieceSignature(draft.chunks ? pieces : legacy)) {
       storage.removeItem(key);
       return false;
     }
@@ -381,15 +367,15 @@ function readMergeDraft(shell: ShellState, sides: { version?: string }, pieces: 
     draft.pieces?.forEach((piece, index) => {
       if (piece?.kind === "hunk") savedById.set(piece.id ?? `merge-hunk-${index}`, piece.pick);
     });
-    shell.mergePieces = pieces.map((piece, index) => {
+    const restored = pieces.map((piece, index) => {
       if (piece.kind !== "hunk") return piece;
       const saved = savedById.get(piece.id ?? `merge-hunk-${index}`);
       return saved ? { ...piece, pick: saved } : piece;
     });
-    shell.mergeSource = shell.mergePieces;
-    shell.mergeResult = draft.result;
+    shell.mergeDocument = new MergeDocument(restored, sides.working, draft.chunks);
+    shell.mergeResult = draft.result ?? "";
     shell.mergeEdited = draft.edited === true;
-    shell.mergeManualReady = shell.mergeEdited && mergeTextReady(draft.result);
+    shell.mergeManualReady = shell.mergeEdited && mergeTextReady(shell.mergeResult);
     shell.mergeEditing = false;
     shell.mergeDirty = false;
     shell.mergeDraftSaved = true;
@@ -400,7 +386,8 @@ function readMergeDraft(shell: ShellState, sides: { version?: string }, pieces: 
 }
 
 export function saveMergeDraft(shell: ShellState) {
-    if (!shell.mergeFile || shell.mergeKind !== "text" || shell.mergePieces.length === 0) return false;
+    const document = shell.mergeDocument;
+    if (!shell.mergeFile || shell.mergeKind !== "text" || !document) return false;
     const storage = mergeStorage();
     if (!storage) {
       shell.mergeError = shell.tr("dialog.mergeDraftFailed");
@@ -408,10 +395,10 @@ export function saveMergeDraft(shell: ShellState) {
     }
     const draft: MergeDraft = {
       version: shell.mergeVersion || shell.conflict?.version,
-      result: shell.mergeEditing || shell.mergeEdited ? shell.mergeResult : shell.joinedPieces(shell.mergePieces),
-      edited: shell.mergeEditing || shell.mergeEdited,
-      choices: shell.mergePieces.flatMap((piece, index) => piece.kind === "hunk" ? [{ id: piece.id ?? `merge-hunk-${index}`, pick: piece.pick }] : []),
-      signature: mergePieceSignature(shell.mergePieces),
+      result: shell.mergeEdited ? shell.mergeResult : undefined,
+      edited: shell.mergeEdited,
+      chunks: document.drafts(),
+      signature: mergePieceSignature(document.pieces),
       savedAt: Date.now(),
     };
     try {
@@ -431,24 +418,23 @@ function clearMergeDraft(shell: ShellState, file = shell.mergeFile) {
   try { storage.removeItem(mergeDraftKey(shell, file)); } catch { /* storage can be unavailable in private windows */ }
 }
 
-function restoreMergeState(shell: ShellState, sides: ConflictSides, pieces: MergePiece[]) {
-    shell.mergeBase = sides.base ? [{ kind: "text", text: sides.base }] : [];
+function restoreMergeState(shell: ShellState, sides: ConflictSides) {
     shell.mergeVersion = sides.version ?? "";
-    shell.mergePieces = pieces;
-    shell.mergeSource = shell.mergePieces;
     shell.mergeDraftSaved = false;
-    shell.mergeManualReady = false;
-    const restored = readMergeDraft(shell, sides, pieces);
-    if (!restored && !shell.mergeEdited) shell.mergeResult = shell.joinedPieces(shell.mergePieces);
+    const legacy = piecesFromSides(shell, sides);
+    const pieces = alignMergeInput(sides, legacy);
+    if (shell.mergeEdited || !readMergeDraft(shell, sides, legacy, pieces)) {
+      const document = new MergeDocument(pieces, sides.working);
+      shell.mergeDocument = document;
+      if (shell.mergeEditing && !shell.mergeEdited) shell.mergeResult = document.text();
+    }
   }
 
 function showFileMerge(shell: ShellState, file: string) {
     shell.mergeFile = file;
-    shell.mergeSource = [];
-    shell.mergeBase = [];
+    shell.mergeDocument = null;
     shell.mergeKind = "file";
     shell.mergeLarge = false;
-    shell.mergePieces = [];
     shell.mergeResult = "";
     shell.conflict = null;
     shell.mergeVersion = "";
@@ -465,14 +451,14 @@ export async function loadTextMerge(shell: ShellState) {
     shell.mergeLoading = true;
     shell.mergeError = "";
     try {
-      const sides = shell.mode === "sample" ? sampleConflictText[file] : await invoke<ConflictSides>("conflict_sides", { path: shell.repoPath(), file });
+      const sides = shell.mode === "sample" ? sampleConflictText[file] : await invoke<ConflictSides>("conflict_sides", { path: shell.repoPath(), file, layout: "full" });
       if (!shell.textMerge || shell.mergeFile !== file || shell.mergeGeneration !== generation) return;
       if (!sides || sidesTooBig(sides)) {
         showFileMerge(shell, file);
         return;
       }
       shell.conflict = sides;
-      restoreMergeState(shell, sides, piecesFromSides(shell, sides));
+      restoreMergeState(shell, sides);
       shell.mergeLarge = false;
     } catch (error) {
       if (shell.mergeGeneration === generation) {
@@ -539,14 +525,14 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
       shell.mergeEditing = false;
       shell.mergeError = "";
       shell.textMerge = true;
-      shell.mergePieces = [];
-      shell.mergeSource = [];
-      shell.mergeBase = [];
+      shell.mergeDocument = null;
       shell.mergeResult = "";
       shell.mergeVersion = "";
       shell.mergeDraftSaved = false;
       shell.mergeManualReady = false;
-      shell.conflictView = null;
+    shell.conflictView = null;
+    shell.mergeKind = "text";
+    shell.mergeLarge = false;
     } else {
       shell.mergeError = "";
       shell.textMerge = true;
@@ -586,7 +572,7 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
       return;
     }
     try {
-      const sides = shell.mode === "sample" ? sampleConflictText[file] : await invoke<ConflictSides>("conflict_sides", { path, file });
+      const sides = shell.mode === "sample" ? sampleConflictText[file] : await invoke<ConflictSides>("conflict_sides", { path, file, layout: "auto" });
       if (!stillOpen()) return;
       if (!sides || sidesTooBig(sides)) {
         showFileMerge(shell, file);
@@ -597,12 +583,10 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
       shell.mergeKind = "text";
       shell.mergeLarge = sidesNeedLoad(sides);
       if (shell.mergeLarge) {
-        shell.mergeBase = [];
         shell.mergeVersion = sides.version ?? "";
-        shell.mergePieces = [];
-        shell.mergeSource = shell.mergePieces;
+        shell.mergeDocument = null;
         shell.mergeDraftSaved = false;
-      } else restoreMergeState(shell, sides, piecesFromSides(shell, sides));
+      } else restoreMergeState(shell, sides);
       shell.textMerge = true;
     } catch (error) {
       if (await retryInterruptedMerge(shell, error, stillOpen, retry, file, generation)) return;
@@ -620,7 +604,7 @@ export function closeTextMerge(shell: ShellState) {
       shell.textMerge = false;
       shell.mergeLarge = false;
       shell.mergeLoading = false;
-      shell.mergeBase = [];
+      shell.mergeDocument = null;
       if (shell.inApp() && shell.standalone === "merge") void getCurrentWindow().close();
       else shell.standalone = "";
     });
@@ -639,9 +623,10 @@ export function buildRebaseSteps(steps: RebaseStep[], picked: string[]): RebaseS
 
 export async function applyTextMerge(shell: ShellState, text?: string): Promise<boolean> {
     const file = shell.mergeFile;
-    if (!file || shell.mergeApplying || shell.mergeLarge || shell.mergePieces.length === 0) return false;
-    if (shell.mergePieces.some((piece) => piece.kind === "hunk" && piece.pick === "none") && !shell.mergeManualReady) return false;
-    return applyMerge(shell, { action: "resolve", file, side: "text", text: text ?? shell.mergeResult });
+    const document = shell.mergeDocument;
+    if (!file || shell.mergeApplying || shell.mergeLarge || !document) return false;
+    if (shell.mergeEdited ? !shell.mergeManualReady : document.resolved !== document.total) return false;
+    return applyMerge(shell, { action: "resolve", file, side: "text", text: text ?? (shell.mergeEdited ? shell.mergeResult : document.text()) });
   }
 
 export async function applyFileMerge(shell: ShellState, side: "ours" | "theirs"): Promise<boolean> {
@@ -738,12 +723,13 @@ export async function quickCheckout(shell: ShellState, name: string, remote?: { 
     if (shell.mode !== "live" || shell.pendingReference(name) || (remote && shell.pendingReference(remote.branch))) return;
     shell.locateSeq += 1;
     const branch = remote?.branch ?? name;
-    const occupied = occupiedWorktree(shell, branch);
+    const tag = name.startsWith("refs/tags/");
+    const occupied = tag ? undefined : occupiedWorktree(shell, branch);
     if (occupied) return openWorktree(shell, occupied);
     if (shell.refs?.worktrees.some((row) => row.bare && shell.viewing(row.path))) {
       if (remote) {
         beginWorktree(shell, { kind: "add", source: `refs/remotes/${remote.remote}/${remote.branch}` });
-      } else if (shell.refs.branches.some((row) => row.name === branch)) {
+      } else if (!tag && shell.refs.branches.some((row) => row.name === branch)) {
         beginWorktree(shell, { kind: "add", source: "refs/heads/" + branch, branch });
       } else {
         beginWorktree(shell, { kind: "add", source: name, detached: true });
@@ -766,9 +752,8 @@ export function reopenClosed(shell: ShellState) {
 export async function pastePatch(shell: ShellState) {
     const path = shell.repoPath(), openGen = shell.openGen;
     const text = await navigator.clipboard?.readText().catch(() => "");
-    if (!text?.includes("diff") || !shell.viewing(path) || shell.openGen !== openGen) return;
-    shell.draft = text;
-    shell.dialog = "patch";
+    if (!text?.trim() || !shell.viewing(path) || shell.openGen !== openGen) return;
+    shell.openPatchImport(text);
   }
 
 export function confirmSync(shell: ShellState, kind: "fetch" | "pull" | "push") {
@@ -931,6 +916,7 @@ function explainSuggest(shell: ShellState, error: unknown) {
     if (text.startsWith("Set an API base URL")) return shell.tr("chrome.suggestNeedUrl");
     if (text.startsWith("The model returned an empty")) return shell.tr("chrome.suggestEmpty");
     if (text.startsWith("The model did not reply in")) return shell.tr("chrome.suggestLanguage");
+    if (text.startsWith("The staged changes changed during generation")) return shell.tr("chrome.suggestStagedChanged");
     if (text.startsWith("The model reply does not match")) {
       const detail = text.slice("The model reply does not match the commit format:".length).trim();
       const reason = shell.tr("chrome.suggestFormat");
@@ -1003,7 +989,7 @@ async function openAiSettings(shell: ShellState, field: "enabled" | "baseUrl" | 
 
 export async function suggestMessage(shell: ShellState) {
     const path = shell.repoPath();
-    if (shell.aiPending) return;
+    if (shell.aiPending || shell.switching) return;
     shell.actionError = null;
     if (shell.mode !== "live" || !path) {
       shell.actionError = shell.tr("chrome.suggestNeedRepo");
@@ -1022,12 +1008,13 @@ export async function suggestMessage(shell: ShellState) {
       return;
     }
     const style = shell.settings.aiPromptStyle === "long" ? "long" : "short";
-    const styleName = shell.tr(style === "long" ? "chrome.promptLong" : "chrome.promptShort");
-    const input = { summary: shell.summary, description: shell.description, commitType: shell.commitType, generation: shell.statusGen, openGen: shell.openGen };
-    const current = () => shell.viewing(path) && shell.openGen === input.openGen && shell.statusGen === input.generation
+    const reasoningEffort = shell.settings.aiReasoningEffort;
+    const input = { summary: shell.summary, description: shell.description, commitType: shell.commitType, openGen: shell.openGen };
+    // The backend verifies the staged diff. A refresh alone cannot invalidate the reply.
+    const current = () => shell.viewing(path) && shell.openGen === input.openGen
       && shell.summary === input.summary && shell.description === input.description && shell.commitType === input.commitType;
     try {
-      const value = await invoke<Suggestion>("suggest_commit_message", { path, style });
+      const value = await invoke<Suggestion>("suggest_commit_message", { path, style, reasoningEffort });
       if (current()) {
         shell.applySubject(value.summary);
         shell.description = withoutRepeatedSubject(value.description, shell.commitType, shell.summary);

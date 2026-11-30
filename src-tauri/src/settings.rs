@@ -7,10 +7,21 @@ use serde::{Deserialize, Serialize};
 
 /// On-disk shape of `settings.json`. Bump this when a migration has to rewrite fields.
 /// Schema 2 stores terminal CLIs as objects; schema 1 files carried bare names.
-pub const SETTINGS_SCHEMA: u32 = 2;
+/// Schema 3 adds the CC Switch CLIs once to a non-empty list.
+pub const SETTINGS_SCHEMA: u32 = 3;
 
 fn schema_current() -> u32 {
     SETTINGS_SCHEMA
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Low,
+    High,
+    #[default]
+    #[serde(other)]
+    Medium,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,9 +170,17 @@ pub struct Settings {
     pub ai_max_chars: u32,
     #[serde(default)]
     pub ai_prompt: String,
+    /// Custom AI merge prompt. Empty uses the built-in template.
+    #[serde(default)]
+    pub ai_merge_prompt: String,
+    /// Custom conflict agent prompt. Empty uses the built-in template.
+    #[serde(default)]
+    pub conflict_prompt: String,
     /// `short` or `long`. Empty and anything else mean the short prompt.
     #[serde(default = "prompt_style")]
     pub ai_prompt_style: String,
+    #[serde(default)]
+    pub ai_reasoning_effort: ReasoningEffort,
     #[serde(default)]
     pub ai_temperature: f32,
     #[serde(default)]
@@ -269,6 +288,14 @@ pub struct Settings {
     /// CLI id to resolved executable path from the last scan. Missing means unchecked.
     #[serde(default)]
     pub terminal_cli_found: Option<BTreeMap<String, String>>,
+    /// Agent desktop apps. `{path}` in the URL is the repository directory.
+    /// A missing field loads the preset list; an explicit empty list stays empty.
+    #[serde(default = "crate::tools::default_agent_desktops")]
+    pub agent_desktops: Vec<crate::tools::AgentDesktop>,
+    /// App id to the last scan. `url:` opens the template. A bare path is started with the directory.
+    /// Missing means unchecked.
+    #[serde(default)]
+    pub agent_desktop_found: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub diff_tool_name: String,
     #[serde(default)]
@@ -351,6 +378,8 @@ pub struct Settings {
     pub status_interval: u32,
     #[serde(default = "default_true")]
     pub show_worktrees: bool,
+    #[serde(default)]
+    pub show_branch_status_labels: bool,
     /// How many commits the history list loads. Load more can still ask for a later page.
     #[serde(default = "max_commits_default")]
     pub max_commits: u32,
@@ -390,6 +419,12 @@ pub struct Settings {
     /// Off by default: a large file stalls the window while that text is split and painted.
     #[serde(default)]
     pub show_conflict_preview: bool,
+    /// Warn when the staged content of the next commit is larger than this many MiB. Zero turns the warning off.
+    #[serde(default = "size_warning_total_default")]
+    pub size_warning_total_mb: f32,
+    /// Warn when one staged file is larger than this many MiB. Zero turns the warning off.
+    #[serde(default = "size_warning_file_default")]
+    pub size_warning_file_mb: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -686,7 +721,10 @@ impl Default for Settings {
             ai_language: ai_language_default(),
             ai_max_chars: ai_max(),
             ai_prompt: String::new(),
+            ai_merge_prompt: String::new(),
+            conflict_prompt: String::new(),
             ai_prompt_style: prompt_style(),
+            ai_reasoning_effort: ReasoningEffort::default(),
             ai_temperature: 0.0,
             log_directory: String::new(),
             recent: Vec::new(),
@@ -734,6 +772,8 @@ impl Default for Settings {
             shell_args: String::new(),
             terminal_clis: crate::tools::default_terminal_clis(),
             terminal_cli_found: None,
+            agent_desktops: crate::tools::default_agent_desktops(),
+            agent_desktop_found: None,
             diff_tool_name: String::new(),
             diff_tool_path: String::new(),
             diff_tool_args: String::new(),
@@ -766,6 +806,7 @@ impl Default for Settings {
             diff_context: diff_context_default(),
             status_interval: 0,
             show_worktrees: true,
+            show_branch_status_labels: false,
             max_commits: max_commits_default(),
             rebase_update_refs: false,
             apply_stash_delete: false,
@@ -779,8 +820,17 @@ impl Default for Settings {
             features_intro: features_intro_seen(),
             onboarding: onboarding_seen(),
             show_conflict_preview: false,
+            size_warning_total_mb: size_warning_total_default(),
+            size_warning_file_mb: size_warning_file_default(),
         }
     }
+}
+
+fn size_warning_total_default() -> f32 {
+    10.0
+}
+fn size_warning_file_default() -> f32 {
+    5.0
 }
 
 fn features_intro_seen() -> String {
@@ -904,6 +954,9 @@ fn read_stored(path: &Path) -> Result<StoredFile, ReadIssue> {
         return Err(ReadIssue::Newer(schema));
     }
     let mut settings: Settings = serde_json::from_value(value).map_err(|_| ReadIssue::Corrupt)?;
+    if schema < 3 {
+        crate::tools::adopt_terminal_cli_presets(&mut settings.terminal_clis);
+    }
     let migrated = (schema as u32) < SETTINGS_SCHEMA;
     settings.schema = SETTINGS_SCHEMA;
     Ok(StoredFile { settings, migrated })
@@ -1846,6 +1899,20 @@ mod tests {
     }
 
     #[test]
+    fn ai_reasoning_effort_defaults_to_medium_and_round_trips() {
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.ai_reasoning_effort, ReasoningEffort::Medium);
+        assert_eq!(Settings::default().ai_reasoning_effort, ReasoningEffort::Medium);
+        for (value, effort) in [("low", ReasoningEffort::Low), ("medium", ReasoningEffort::Medium), ("high", ReasoningEffort::High)] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({ "aiReasoningEffort": value })).unwrap();
+            assert_eq!(settings.ai_reasoning_effort, effort);
+            assert_eq!(serde_json::to_value(settings).unwrap()["aiReasoningEffort"], value);
+        }
+        let unknown: Settings = serde_json::from_str(r#"{"aiReasoningEffort":"unknown"}"#).unwrap();
+        assert_eq!(unknown.ai_reasoning_effort, ReasoningEffort::Medium);
+    }
+
+    #[test]
     fn settings_keep_custom_commit_types() {
         let settings: Settings = serde_json::from_str(
             r##"{"commitTypes":[{"name":"ui","color":"#123456","label":"界面"},{"name":"feat"}]}"##,
@@ -1880,6 +1947,15 @@ mod tests {
     fn missing_onboarding_counts_as_seen() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.onboarding, "seen");
+    }
+
+    #[test]
+    fn branch_status_labels_default_off_and_preserve_an_explicit_choice() {
+        assert!(!Settings::default().show_branch_status_labels);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_branch_status_labels);
+        let settings: Settings = serde_json::from_str(r#"{"showBranchStatusLabels":true}"#).unwrap();
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(serde_json::from_value::<Settings>(saved).unwrap().show_branch_status_labels);
     }
 
     #[test]
@@ -2210,6 +2286,122 @@ mod tests {
         let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dir.path).unwrap()).unwrap();
         assert_eq!(disk["schema"], SETTINGS_SCHEMA as u64);
         assert!(disk["terminalClis"][0].is_object(), "{disk}");
+    }
+
+    #[test]
+    fn settings_schema_3_adds_ccswitch_clis_once_and_keeps_an_empty_list() {
+        let dir = TempSettings::new();
+        std::fs::write(
+            &dir.path,
+            r#"{"schema":2,"terminalClis":[
+                {"id":"grok","name":"My Grok","path":"grok"},
+                {"id":"kimi","name":"Kimi CLI","path":"kimi"},
+                {"id":"copilot","name":"GitHub Copilot","path":"copilot"},
+                {"id":"mine","name":"Mine","path":"C:/tools/mine.exe"}
+            ]}"#,
+        )
+        .unwrap();
+        let loaded = load_at(&dir.path).unwrap();
+        assert_eq!(loaded.schema, SETTINGS_SCHEMA);
+        let presets = crate::tools::default_terminal_clis();
+        let mut expected = vec!["grok".to_string(), "kimi".into(), "copilot".into(), "mine".into()];
+        for preset in &presets {
+            if !expected.iter().any(|id| id == &preset.id) {
+                expected.push(preset.id.clone());
+            }
+        }
+        let ids: Vec<_> = loaded.terminal_clis.iter().map(|cli| cli.id.clone()).collect();
+        assert_eq!(ids, expected);
+        let name = |id: &str| loaded.terminal_clis.iter().find(|cli| cli.id == id).unwrap().name.as_str();
+        assert_eq!(name("grok"), "My Grok");
+        assert_eq!(name("kimi"), "Kimi Code");
+        assert_eq!(name("copilot"), "GitHub Copilot CLI");
+        assert_eq!(name("mine"), "Mine");
+        assert_eq!(name("openclaw"), "OpenClaw");
+        assert_eq!(name("hermes"), "Hermes");
+        assert_eq!(name("pi"), "Pi");
+        assert_eq!(name("mcode"), "MiniMax Code");
+        assert_eq!(name("dsh"), "DeepSeek Harness");
+        assert_eq!(name("agy"), "Antigravity CLI");
+        assert_eq!(name("omp"), "Oh My Pi");
+        let again = load_at(&dir.path).unwrap();
+        assert_eq!(again.terminal_clis.len(), loaded.terminal_clis.len());
+        assert_eq!(again.terminal_clis.iter().filter(|cli| cli.id == "openclaw").count(), 1);
+
+        let renamed = TempSettings::new();
+        std::fs::write(
+            &renamed.path,
+            r#"{"schema":2,"terminalClis":[
+                {"id":"grok","name":"Grok CLI","path":"grok"},
+                {"id":"kimi","name":"Kimi CLI","path":"C:/kimi.exe"}
+            ]}"#,
+        )
+        .unwrap();
+        let renamed_loaded = load_at(&renamed.path).unwrap();
+        assert_eq!(renamed_loaded.terminal_clis.iter().find(|cli| cli.id == "grok").unwrap().name, "Grok Build");
+        assert_eq!(renamed_loaded.terminal_clis.iter().find(|cli| cli.id == "kimi").unwrap().name, "Kimi CLI");
+
+        let empty = TempSettings::new();
+        std::fs::write(&empty.path, r#"{"schema":2,"terminalClis":[]}"#).unwrap();
+        let cleared = load_at(&empty.path).unwrap();
+        assert!(cleared.terminal_clis.is_empty());
+        assert_eq!(cleared.schema, SETTINGS_SCHEMA);
+        assert!(load_at(&empty.path).unwrap().terminal_clis.is_empty());
+
+        let kept = TempSettings::new();
+        std::fs::write(&kept.path, r#"{"schema":3,"terminalClis":[{"id":"mine","name":"Mine","path":"mine"}]}"#).unwrap();
+        let kept_loaded = load_at(&kept.path).unwrap();
+        assert_eq!(kept_loaded.terminal_clis.len(), 1);
+        assert_eq!(kept_loaded.terminal_clis[0].id, "mine");
+    }
+
+    #[test]
+    fn settings_missing_agent_desktops_use_presets_without_a_schema_bump() {
+        let dir = TempSettings::new();
+        std::fs::write(&dir.path, r#"{"schema":2,"theme":"light"}"#).unwrap();
+        let loaded = load_at(&dir.path).unwrap();
+        assert_eq!(loaded.schema, SETTINGS_SCHEMA);
+        assert_eq!(loaded.theme, "light");
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "claude-desktop"));
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "cursor"));
+        assert!(loaded.agent_desktops.iter().any(|app| app.id == "workbuddy"));
+        assert!(loaded.agent_desktop_found.is_none());
+        save_at(&dir.path, &loaded).unwrap();
+        let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dir.path).unwrap()).unwrap();
+        assert_eq!(disk["schema"], SETTINGS_SCHEMA as u64);
+        assert!(disk["agentDesktops"].as_array().unwrap().iter().any(|app| app["id"] == "claude-desktop"));
+        let mut cleared = loaded;
+        cleared.agent_desktops.clear();
+        cleared.agent_desktop_found = Some(BTreeMap::from([("cursor".into(), "url:cursor://".into())]));
+        save_at(&dir.path, &cleared).unwrap();
+        let again = load_at(&dir.path).unwrap();
+        assert!(again.agent_desktops.is_empty());
+        assert_eq!(again.agent_desktop_found.as_ref().and_then(|found| found.get("cursor")).map(String::as_str), Some("url:cursor://"));
+    }
+
+    #[test]
+    fn agent_profile_switches_round_trip_without_losing_detection() {
+        let dir = TempSettings::new();
+        let mut settings = load_at(&dir.path).unwrap();
+        let desktop = &mut settings.agent_desktops[0];
+        let cli = &mut settings.terminal_clis[0];
+        assert!(!desktop.disabled && !cli.disabled);
+        desktop.disabled = true;
+        cli.disabled = true;
+        settings.agent_desktop_found = Some(BTreeMap::from([(desktop.id.clone(), "url:claude://".into())]));
+        settings.terminal_cli_found = Some(BTreeMap::from([(cli.id.clone(), "C:/bin/claude.cmd".into())]));
+
+        save_at(&dir.path, &settings).unwrap();
+        let mut loaded = load_at(&dir.path).unwrap();
+        assert!(loaded.agent_desktops[0].disabled && loaded.terminal_clis[0].disabled);
+        assert_eq!(loaded.agent_desktop_found, settings.agent_desktop_found);
+        assert_eq!(loaded.terminal_cli_found, settings.terminal_cli_found);
+
+        loaded.agent_desktops[0].disabled = false;
+        loaded.terminal_clis[0].disabled = false;
+        save_at(&dir.path, &loaded).unwrap();
+        let enabled = load_at(&dir.path).unwrap();
+        assert!(!enabled.agent_desktops[0].disabled && !enabled.terminal_clis[0].disabled);
     }
 
     #[test]

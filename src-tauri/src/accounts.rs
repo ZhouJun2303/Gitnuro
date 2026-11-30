@@ -125,16 +125,18 @@ impl Drop for HttpsSession {
 }
 
 /// Install the accounts for this write, including an empty list for a local commit.
-pub fn install_https(repo: &Path, request: &awegit_git::Mutation) -> HttpsSession {
+pub fn install_https(repo: &Path, request: &awegit_git::Mutation, settings: &Settings) -> HttpsSession {
     awegit_git::set_https_credentials(Vec::new());
-    if let Ok(settings) = crate::settings::load() {
-        let mut targets = targets_for(repo, request);
-        if matches!(request, awegit_git::Mutation::Push { .. } | awegit_git::Mutation::PushRef { .. }) {
-            targets.extend(submodule_targets(repo));
-        }
-        let creds = credentials_for(&settings, &targets, &overrides_for(repo, request));
-        awegit_git::set_https_credentials(creds);
+    let accounts = with_legacy(settings);
+    if accounts.iter().all(|account| account.token.trim().is_empty()) {
+        return HttpsSession;
     }
+    let mut targets = targets_for(repo, request);
+    if matches!(request, awegit_git::Mutation::Push { .. } | awegit_git::Mutation::PushRef { .. } | awegit_git::Mutation::PushRefs { .. }) {
+        targets.extend(submodule_targets(repo));
+    }
+    let creds = credentials_for_accounts(&accounts, &targets, &overrides_for(repo, request));
+    awegit_git::set_https_credentials(creds);
     HttpsSession
 }
 
@@ -427,7 +429,10 @@ pub fn git_username(account: &Account) -> String {
 }
 
 pub fn credentials_for(settings: &Settings, targets: &[RemoteTarget], overrides: &[(String, String)]) -> Vec<awegit_git::HttpsCredential> {
-    let accounts = with_legacy(settings);
+    credentials_for_accounts(&with_legacy(settings), targets, overrides)
+}
+
+fn credentials_for_accounts(accounts: &[Account], targets: &[RemoteTarget], overrides: &[(String, String)]) -> Vec<awegit_git::HttpsCredential> {
     let mut creds = Vec::new();
     for target in targets {
         let parts = parse_remote(&target.url);
@@ -439,7 +444,7 @@ pub fn credentials_for(settings: &Settings, targets: &[RemoteTarget], overrides:
         }
         let host = host_key(&parts.host);
         let override_id = overrides.iter().find(|(name, _)| name == &target.name).map(|(_, id)| id.as_str());
-        let chosen = explain(&accounts, &target.name, &target.url, override_id);
+        let chosen = explain(accounts, &target.name, &target.url, override_id);
         for account in accounts.iter().filter(|item| hosts_match(item, &host) && !item.token.trim().is_empty()) {
             let username = git_username(account);
             let secret = account.token.trim();
@@ -1227,7 +1232,8 @@ fn fresh_id() -> String {
 
 fn targets_for(repo: &Path, request: &awegit_git::Mutation) -> Vec<RemoteTarget> {
     match request {
-        awegit_git::Mutation::Fetch { remote: Some(name), .. } | awegit_git::Mutation::Push { remote: Some(name), .. } | awegit_git::Mutation::PushRef { remote: name, .. } | awegit_git::Mutation::DeleteRemoteTag { remote: name, .. } => named_remote(repo, name),
+        awegit_git::Mutation::PushRefs { remote, .. } => named_remote(repo, remote),
+        awegit_git::Mutation::Fetch { remote: Some(name), .. } | awegit_git::Mutation::Push { remote: Some(name), .. } | awegit_git::Mutation::PushRef { remote: name, .. } | awegit_git::Mutation::PullRef { remote: name, .. } | awegit_git::Mutation::DeleteRemoteTag { remote: name, .. } => named_remote(repo, name),
         awegit_git::Mutation::Fetch { remote: None, .. }
         | awegit_git::Mutation::Pull { .. }
         | awegit_git::Mutation::Push { remote: None, .. }

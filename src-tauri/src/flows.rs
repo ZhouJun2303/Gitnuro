@@ -886,6 +886,7 @@ fn tracked(kind: &str) -> bool {
             | "pullRef"
             | "push"
             | "pushRef"
+            | "pushRefs"
             | "merge"
             | "rebase"
             | "rebaseInteractive"
@@ -898,6 +899,7 @@ fn tracked(kind: &str) -> bool {
             | "stashPop"
             | "stashBranch"
             | "applyPatch"
+            | "importPatch"
             | "squash"
             | "gitFlowFinish"
     )

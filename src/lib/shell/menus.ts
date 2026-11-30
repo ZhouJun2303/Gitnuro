@@ -114,7 +114,20 @@ export function fileMenu(shell: ShellState, file: Row, side: Side) {
     ];
   }
 
-export function commitMenu(shell: ShellState, commit: { id: string; summary: string }) {
+function mergeFoldItem(shell: ShellState, id: string): MenuItem {
+    return { label: shell.tr(shell.mergeCollapsed(id) ? "menu.unfold" : "menu.fold"), run: () => shell.toggleFold(id) };
+  }
+
+export function mergeGraphMenu(shell: ShellState, id: string): MenuItem[] {
+    return [
+      mergeFoldItem(shell, id),
+      { sep: true, label: "" },
+      { label: shell.tr("chrome.expandAll"), run: () => shell.setMergeCollapseAll(false) },
+      { label: shell.tr("chrome.collapseAll"), run: () => shell.setMergeCollapseAll(true) },
+    ];
+  }
+
+export function commitMenu(shell: ShellState, commit: { id: string; summary: string; parents?: readonly string[] }) {
     const locked = shell.mode !== "live";
     if (!shell.commitSelection.has(commit.id, shell.selectedCommit)) {
       if (shell.mode === "sample") shell.selectSample(commit.id);
@@ -128,10 +141,12 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: "", sep: true },
     ];
     if (selected.length > 1) {
+      const first = selected[selected.length - 1].id, last = selected[0].id;
       return [
         ...selection,
         { label: shell.tr("menu.cherryPickSelected", { count }), disabled: locked || !!shell.progress, run: () => previewCherrySelection(shell, selected, false) },
         { label: shell.tr("menu.cherryPickSelectedRecord", { count }), disabled: locked || !!shell.progress, run: () => previewCherrySelection(shell, selected, true) },
+        { label: shell.tr("menu.exportPatch"), disabled: locked, run: () => shell.openPatchExport(first, last) },
         { label: shell.tr("menu.copySha"), run: () => shell.copyText(selected.map((row) => row.id).join("\n")) },
       ];
     }
@@ -148,8 +163,9 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: shell.tr("menu.createTag"), disabled: shell.mode === "loading", run: () => { shell.draft = ""; shell.draftExtra = commit.id; shell.dialog = "tag"; } },
       { label: shell.tr("menu.editMessage"), disabled: locked || !!shell.progress || !shell.refs?.head || commit.id !== shell.refs.head, run: () => { shell.draft = commit.summary; shell.draftExtra = commit.id; shell.dialog = "reword"; } },
       { label: shell.tr("menu.interactiveRebase"), disabled: locked || !!shell.progress, run: () => { shell.selectedCommit = commit.id; shell.openRebase(); } },
+      { label: shell.tr("menu.exportPatch"), disabled: locked, run: () => shell.openPatchExport(commit.id) },
       { label: shell.tr("menu.copySha"), run: () => shell.copyText(commit.id) },
-      { label: shell.mergeOpen(commit.id) ? shell.tr("menu.fold") : shell.tr("menu.unfold"), disabled: !shell.mergeOwner(commit.id), run: () => shell.toggleFold(commit.id) },
+      ...((commit.parents?.length ?? 0) > 1 ? [mergeFoldItem(shell, commit.id)] : []),
       { label: shell.tr("menu.openWeb"), disabled: !shell.commitWeb(commit.id), run: () => void openUrl(shell.commitWeb(commit.id)) },
       ...(shell.historyFilter ? [{ label: shell.tr("menu.restoreFile"), disabled: locked, run: () => shell.mutate({ action: "restoreFile", rev: commit.id, file: shell.historyFilter }) }] : []),
       ...shell.commandItems("commit"),
@@ -210,12 +226,21 @@ export function appearanceItems(shell: ShellState) {
     ];
   }
 
+export function fileItems(shell: ShellState) {
+    return [
+      { label: shell.tr("chrome.clone"), run: () => void shell.beginClone("clone") },
+      { label: shell.tr("chrome.open"), run: () => shell.beginOpen() },
+      { label: shell.tr("chrome.newRepo"), run: () => void shell.beginClone("init") },
+    ];
+  }
+
 export function repositoryItems(shell: ShellState) {
     const locked = shell.mode !== "live";
     return [
       { label: shell.tr("chrome.fetch"), disabled: shell.syncDisabled("fetch"), run: () => shell.confirmSync("fetch") },
       { label: shell.tr("chrome.pull"), disabled: shell.syncDisabled("pull"), run: () => shell.confirmSync("pull") },
       { label: shell.tr("chrome.push"), disabled: shell.syncDisabled("push"), run: () => shell.confirmSync("push") },
+      { label: shell.tr("menu.importPatch"), disabled: locked || shell.writeBlocked || !!shell.progress || shell.conflicted, run: () => shell.openPatchImport() },
       { label: shell.tr("chrome.stash"), disabled: locked || shell.writeBlocked, run: () => shell.openStash([]) },
       { label: shell.tr("chrome.bisect"), disabled: locked || shell.writeBlocked, run: () => void shell.mutate({ action: "bisect", verb: shell.facts?.bisectActive ? "reset" : "start", rev: "" }).then(() => shell.loadFacts(true)) },
       { label: shell.tr("dialog.gitignore"), disabled: locked, run: () => { shell.draft = "node_modules/\ntarget/\n"; shell.dialog = "gitignore"; } },
@@ -244,10 +269,6 @@ export function repositoryItems(shell: ShellState) {
       { label: shell.tr("menu.createBranch"), run: () => { shell.draft = ""; shell.draftExtra = ""; shell.dialog = "branch"; } },
       { label: shell.tr("menu.createTag"), run: () => { shell.draft = ""; shell.draftExtra = "HEAD"; shell.draftUser = ""; shell.dialog = "tag"; } },
       { label: shell.tr("chrome.repoSettings"), disabled: locked, run: () => shell.openRepoSettings() },
-      { sep: true, label: "" },
-      { label: shell.tr("chrome.clone"), run: () => void shell.beginClone("clone") },
-      { label: shell.tr("chrome.open"), run: () => shell.beginOpen() },
-      { label: shell.tr("chrome.newRepo"), run: () => void shell.beginClone("init") },
       { sep: true, label: "" },
       { label: shell.tr("chrome.terminal"), disabled: locked, run: () => void invoke("open_terminal", { path: shell.repoPath() }) },
       { label: shell.tr("worktree.manage"), disabled: locked, run: () => beginWorktree(shell, { kind: "manage" }) },
@@ -294,7 +315,11 @@ export function commitExtras(shell: ShellState) {
     return [
       { label: `${shell.signOff ? "✓ " : ""}${shell.tr("chrome.signOff")}`, disabled: shell.mode === "live" && !shell.refs, run: () => { shell.signOff = !shell.signOff; if (shell.mode === "live") void shell.mutate({ action: "setSignOff", enabled: shell.signOff, format: shell.refs?.signOffFormat || shell.settings.signOffFormat }); } },
       { label: `${shell.skipHooks ? "✓ " : ""}${shell.tr("chrome.skipHooks")}`, run: () => (shell.skipHooks = !shell.skipHooks) },
-      { label: shell.tr("chrome.suggestGenerate", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") }), disabled: shell.writeBlocked || shell.staged.length === 0, run: () => void shell.suggestMessage() },
+      {
+        label: shell.aiPending ? shell.tr("chrome.suggestGenerating") : shell.tr("chrome.suggestGenerate", { style: shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort") }),
+        disabled: shell.writeBlocked || shell.aiPending || shell.staged.length === 0,
+        run: () => void shell.suggestMessage(),
+      },
       { label: shell.tr("chrome.commitAndPush"), disabled: !shell.canCommit, run: () => void shell.submitCommit(true) },
     ];
   }
@@ -552,7 +577,7 @@ export function workspaceItems(shell: ShellState) {
       ...shell.settings.workspaces.map((item) => ({
         label: shell.workspaceName(item),
         checked: item.id === shell.settings.currentWorkspace,
-        disabled: shell.writeBlocked,
+        disabled: shell.switching,
         run: () => void shell.switchWorkspace(item.id),
       })),
       ...(shell.settings.workspaces.length > 0 ? [{ label: "", sep: true }] : []),

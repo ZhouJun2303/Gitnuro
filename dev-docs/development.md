@@ -136,7 +136,7 @@ pnpm test:ui -- --reuse e2e/merge-layout.spec.ts
 
 用户明确要求全面检查或共享主题修改覆盖全部页面时，运行 `pnpm test:ui -- --reuse e2e/scenes.spec.ts` 和 `pnpm test:ui -- --reuse e2e/theme-panels.spec.ts`。每个有效场景分别检查中文 Apple Liquid Glass / 经典白色 1440×900、英文 VS Code 黑色 960×640，验证初始化、脚本异常和主界面边界，截图与启动性能记录保存在 `.lab/ui-audit/`。场景的偏好设置读写在浏览器测试中隔离；共享试验仓库的行为测试按顺序运行，避免重建仓库时另一个页面正在读取。文本和二进制合并统一使用独立合并窗口。各批场景数量与结果见 [界面检查记录](ui-audit.md)。
 
-UI 性能记录按 `AWEGIT_UI_AUDIT_RUN` 环境变量指定的批次名存入 `.lab/ui-audit/<批次>/`，未指定时为 `current`。场景 JSON 分别记录导航至就绪的 `readyMs`、主线程长任务、DOM 节点和各命令的请求等待；`loadMs` 含截图检查时间，不作为打开耗时。长弹窗与批量文件选择回归运行 `pnpm test:ui -- --reuse e2e/dialog-performance.spec.ts e2e/ui-performance.spec.ts`，覆盖 4,000 条变基/分支、滚动后编辑与勾选保留、拖动排序、读取中关闭和 20,000 文件的选择清理。只在采集旧实现时设置 `AWEGIT_UI_AUDIT_BASELINE=1`，会跳过新实现的 DOM 上限和立即显示断言；正常回归不设置它。耗时输出用于对照，不设依赖机器速度的绝对毫秒断言。
+UI 性能记录按 `AWEGIT_UI_AUDIT_RUN` 环境变量指定的批次名存入 `.lab/ui-audit/<批次>/`，未指定时为 `current`。场景 JSON 分别记录导航至就绪的 `readyMs`、主线程长任务、DOM 节点和各命令的请求等待；`loadMs` 含截图检查时间，不作为打开耗时。长弹窗与批量文件选择回归运行 `pnpm test:ui -- --reuse e2e/dialog-performance.spec.ts e2e/ui-performance.spec.ts`，覆盖 4,000 条变基/分支、滚动后编辑与勾选保留、拖动排序、读取中关闭和 20,000 文件的选择清理。只在采集旧实现时设置 `AWEGIT_UI_AUDIT_BASELINE=1`，会跳过新实现的 DOM 上限和立即显示断言；正常回归不设置它。耗时输出用于对照，不设依赖机器速度的绝对毫秒断言。设置 `AWEGIT_UI_AUDIT_STRESS=1` 后运行 `e2e/scenes.spec.ts`，在 960×640 下为可扩展的状态、分支与历史注入大数据，保留欢迎页和操作流程的场景数据。
 
 改了页面、弹窗或其中的面板后，相关界面要在三套主题下都测到：Apple Liquid Glass（`apple`）、经典白色（`light`）、VS Code 黑色（`dark`）。场景检查按主题分组，`--grep` 场景名会把三组一起跑到，例如 `pnpm test:ui -- --reuse e2e/scenes.spec.ts --grep "scene history$"`。面板是否还在，以及主题合同，在 `e2e/theme-panels.spec.ts`：Apple 选中提交的字重是 500，未选中的本地提交是 400、已推送提交是 600；独立合并窗在 Apple 下每边内收 10px，另外两套主题铺满窗口；Apple 侧栏圆角 20、偏好设置弹窗圆角 24，经典白色弹窗圆角 14，VS Code 黑色弹窗圆角 8。用面板名而不是主题名做 `--grep`，三套主题会一起跑：
 
@@ -297,7 +297,9 @@ Windows 文件删除、替换或重命名遇到短暂占用时，通过 Git for 
 
 重复打开同仓库同文件只激活现有窗口。关闭窗口、按 Escape 或切换文件/仓库时，未应用的选择和手工草稿需要确认丢弃，默认聚焦取消；保存期间禁止关闭，失败后保留内容并显示可重试的错误。手工编辑后的预览显示实际草稿。试验台关闭合并后返回当前仓库。
 
-合并左右内容与结果按 32 行拆块，大文件只渲染视口与少量缓冲块，单个巨大冲突和大段公共上下文也适用。高度索引处理块测量和定位；滚动状态每帧最多更新一次，选择一侧不会重建左右原始文本。验证覆盖 2.5 万行单个冲突、1000 个冲突之间的长上下文、双向滚动、键盘选择、失败重试及最小窗口布局。窗口持久化单元测试同时覆盖坏记录、负屏幕坐标、DPI 和两类窗口的独立记录；实际桌面多显示器操作仍需在 Tauri 窗口中验证。
+内置文本合并默认在上方显示传入和当前版本，下方显示可编辑结果，中间分隔线可拖动。底部布局按钮可切换到三列并记住所选布局。点击行号可选取单行，悬浮按钮选取整块，右侧冲突总览可跳到对应位置。点击结果行可就地编辑，“编辑结果”可打开整份文本。
+
+合并段按照 Git combined diff 对齐，三栏每帧共享滚动位置，只渲染视口和少量缓冲行。选择记录使用行范围，结果变长时只更新受影响段的行高索引。回归覆盖 2.5 万行单个冲突、1000 个冲突之间的长上下文、双向滚动、键盘选择、失败重试及最小窗口布局。窗口持久化用例同时覆盖坏记录、负屏幕坐标、DPI 和两类窗口的独立记录。
 
 ## 语言、偏好设置与标签页
 
@@ -324,6 +326,14 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 切换语言会立即同步到已打开的独立历史、文件内容、合并和操作流程窗口；也可在独立窗口按相同快捷键切换，其他窗口同步更新。同步只更新语言，保留各窗口正在查看的内容和编辑草稿。验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "independent windows"`。
 
 项目标签右键菜单提供“拷贝项目路径”，复制该标签对应仓库的完整路径；未选中的标签和自定义名称的标签同样适用。试验台场景：`tab-copy-path`；验证：`pnpm test:ui -- --reuse e2e/lab.spec.ts --grep "tab context menu copies"`。
+
+「偏好设置 → 集成」可逐个启用或禁用 Agent 桌面及终端 CLI。项目标签和工作树右键菜单的 AgentGUI 与「终端」分别显示已启用且检测到的桌面端和 CLI。AI 合并、AI 解决冲突和 Debug 启动测试采用同样的筛选。禁用后仍可在设置里查看检测路径并重新启用。验证命令为 `pnpm test:ui -- --reuse e2e/tool-detection.spec.ts e2e/worktrees.spec.ts --grep "AgentGUI|Agent switches|terminal menu"`。
+
+同一个桌面应用或 CLI 可以添加多个条目，分别命名并展开「启动配置」。桌面端填写程序或启动脚本的完整路径后直接启动该文件。启动参数每行一个。桌面配置可用 `{path}` 传入项目路径，用 `{promptFile}` 传入完整提示词的文件路径。使用 `{prompt}` 时，短提示词按原换行传入，长提示词传入带路径的读取指令。CLI 将项目目录作为工作目录。环境变量每行填写 `NAME=value`，接口地址使用对应工具支持的变量名，密钥使用 `NAME=${WORK_AGENT_KEY}` 引用已设置的环境变量。修改程序路径或系统链接后重新检测，列表会显示实际路径。系统仅提供协议注册时，列表显示协议。
+
+本地分支、远程分支和工作树的右键菜单可以 AI 合并。对话框的「提示词语言」可以切换中文和英文，模板及 `.fakeignore` 说明会随之切换。已配置的自定义模板仍为默认选项，当前对话框会保留各选项的编辑草稿。AI 合并与 AI 解决冲突都允许分段编辑长提示词，启动时把各段按顺序合成完整任务。约 4 KB 的内联参数预算包含提示词和启动参数。Windows 批处理包装器也可以通过文件接收多行提示词。AI 合并任务文件保存在系统临时目录，每次解决冲突的任务文件单独保存在当前工作树的 Git 目录。桌面 EXE 可通过启动参数或 `AWEGIT_PROMPT_FILE` 取得路径，剪贴板会复制短提示词或长文件的路径。三套主题回归使用 `pnpm test:ui -- --reuse e2e/ai-merge.spec.ts e2e/conflict-agent.spec.ts e2e/ai-agent-volume.spec.ts`。
+
+Windows 下 Grok CLI 通过 `cmd.exe /K` 启动交互会话，短单行提示词和任务文件的读取指令都作为一个位置参数。AI 合并和 AI 解决冲突可以在 Codex 桌面端打开目标仓库的新会话并预填提示词，或在 Cursor 的 IDE 工作区打开原生提示词预览。点击 Cursor 的「Create Chat」会创建带提示词的草稿。长提示词通过 Markdown 任务文件交接。用 Cursor 打开单个文件时会另开 IDE 窗口，默认采用临时编辑器配置。Debug 版「测试全部 Agent」用「你好」逐个测试已启用且检测到的工具，每次使用独立临时目录。界面回归用例在 `e2e/agent-launch-test.spec.ts`。
 
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。
 

@@ -1,13 +1,68 @@
 <script lang="ts">
   import { getShell } from "./context";
   import "./PrefsDialog.css";
+  import { invoke } from "../perf";
   import AccountsPage from "./AccountsPage.svelte";
   import ShortcutPage from "./ShortcutPage.svelte";
   import RevisionPreviewFormats from "./RevisionPreviewFormats.svelte";
   import FontSettings from "./FontSettings.svelte";
+  import type { AgentLaunchOptions } from "../status";
   import type { MenuItem, PrefTab } from "./types";
 
   const shell = getShell();
+
+  // The conflict template lives in the backend; load it for the editor's default.
+  let conflictPromptDefault = $state("");
+  let conflictPromptLocale = "";
+  $effect(() => {
+    if (shell.prefTab !== "ai" || conflictPromptLocale === shell.activeLocale) return;
+    const locale = shell.activeLocale;
+    conflictPromptLocale = locale;
+    void invoke<string>("conflict_prompt_default", { locale }).then((text) => {
+      if (conflictPromptLocale === locale) conflictPromptDefault = text ?? "";
+    }).catch(() => {});
+  });
+
+  // A custom prompt of "" means "use the built-in one". The boxes show that
+  // built-in text until the user edits, so Reset is visible and reversible.
+  let mergePromptBox = $state("");
+  let mergePromptEdited = false;
+  let conflictPromptBox = $state("");
+  let conflictPromptEdited = false;
+  $effect(() => {
+    if (!mergePromptEdited) mergePromptBox = shell.settings.aiMergePrompt || aiMergePromptDefault();
+  });
+  $effect(() => {
+    if (!conflictPromptEdited) conflictPromptBox = shell.settings.conflictPrompt || conflictPromptDefault;
+  });
+
+  function aiMergePromptDefault() {
+    return shell.tr("dialog.aiMergePromptBody");
+  }
+
+  function editMergePrompt(value: string) {
+    mergePromptEdited = true;
+    mergePromptBox = value;
+    shell.settings.aiMergePrompt = value;
+  }
+
+  function editConflictPrompt(value: string) {
+    conflictPromptEdited = true;
+    conflictPromptBox = value;
+    shell.settings.conflictPrompt = value;
+  }
+
+  function resetMergePrompt() {
+    mergePromptEdited = false;
+    shell.settings.aiMergePrompt = "";
+    void shell.savePrefs(false);
+  }
+
+  function resetConflictPrompt() {
+    conflictPromptEdited = false;
+    shell.settings.conflictPrompt = "";
+    void shell.savePrefs(false);
+  }
 
   type ToolKind = "diff" | "merge" | "editor";
 
@@ -74,6 +129,35 @@
   onpointercancel={() => (shell.prefSliderDragging = false)}
   onblur={() => (shell.prefSliderDragging = false)}
  />
+
+{#snippet agentSwitch(name: string, disabled: boolean, update: (disabled: boolean) => void)}
+  <label class="cli-toggle">
+    <input type="checkbox" role="switch" aria-label={shell.tr("dialog.agentEnable", { name })} checked={!disabled} onchange={(event) => update(!event.currentTarget.checked)} />
+    <span>{shell.tr(disabled ? "dialog.agentDisabled" : "dialog.agentEnabled")}</span>
+  </label>
+{/snippet}
+
+{#snippet agentLocation(found: string)}
+  <div class="cli-location">
+    <span>{shell.tr(found.endsWith("://") ? "dialog.agentLaunchProtocol" : "dialog.agentLaunchResolvedPath")}</span>
+    <code>{found}</code>
+  </div>
+{/snippet}
+
+{#snippet agentLaunchFields(profile: AgentLaunchOptions, update: (field: keyof AgentLaunchOptions, value: string) => void, desktop = false)}
+  <div class="cli-launch-fields">
+    <label>
+      <span>{shell.tr("dialog.agentLaunchArgs")}</span>
+      <textarea rows="2" value={profile.args ?? ""} spellcheck="false" onchange={(event) => update("args", event.currentTarget.value)}></textarea>
+      <small>{shell.tr(desktop ? "dialog.agentLaunchDesktopArgsHint" : "dialog.agentLaunchArgsHint")}</small>
+    </label>
+    <label>
+      <span>{shell.tr("dialog.agentLaunchEnvironment")}</span>
+      <textarea rows="2" value={profile.env ?? ""} spellcheck="false" onchange={(event) => update("env", event.currentTarget.value)}></textarea>
+      <small>{shell.tr("dialog.agentLaunchEnvironmentHint")}</small>
+    </label>
+  </div>
+{/snippet}
 
 {#snippet navIcon(id: PrefTab)}
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -327,6 +411,10 @@
               <input type="checkbox" bind:checked={shell.settings.showWorktrees} />
               <span class="pref-label">{shell.tr("dialog.showWorktrees")}</span>
             </label>
+            <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="show-branch-status-labels" bind:checked={shell.settings.showBranchStatusLabels} />
+              <span class="pref-label">{shell.tr("dialog.showBranchStatusLabels")}</span>
+            </label>
           </div>
         </section>
       {:else if shell.prefTab === "diff"}
@@ -479,6 +567,49 @@
             </label>
           </div>
         </section>
+
+        <section class="pref-card">
+          <h3 class="pref-card-title">{shell.tr("dialog.prefSecSizeWarning")}</h3>
+          <div class="pref-card-body">
+            <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.sizeWarningTotal")}</span>
+              <span class="pref-control">
+                <input
+                  data-pref="size-warning-total"
+                  type="number"
+                  min="0"
+                  max="102400"
+                  step="1"
+                  value={shell.settings.sizeWarningTotalMb}
+                  onchange={(event) => {
+                    const value = Math.min(102400, Math.max(0, Math.round(event.currentTarget.valueAsNumber || 0)));
+                    shell.settings = { ...shell.settings, sizeWarningTotalMb: value };
+                    event.currentTarget.value = String(value);
+                  }}
+                />
+              </span>
+            </label>
+            <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.sizeWarningFile")}</span>
+              <span class="pref-control">
+                <input
+                  data-pref="size-warning-file"
+                  type="number"
+                  min="0"
+                  max="102400"
+                  step="1"
+                  value={shell.settings.sizeWarningFileMb}
+                  onchange={(event) => {
+                    const value = Math.min(102400, Math.max(0, Math.round(event.currentTarget.valueAsNumber || 0)));
+                    shell.settings = { ...shell.settings, sizeWarningFileMb: value };
+                    event.currentTarget.value = String(value);
+                  }}
+                />
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.sizeWarningHint")}</p>
+          </div>
+        </section>
       {:else if shell.prefTab === "ai"}
         <section class="pref-card">
           <h3 class="pref-card-title">{shell.tr("dialog.prefSecAiGenerate")}</h3>
@@ -506,6 +637,16 @@
               </span>
             </label>
             <label class="pref-row">
+              <span class="pref-label">{shell.tr("dialog.aiReasoningEffort")}</span>
+              <span class="pref-control">
+                <select data-ai-field="reasoningEffort" bind:value={shell.settings.aiReasoningEffort}>
+                  <option value="low">{shell.tr("dialog.aiReasoningLow")}</option>
+                  <option value="medium">{shell.tr("dialog.aiReasoningMedium")}</option>
+                  <option value="high">{shell.tr("dialog.aiReasoningHigh")}</option>
+                </select>
+              </span>
+            </label>
+            <label class="pref-row">
               <span class="pref-label">{shell.tr("dialog.aiMaxChars")}</span>
               <span class="pref-control"><input type="number" bind:value={shell.settings.aiMaxChars} /></span>
             </label>
@@ -517,6 +658,33 @@
               <span class="pref-label">{shell.tr("dialog.promptExtra")}</span>
               <span class="pref-control"><input bind:value={shell.settings.aiPrompt} placeholder={shell.tr("dialog.promptExtra")} /></span>
             </label>
+          </div>
+        </section>
+
+        <section class="pref-card">
+          <h3 class="pref-card-title">{shell.tr("dialog.prefSecAgentPrompts")}</h3>
+          <div class="pref-card-body">
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptHint")}</p>
+            <label class="pref-row agent-prompt-row">
+              <span class="pref-label">{shell.tr("dialog.agentPromptMerge")}</span>
+              <span class="pref-control">
+                <textarea class="agent-prompt" rows="8" spellcheck="false" data-agent-prompt="merge" value={mergePromptBox} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; editMergePrompt(target.value); }}></textarea>
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptMergePlaceholders")}</p>
+            <div class="agent-prompt-actions">
+              <button class="text-button" type="button" data-agent-prompt-reset="merge" onclick={resetMergePrompt}>{shell.tr("dialog.agentPromptReset")}</button>
+            </div>
+            <label class="pref-row agent-prompt-row">
+              <span class="pref-label">{shell.tr("dialog.agentPromptConflict")}</span>
+              <span class="pref-control">
+                <textarea class="agent-prompt" rows="8" spellcheck="false" data-agent-prompt="conflict" value={conflictPromptBox} oninput={(event) => { const target = event.currentTarget; if (!(target instanceof HTMLTextAreaElement)) return; editConflictPrompt(target.value); }}></textarea>
+              </span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentPromptConflictPlaceholders")}</p>
+            <div class="agent-prompt-actions">
+              <button class="text-button" type="button" data-agent-prompt-reset="conflict" onclick={resetConflictPrompt}>{shell.tr("dialog.agentPromptReset")}</button>
+            </div>
           </div>
         </section>
 
@@ -690,6 +858,54 @@
         {@const tools = shell.toolsOf(kind)}
         {@const picked = shell.selectedTool(kind)}
         {@const pickedAt = picked ? tools.findIndex((tool) => tool.id === picked.id) : -1}
+        <section class="pref-card" aria-labelledby="agent-desktops-title">
+          <h3 class="pref-card-title" id="agent-desktops-title">{shell.tr("dialog.agentDesktops")}</h3>
+          <div class="pref-card-body" aria-busy={shell.detectingAgentDesktops}>
+            <div class="cli-list">
+              {#each shell.settings.agentDesktops as app (app.id)}
+                {@const rawFound = shell.settings.agentDesktopFound?.[app.id]}
+                {@const foundPath = rawFound?.startsWith("url:") ? rawFound.slice(4) : rawFound}
+                {@const direct = !!app.path?.trim()}
+                <div class="cli-row" data-agent={app.id}>
+                  <input class="cli-name" value={app.name} placeholder={shell.tr("dialog.agentDesktopName")} aria-label={shell.tr("dialog.agentDesktopName")} onchange={(event) => shell.setAgentDesktopField(app.id, "name", event.currentTarget.value)} />
+                  {#if direct}
+                    <span class="cli-mode">{shell.tr("dialog.agentDesktopDirect")}</span>
+                  {:else}
+                    <input class="cli-command" value={app.url} placeholder={shell.tr("dialog.agentDesktopUrl")} title={app.url} aria-label={shell.tr("dialog.agentDesktopUrl")} onchange={(event) => shell.setAgentDesktopField(app.id, "url", event.currentTarget.value)} />
+                  {/if}
+                  <span class="cli-status" class:found={!!rawFound}>
+                    {shell.tr(shell.settings.agentDesktopFound == null ? "dialog.agentDesktopUnchecked" : rawFound ? "dialog.agentDesktopFound" : "dialog.agentDesktopMissing")}
+                  </span>
+                  {@render agentSwitch(app.name.trim() || app.id, app.disabled ?? false, (value) => shell.setAgentDesktopField(app.id, "disabled", value))}
+                  <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeAgentDesktop(app.id)}>×</button>
+                  {#if foundPath}{@render agentLocation(foundPath)}{/if}
+                  <details class="cli-launch">
+                    <summary>{shell.tr("dialog.agentLaunchOptions")}</summary>
+                    <label>
+                      <span>{shell.tr("dialog.agentDesktopPath")}</span>
+                      <input class="cli-command" value={app.path ?? ""} spellcheck="false" onchange={(event) => shell.setAgentDesktopField(app.id, "path", event.currentTarget.value)} />
+                      <small>{shell.tr("dialog.agentDesktopPathHint")}</small>
+                    </label>
+                    {#if direct}
+                      {@render agentLaunchFields(app, (field, value) => shell.setAgentDesktopField(app.id, field, value), true)}
+                    {/if}
+                  </details>
+                </div>
+              {:else}
+                <p class="empty">{shell.tr("dialog.agentDesktopEmpty")}</p>
+              {/each}
+            </div>
+            <div class="pref-card-actions">
+              <button class="text-button" type="button" onclick={() => shell.addAgentDesktop()}>{shell.tr("dialog.agentDesktopAdd")}</button>
+              <button class="text-button" type="button" onclick={() => void shell.restoreAgentDesktopPresets()}>{shell.tr("dialog.agentDesktopPresets")}</button>
+              <span class="grow"></span>
+              <button class="text-button" type="button" disabled={shell.detectingAgentDesktops} onclick={() => void shell.detectAgentDesktops()}>
+                {shell.tr(shell.detectingAgentDesktops ? "dialog.detectingAgentDesktops" : "dialog.detectAgentDesktops")}
+              </button>
+            </div>
+            <p class="pref-setting-hint">{shell.tr("dialog.agentDesktopHint")}</p>
+          </div>
+        </section>
         <section class="pref-card" aria-labelledby="terminal-clis-title">
           <h3 class="pref-card-title" id="terminal-clis-title">{shell.tr("dialog.terminalClis")}</h3>
           <div class="pref-card-body" aria-busy={shell.detectingTerminalClis}>
@@ -698,11 +914,17 @@
                 {@const foundPath = shell.settings.terminalCliFound?.[cli.id]}
                 <div class="cli-row" data-cli={cli.id}>
                   <input class="cli-name" value={cli.name} placeholder={shell.tr("dialog.terminalCliName")} aria-label={shell.tr("dialog.terminalCliName")} onchange={(event) => shell.setTerminalCliField(cli.id, "name", event.currentTarget.value)} />
-                  <input class="cli-command" value={cli.path} placeholder={shell.tr("dialog.terminalCliCommand")} title={foundPath ?? ""} aria-label={shell.tr("dialog.terminalCliCommand")} onchange={(event) => shell.setTerminalCliField(cli.id, "path", event.currentTarget.value)} />
-                  <span class="cli-status" class:found={!!foundPath} title={foundPath ?? ""}>
+                  <input class="cli-command" value={cli.path} placeholder={shell.tr("dialog.terminalCliCommand")} title={cli.path} aria-label={shell.tr("dialog.terminalCliCommand")} onchange={(event) => shell.setTerminalCliField(cli.id, "path", event.currentTarget.value)} />
+                  <span class="cli-status" class:found={!!foundPath}>
                     {shell.tr(shell.settings.terminalCliFound == null ? "dialog.terminalCliUnchecked" : foundPath ? "dialog.terminalCliFound" : "dialog.terminalCliMissing")}
                   </span>
+                  {@render agentSwitch(cli.name.trim() || cli.id, cli.disabled ?? false, (value) => shell.setTerminalCliField(cli.id, "disabled", value))}
                   <button class="text-button cli-remove" type="button" title={shell.tr("dialog.toolRemove")} aria-label={shell.tr("dialog.toolRemove")} onclick={() => shell.removeTerminalCli(cli.id)}>×</button>
+                  {#if foundPath}{@render agentLocation(foundPath)}{/if}
+                  <details class="cli-launch">
+                    <summary>{shell.tr("dialog.agentLaunchOptions")}</summary>
+                    {@render agentLaunchFields(cli, (field, value) => shell.setTerminalCliField(cli.id, field, value))}
+                  </details>
                 </div>
               {:else}
                 <p class="empty">{shell.tr("dialog.terminalCliEmpty")}</p>
@@ -1025,6 +1247,7 @@
             <p class="empty">{shell.tr("dialog.settingsFile")}</p>
             {#if shell.settingsPath}<p class="empty source-path" title={shell.settingsPath}>{shell.settingsPath}</p>{/if}
             <div class="pref-card-actions">
+              <button class="text-button copy-settings-path" type="button" disabled={!shell.settingsPath} onclick={() => void shell.copyText(shell.settingsPath)}>{shell.tr("menu.copyPath")}</button>
               <button class="text-button export-settings" type="button" onclick={() => void shell.exportSettingsBackup()}>{shell.tr("dialog.exportBackup")}</button>
               <button class="text-button" type="button" onclick={() => void shell.importFork()}>{shell.tr("dialog.importFork")}</button>
               <button class="text-button" type="button" onclick={() => void shell.importForkFile()}>{shell.tr("dialog.importForkFile")}</button>

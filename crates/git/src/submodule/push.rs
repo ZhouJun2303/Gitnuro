@@ -56,7 +56,8 @@ pub(crate) fn check_push(repo: &Path, args: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let mut specs: Vec<String> = positionals.cloned().collect();
-    let mirror = config.boolean(format!("remote.{remote}.mirror")) == Some(true);
+    let mirror = config.boolean(format!("remote.{remote}.mirror")) == Some(true)
+        && !args.iter().any(|arg| arg == "--no-mirror");
     if specs.is_empty() && !mirror {
         if let Some(configured) = config.strings(format!("remote.{remote}.push")) {
             specs.extend(configured.into_iter().map(|value| value.to_string()));

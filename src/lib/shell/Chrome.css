@@ -167,7 +167,8 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, white), var(--accent));
+    /* A solid fill avoids a long first paint in WebView2. */
+    background: var(--accent);
     box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
     transition: width 140ms linear;
   }

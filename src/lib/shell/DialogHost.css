@@ -415,7 +415,7 @@
     color: var(--text-secondary);
   }
 
-.dialog .remote-tabs {
+.dialog :is(.remote-tabs, .agent-tabs) {
     display: flex;
     flex-wrap: wrap;
     gap: 2px;
@@ -424,7 +424,7 @@
     background: var(--field);
   }
 
-.dialog .remote-tabs button {
+.dialog :is(.remote-tabs, .agent-tabs) button {
     min-height: 26px;
     height: auto;
     border: 0;
@@ -436,11 +436,11 @@
     white-space: nowrap;
   }
 
-.dialog .remote-tabs button:hover {
+.dialog :is(.remote-tabs, .agent-tabs) button:hover {
     color: var(--text);
   }
 
-.dialog .remote-tabs button.on {
+.dialog :is(.remote-tabs, .agent-tabs) button.on {
     color: var(--text);
     background: var(--elevated);
     font-weight: 500;
@@ -479,13 +479,146 @@
     max-height: 180px;
   }
 
+.ai-merge-route {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+  }
+
+.ai-merge-route > span {
+    margin-top: 26px;
+  }
+
+.agent-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+.dialog .agent-tabs {
+    align-self: flex-start;
+  }
+
+.agent-options {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: min(150px, 24vh);
+    overflow: auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+  }
+
+.dialog .agent-option {
+    flex: none;
+    min-height: 24px;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+  }
+
+.agent-option:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+
+.agent-option span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+.dialog .ai-merge-prompt-language {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+.dialog .ai-merge-prompt-language select {
+    width: auto;
+    max-width: 100%;
+  }
+
+/* Both agent dialogs show a fixed header and actions with one flexible prompt
+   area, so no section is cut in half when the window is short. */
+.dialog.lg[data-dialog="aiMerge"],
+.dialog.lg[data-dialog="conflictAgent"] {
+    width: min(900px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+  }
+
+.dialog[data-dialog="aiMerge"] form {
+    overflow: hidden;
+  }
+
+.dialog[data-dialog="aiMerge"] form > * {
+    flex: none;
+  }
+
+.agent-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 3px;
+    scrollbar-gutter: stable;
+  }
+
+.dialog .agent-dialog-body,
+.dialog[data-dialog="aiMerge"] form > .agent-dialog-body {
+    flex: 1 1 auto;
+  }
+
+.agent-dialog-body > * {
+    flex: none;
+  }
+
+.agent-prompt-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+.agent-prompt-pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+.dialog .agent-prompt-pages select {
+    width: auto;
+    max-width: 100%;
+  }
+
+.dialog .agent-dialog-body textarea {
+    width: 100%;
+    min-height: 140px;
+    max-height: min(300px, 42vh);
+    resize: vertical;
+  }
+
+.dialog[data-dialog="aiMerge"] .composer-row.actions,
+.conflict-agent > .composer-row.actions {
+    flex: none;
+    flex-wrap: wrap;
+    position: static;
+  }
+
 .workspace-list {
     max-height: min(272px, 46vh);
     overflow: auto;
+    overflow-anchor: none;
     display: flex;
     flex-direction: column;
     gap: 2px;
     flex: none;
+    margin: 0;
     padding: 4px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -493,15 +626,39 @@
 
 .workspace-row {
     display: grid;
-    grid-template-columns: 8px minmax(0, 1fr) auto auto;
+    grid-template-columns: 8px 24px minmax(0, 1fr) auto auto auto;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-height: 34px;
-    padding: 0 4px 0 8px;
+    padding: 0 4px 0 6px;
     border-radius: var(--radius);
   }
 
 .workspace-row.current { background: var(--selection); }
+.workspace-row.dragging { opacity: 0.55; }
+.workspace-row.drop-before { box-shadow: inset 0 2px var(--accent); }
+.workspace-row.drop-after { box-shadow: inset 0 -2px var(--accent); }
+
+.workspace-drag {
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+.workspace-drag::before {
+    content: "";
+    width: 8px;
+    height: 12px;
+    background: radial-gradient(circle, currentColor 1px, transparent 1.3px) 0 0 / 4px 4px;
+  }
+
+.workspace-drag:hover { background: var(--hover); }
+.workspace-row.dragging .workspace-drag { cursor: grabbing; }
 
 .workspace-mark {
     width: 6px;
@@ -513,6 +670,7 @@
 .workspace-row.current .workspace-mark { background: var(--accent); }
 
 .workspace-name-fixed {
+    grid-column: 3;
     min-width: 0;
     height: 28px;
     padding: 0 6px;
@@ -524,6 +682,7 @@
   }
 
 .dialog.workspace .workspace-row input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    min-width: 0;
     height: 28px;
     border-color: transparent;
     background: transparent;
@@ -555,6 +714,19 @@
     height: 28px;
     padding: 0 8px;
     font-size: 12px;
+  }
+
+.workspace-order {
+    display: flex;
+    gap: 2px;
+  }
+
+.workspace-order .text-button {
+    width: 24px;
+    height: 28px;
+    padding: 0;
+    font-size: 15px;
+    line-height: 1;
   }
 
 .workspace-create { margin-top: 4px; }
@@ -718,3 +890,88 @@
     font-style: normal;
 }
 .patch-targets { max-height: 160px; overflow: auto; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+.conflict-agent {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+.conflict-agent > :not(.agent-dialog-body) { flex: none; }
+
+.conflict-agent-label {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 650;
+  }
+
+.conflict-agent-context {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+.conflict-agent-tasks {
+    max-height: 150px;
+    overflow: auto;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+    overflow-anchor: none;
+  }
+
+.conflict-agent-task {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-size: 12px;
+  }
+
+.conflict-agent-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  }
+
+.conflict-agent-kind,
+.conflict-agent-binary {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+
+.conflict-agent textarea {
+    background: var(--field);
+    color: var(--text);
+    border: 1px solid var(--line);
+  }
+
+.conflict-agent-launched {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+    color: var(--text);
+  }
+
+.conflict-agent-brief {
+    overflow-wrap: anywhere;
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 12px;
+  }

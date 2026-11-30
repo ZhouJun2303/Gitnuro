@@ -6,8 +6,11 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cli::{check_name, check_rev, repo_key, run, run_env, run_output, with_read};
-use crate::Error;
+use crate::cli::{check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read};
+use crate::{Error, InProgress};
+
+#[cfg(windows)]
+const LONG_PATHS_CONFIG: &str = "core.longpaths=true";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +24,27 @@ pub struct WorktreeRow {
     pub missing: bool,
     pub locked: Option<String>,
     pub prunable: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutStatus {
+    pub staged: bool,
+    pub modified: bool,
+    pub untracked: bool,
+    pub conflicted: bool,
+    pub progress: Option<InProgress>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum WorktreeIntegration {
+    Same,
+    Merged,
+    CherryPicked,
+    Pending { ahead: u64, behind: u64, picked: u64 },
+    Limited,
+    Shallow,
 }
 
 #[derive(Debug, Copy, Clone, Default, Serialize, Deserialize)]
@@ -137,6 +161,122 @@ pub fn list(repo: &Path) -> Result<Vec<WorktreeRow>, Error> {
         )
     })?;
     Ok(parse_list(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Summarize a checkout without refreshing its on-disk index.
+pub fn checkout_status(path: &Path, common: &Path) -> Result<CheckoutStatus, Error> {
+    let checkout = crate::open_repo(path)?;
+    if !checkout.workdir().is_some_and(|root| same_path(root, path))
+        || !same_path(checkout.common_dir(), common)
+    {
+        return Err(Error::Git(format!("Invalid worktree checkout: {}", path.display())));
+    }
+    let bytes = with_read(|| checkout_changes(path))?;
+    let mut status = CheckoutStatus {
+        progress: crate::model::in_progress_in(checkout.git_dir())?,
+        ..Default::default()
+    };
+    for record in bytes.split(|byte| *byte == 0) {
+        match record.get(..2) {
+            Some(b"??") => status.untracked = true,
+            Some(b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU") => {
+                status.conflicted = true;
+            }
+            Some([index, worktree]) => {
+                status.staged |= *index != b' ';
+                status.modified |= *worktree != b' ';
+            }
+            _ => {}
+        }
+    }
+    Ok(status)
+}
+
+fn has_uncommitted_changes(path: &Path) -> Result<bool, Error> {
+    Ok(!checkout_changes(path)?.is_empty())
+}
+
+fn checkout_changes(path: &Path) -> Result<Vec<u8>, Error> {
+    Ok(run_env(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+            "--no-renames",
+        ],
+        &[("GIT_OPTIONAL_LOCKS", "0")],
+    )?.stdout)
+}
+
+// Computing patch IDs can read the contents of every divergent commit on both sides.
+const PATCH_COMPARISON_LIMIT: u64 = 256;
+
+pub fn integration(repo: &Path, base: &str, head: &str) -> Result<WorktreeIntegration, Error> {
+    use WorktreeIntegration::*;
+
+    for id in [base, head] {
+        if !matches!(id.len(), 40 | 64) || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Error::Rev(id.into()));
+        }
+    }
+    if base == head {
+        return Ok(Same);
+    }
+    let range = format!("{base}...{head}");
+    let limit = format!("--max-count={}", PATCH_COMPARISON_LIMIT + 1);
+    with_read(|| {
+        let counts = revision_counts(repo, &["rev-list", "--left-right", "--count", &limit, &range, "--"])?;
+        let [behind, ahead] = counts.as_slice() else { return Err(invalid_revision_counts()) };
+        let (behind, ahead) = (*behind, *ahead);
+        if behind + ahead > PATCH_COMPARISON_LIMIT {
+            let output = run_graph(repo, &["merge-base", "--is-ancestor", head, base], None)?;
+            return match output.status.code() {
+                Some(0) => Ok(Merged),
+                Some(1) => Ok(Limited),
+                _ => Err(Error::Git(String::from_utf8_lossy(&output.stderr).trim().into())),
+            };
+        }
+        if ahead == 0 {
+            return Ok(Merged);
+        }
+        if crate::open_repo(repo)?.is_shallow() {
+            return Ok(Shallow);
+        }
+        if behind == 0 {
+            return Ok(Pending { ahead, behind, picked: 0 });
+        }
+        // Keep merge commits in the walk. A patch match against a non-merge commit
+        // cannot account for an unmerged merge commit.
+        let counts = revision_counts(repo, &[
+            "rev-list", "--right-only", "--cherry-mark", "--count", &range, "--",
+        ])?;
+        let [remaining, picked] = counts.as_slice() else { return Err(invalid_revision_counts()) };
+        if remaining + picked != ahead {
+            return Err(invalid_revision_counts());
+        }
+        if *remaining == 0 {
+            Ok(CherryPicked)
+        } else {
+            Ok(Pending { ahead: *remaining, behind, picked: *picked })
+        }
+    })
+}
+
+fn revision_counts(repo: &Path, args: &[&str]) -> Result<Vec<u64>, Error> {
+    let output = run_graph(repo, args, None)?;
+    if !output.status.success() {
+        return Err(Error::Git(String::from_utf8_lossy(&output.stderr).trim().into()));
+    }
+    String::from_utf8_lossy(&output.stdout).split_whitespace()
+        .map(|count| count.parse().map_err(|_| invalid_revision_counts()))
+        .collect()
+}
+
+fn invalid_revision_counts() -> Error {
+    Error::Git("Invalid Git revision counts".into())
 }
 
 pub(crate) fn detached_heads(repo: &Path) -> Result<Vec<String>, Error> {
@@ -263,18 +403,7 @@ pub(crate) fn validate_merge(
             "Finish the Git operation in the source worktree first / 请先结束源工作树中正在进行的 Git 操作".into(),
         ));
     }
-    let changes = run_env(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ],
-        &[("GIT_OPTIONAL_LOCKS", "0")],
-    )?;
-    if !changes.stdout.is_empty() {
+    if has_uncommitted_changes(root)? {
         return Err(Error::Git(
             "Commit the source worktree changes before merging / 请先提交源工作树的改动，再合并".into(),
         ));
@@ -393,6 +522,11 @@ fn removal_details(
             run_env(
                 root,
                 &[
+                    // Review the same long paths that worktree remove can delete.
+                    #[cfg(windows)]
+                    "-c",
+                    #[cfg(windows)]
+                    LONG_PATHS_CONFIG,
                     "status",
                     "--porcelain=v1",
                     "-z",
@@ -576,7 +710,15 @@ pub(crate) fn remove(
     }) {
         return Err(Error::Git("The branch is checked out in another worktree. Clear the branch deletion checkbox to proceed. / 分支已在其他工作树检出，请取消勾选同时删除分支。".into()));
     }
-    let mut args = vec!["worktree", "remove"];
+    // Git can unregister the worktree even when recursive deletion hits a long path.
+    let mut args = vec![
+        #[cfg(windows)]
+        "-c",
+        #[cfg(windows)]
+        LONG_PATHS_CONFIG,
+        "worktree",
+        "remove",
+    ];
     if force {
         args.push("--force");
     }

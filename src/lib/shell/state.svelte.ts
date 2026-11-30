@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
+import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
 import { clipboardRemote, cloneTarget, cloneUrl, remoteFromText, remoteNameFromUrl, repoNameFromUrl, safeFolderName } from "../clonePath";
 import { featuresPageUrl } from "../featuresPage";
@@ -17,7 +17,8 @@ import { broadcastLocale, onLocaleChange } from "../i18n/sync";
 import { confirmAppearance, isAppearance, onAppearanceChange, pendingAppearance, rememberAppearance, resolveAppearance, type Appearance } from "../appearance";
 import { commitTypesOf, isBuiltinCommitType, isCommentary, isCommitType, joinSubject, splitSubject, subjectFitsConvention, typeMessageKey, type CommitType } from "./commitMessage";
 import { configureShortcuts, shortcut, shortcutLabel, typing } from "../keys";
-import { branchGroup, changedRanges, commitGraph, commitHaystacks, commitHitIndexes, foldedMerges, formatWhen, gravatarUrl, hitContains, laneColors, laneCommits, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type GraphCell, type SplitRow } from "../view";
+import { branchGroup, changedRanges, commitHaystacks, commitHitIndexes, formatWhen, gravatarUrl, hitContains, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type SplitRow } from "../view";
+import { CommitGraph, expandedHistory, foldHistory, graphParents, mergeCollapsed, sameGraphPrefix, type MergeCollapse } from "../commitGraph";
 import {
     badge,
     type AppInfo,
@@ -37,10 +38,12 @@ import {
     type Settings,
     type StatusFile,
     type StatusSnapshot,
+    type StagedFileSize,
     type SubmoduleRemoteRow,
     type Suggestion,
     type GitRuntime,
     type RepoScan,
+    type AgentDesktop,
     type TerminalCli,
     type ToolRecord,
     type UpdateNotice,
@@ -51,14 +54,15 @@ import {
     workspaceTabWidth,
     moveWorkspacePath,
   } from "../status";
-import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
+import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
-import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, toggleFold, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, laneTone, activeLaneColor, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
-import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, takeMergeSide, toggleMergeSide, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, pickHunk, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry } from "./types";
+import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import type { MergeDocument } from "./mergeLayout";
+import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
-import { mergeWatchNote, planStatusRefresh, sameFingerprint, type StatusProbe, type WatchNote } from "./status-plan";
+import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
 import { enqueueStage, projectStages, stageActions, type PendingStage } from "./staging";
 import { areasFor, patchActions, repositoryKey, type RefreshArea } from "../operation-policy";
 import { beginWorktree, finishWorktreeMutation, type WorktreeDialogState, type WorktreeHistory } from "./worktrees";
@@ -71,26 +75,39 @@ import { sceneById } from "../lab/scenes";
 
 const initialErrors = readErrorLog();
 
-function withoutTerminalCli(found: Record<string, string> | null, id: string) {
+function withoutFound(found: Record<string, string> | null, id: string) {
   if (!found || !(id in found)) return found;
   const next = { ...found };
   delete next[id];
   return next;
 }
 
+function cliTarget(cli: TerminalCli) {
+  return cli.path.trim() || cli.name.trim();
+}
+
+function desktopTarget(app: AgentDesktop) {
+  const path = app.path?.trim();
+  return path ? `file:${path}` : `url:${app.url.trim()}`;
+}
+
+function currentDetection<T extends { id: string }>(
+  found: Record<string, string>, scanned: T[], current: T[], target: (item: T) => string,
+) {
+  const scannedTargets = new Map(scanned.map((item) => [item.id, target(item)]));
+  return Object.fromEntries(current.filter((item) => scannedTargets.get(item.id) === target(item) && found[item.id])
+    .map((item) => [item.id, found[item.id]]));
+}
+
+/** Compare staged size keys across platforms without folding case-sensitive paths together. */
+function commitSizePath(path: string) {
+  return path.replace(/[\\/]+$/, "").replaceAll("\\", "/");
+}
+
 /** Ids below this belong only to error rows. Notices use small negatives (-101…-106). */
 const ERROR_ENTRY_ID = -1_000_000;
 
-/** Histories up to this length are drawn in one pass. Longer ones continue across frames. */
-const GRAPH_SYNC_LIMIT = 1500;
-
-/** Folded merges decide how many parents each lane follows, so a resumed graph needs the same set. */
-function sameNames(left: Set<string>, right: Set<string>) {
-  if (left === right) return true;
-  if (left.size !== right.size) return false;
-  for (const name of left) if (!right.has(name)) return false;
-  return true;
-}
+const GRAPH_INITIAL_ROWS = 256;
 
 function standaloneView(): "" | "history" | "blob" | "merge" {
   if (typeof window === "undefined") return "";
@@ -139,6 +156,7 @@ function sameCommitRow(left: CommitRow, right: CommitRow): boolean {
     left.email === right.email &&
     left.unpushed === right.unpushed &&
     left.remoteOnly === right.remoteOnly &&
+    left.remoteMarksPending === right.remoteMarksPending &&
     sameStrings(left.parents, right.parents) &&
     sameStrings(left.refs, right.refs)
   );
@@ -339,7 +357,10 @@ export class ShellState {
     aiLanguage: "zh",
     aiMaxChars: 12000,
     aiPrompt: "",
+    aiMergePrompt: "",
+    conflictPrompt: "",
     aiPromptStyle: "short",
+    aiReasoningEffort: "medium",
     aiTemperature: 0,
     logDirectory: "",
     recent: [],
@@ -387,6 +408,8 @@ export class ShellState {
     shellArgs: "",
     terminalClis: [],
     terminalCliFound: null,
+    agentDesktops: [],
+    agentDesktopFound: null,
     diffToolName: "",
     diffToolPath: "",
     diffToolArgs: "",
@@ -419,6 +442,7 @@ export class ShellState {
     diffContext: 3,
     statusInterval: 0,
     showWorktrees: true,
+    showBranchStatusLabels: false,
     maxCommits: 500,
     rebaseUpdateRefs: false,
     applyStashDelete: false,
@@ -433,6 +457,8 @@ export class ShellState {
     onboarding: "seen",
     recoveryNotice: "",
     showConflictPreview: false,
+    sizeWarningTotalMb: 10,
+    sizeWarningFileMb: 5,
   };
 
 
@@ -844,10 +870,20 @@ export class ShellState {
 
   /** The remote dialog edits an existing remote's URL instead of adding one. */
   remoteEdit = $state(false);
+  refspecsBefore = $state.raw<import("./types").RemoteRefspecs | null>(null);
+  patchFile = $state("");
+  patchCommit = $state(false);
+  pushRefsKind = $state<import("./types").PushRefsKind>("branches");
+  pushRefsSelected = $state.raw(new Set<string>());
+  pushRefsQuery = $state("");
+  pushRefsUpstream = $state(false);
   repoInfoPath = $state("");
 
 
   mergeInto = $state("");
+
+
+  aiMerge = $state<AiMergeState | null>(null);
 
 
   mergeSummary = $state("");
@@ -897,6 +933,7 @@ export class ShellState {
 
 
   pushTo = $state("");
+  pushCustom = $state<string | null>(null);
 
 
   cloneRoot = $state("");
@@ -1008,9 +1045,11 @@ export class ShellState {
   restoreHistoryFilter(path: string) {
     let allBranches = false;
     let branches: string[] = [];
+    let collapseAllMerges = false;
     try {
       const raw = localStorage.getItem(this.historyFilterKey(path));
       const saved = raw ? JSON.parse(raw) : null;
+      collapseAllMerges = saved?.collapseAllMerges === true;
       if (saved && typeof saved.allBranches === "boolean" && Array.isArray(saved.branches)
         && saved.branches.every((name: unknown) => typeof name === "string")) {
         allBranches = saved.allBranches;
@@ -1020,6 +1059,9 @@ export class ShellState {
     this.allBranches = allBranches;
     this.graphBranches = branches;
     this.graphSolo = null;
+    if (this.mergeCollapse.all !== collapseAllMerges) {
+      this.mergeCollapse = collapseAllMerges ? { all: true, toggled: new Set() } : expandedHistory;
+    }
   }
 
   rememberHistoryFilter() {
@@ -1027,7 +1069,7 @@ export class ShellState {
     if (!path || this.mode !== "live") return;
     const key = this.historyFilterKey(path);
     const branches = this.allBranches ? [] : this.graphBranches.length ? this.graphBranches : this.graphSolo ? [this.graphSolo] : [];
-    const value = JSON.stringify({ allBranches: this.allBranches, branches });
+    const value = JSON.stringify({ allBranches: this.allBranches, branches, collapseAllMerges: this.mergeCollapse.all });
     const stored = `${key}\n${value}`;
     if (stored === this.storedHistoryFilter) return;
     try {
@@ -1085,28 +1127,8 @@ export class ShellState {
   patchSplits = new Map<string, { lines: DiffLine[]; rows: SplitRow[]; columns: { left: number; right: number }; whitespace: boolean; marks: boolean }>();
 
 
-  /** Plain cache. The row arrays stay off `$state` so a long graph is not deeply proxied. */
-  graphItems: CommitRow[] | null = null;
-
-
-  graphRows: GraphCell[][] = [];
-
-
-  graphWidth = 1;
-
-
-  graphColumns: Array<string | null> = [];
-
-
-  /** Rows actually laid out; `graphItems` may already hold newer commits. */
-  graphCount = 0;
-
-
-  graphStraight: Set<string> | null = null;
-
-
-  /** Plain counter: the graph effect must not read the signal it writes. */
-  graphEpoch = 0;
+  /** The graph owns plain rows so pagination can append without copying or proxying them. */
+  private historyGraphCache: { items: CommitRow[]; collapse: MergeCollapse; sparse: boolean; graph: CommitGraph } | null = null;
 
 
   graphVersion = $state(0);
@@ -1165,7 +1187,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.0.20");
+  appVersion = $state("2.0.21");
 
   appInfo = $state<AppInfo | null>(null);
 
@@ -1273,7 +1295,7 @@ export class ShellState {
   pendingCheckout = $state("");
 
 
-  expandedMerges = $state<string[]>([]);
+  mergeCollapse = $state.raw<MergeCollapse>(expandedHistory);
 
 
   contentHits = $state<{ id: string; shortId: string; summary: string }[] | null>(null);
@@ -1337,7 +1359,7 @@ export class ShellState {
   mergeResult = $state("");
 
 
-  mergePieces = $state<MergePiece[]>([]);
+  mergeDocument = $state.raw<MergeDocument | null>(null);
 
 
   textMerge = $state(false);
@@ -1349,9 +1371,6 @@ export class ShellState {
 
 
   mergeFile = $state("");
-  mergeSource = $state.raw<MergePiece[]>([]);
-  /** Complete base content is kept separately so it is never duplicated into every conflict hunk. */
-  mergeBase = $state.raw<MergePiece[]>([]);
   mergeVersion = $state("");
   mergeDraftSaved = $state(false);
   /** Files resolved during the current workbench session, including lab sessions where Git is not mutated. */
@@ -1366,6 +1385,7 @@ export class ShellState {
   mergeLoading = $state(false);
   mergeApplying = $state(false);
   mergeGeneration = 0;
+  commitMergeEdit?: () => void;
 
 
   mergeLeft = $state("");
@@ -1681,6 +1701,56 @@ export class ShellState {
   unstaged = $derived<Row[]>(this.mode === "live" ? this.unstagedFiles.map(this.toRow.bind(this)) : sampleUnstaged.map(this.sampleRow.bind(this)));
 
 
+  /** Index sizes of the staged paths. Filled after a short delay so status stays fast. */
+  stagedSizes = $state.raw<{ repo: string; key: string; bytes: Record<string, number> } | null>(null);
+  stagedSizeFailed = $state(false);
+  private stagedSizeGen = 0;
+
+  /** Staged content that the next commit will contain. Missing paths count as zero. */
+  stagedSizeKey = $derived(
+    this.staged
+      .filter((row) => row.letter !== "D")
+      .map((row) => commitSizePath(row.path))
+      .join("\0"),
+  );
+
+  stagedSizeReport = $derived.by(() => {
+    const rows = this.staged;
+    if (rows.length === 0) return null;
+    const entries: Array<{ path: string; bytes: number }> = [];
+    if (this.mode === "sample") {
+      for (const row of rows) {
+        if (row.letter === "D") continue;
+        entries.push({ path: row.path, bytes: sampleStagedSizes[row.path] ?? 0 });
+      }
+    } else {
+      if (!this.stagedSizeKey) return { entries, totalBytes: 0 };
+      const record = this.stagedSizes;
+      if (!record || record.repo !== this.repoPath() || record.key !== this.stagedSizeKey) return null;
+      for (const row of rows) {
+        if (row.letter === "D") continue;
+        entries.push({ path: row.path, bytes: record.bytes[commitSizePath(row.path)] ?? 0 });
+      }
+    }
+    return { entries, totalBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0) };
+  });
+
+  stagedSizeLimits = $derived({
+    totalBytes: Math.max(0, Number(this.settings.sizeWarningTotalMb) || 0) * 1024 * 1024,
+    fileBytes: Math.max(0, Number(this.settings.sizeWarningFileMb) || 0) * 1024 * 1024,
+  });
+
+  /** Null means the commit size is within the configured warning limits. */
+  stagedSizeWarning = $derived.by(() => {
+    const report = this.stagedSizeReport;
+    if (!report) return null;
+    const limits = this.stagedSizeLimits;
+    const files = limits.fileBytes > 0 ? report.entries.filter((entry) => entry.bytes > limits.fileBytes) : [];
+    const overTotal = limits.totalBytes > 0 && report.totalBytes > limits.totalBytes;
+    return overTotal || files.length > 0 ? { report, limits, overTotal, files } : null;
+  });
+
+
   branchLabel = $derived(
     this.mode === "sample" ? "main" : (this.snapshot?.branch ?? (this.mode === "loading" ? "…" : "HEAD")),
   );
@@ -1804,7 +1874,7 @@ export class ShellState {
   writeBlocked = $derived(this.switching || this.mode !== "live");
   commitPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "commit_changes" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   flowPending = $derived(this.writeBlocked || this.operationTasks.some((task) => !taskDone(task) && ["merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "abort", "continue", "skip", "bisect"].includes(task.action) && this.jobKey(task.path) === this.jobKey(this.repoPath())));
-  aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
+  aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message"));
 
   pendingPaths = $derived.by(() => {
     const exact = new Set<string>();
@@ -1846,6 +1916,7 @@ export class ShellState {
   taskLabel(action: string) {
     const labels: Record<string, string> = {
       createBranch: "menu.createBranch", deleteBranch: "dialog.deleteBranch", renameBranch: "menu.rename", setUpstream: "chrome.repoSettings",
+      pushRefs: "chrome.push", importPatch: "menu.importPatch", setRemoteRefspecs: "menu.editRefspecs",
       tag: "menu.createTag", deleteTag: "menu.delete", deleteRemoteTag: "menu.deleteRemoteTag", deleteRemoteBranch: "menu.deleteRemote",
       addRemote: "chrome.remotes", removeRemote: "menu.remove", setRemoteUrl: "chrome.remotes",
       stash: "chrome.stash", stashPaths: "chrome.stash", stashRename: "menu.renameStash", stashPatch: "menu.stashPatch",
@@ -1865,7 +1936,7 @@ export class ShellState {
       remove_index_lock: "menu.delete", remove_stale_lock: "menu.delete", write_ssh_config: "chrome.sshConfig", read_ssh_config: "chrome.sshConfig",
       commit_changes: "chrome.commit", stage_path: "chrome.stagePending", stage_all: "chrome.stagePending",
       unstage_path: "chrome.unstagePending", unstage_all: "chrome.unstagePending",
-      suggest_commit_message: "chrome.reading", review_branch: "menu.review",
+      suggest_commit_message: "chrome.suggestGenerating", review_branch: "menu.review",
       browser_login: "dialog.accountsBrowserWait", test_account: "dialog.accountsTesting", sync_accounts: "dialog.accountsSync",
       scan_repositories: "chrome.reading", repository_inspection: "menu.repoInfo", launch_tool: "menu.externalDiff",
       check_for_update: "chrome.checkUpdate", download_update: "dialog.update", download_font: "dialog.fontDownloading",
@@ -2159,15 +2230,11 @@ export class ShellState {
   ]);
 
 
-  sampleFold = $derived(foldedMerges(this.sampleRows, this.expandedMerges));
-
-
-  sampleGraph = $derived(commitGraph(laneCommits(this.sampleRows, this.sampleFold.straight)));
+  sampleFold = $derived(foldHistory(this.sampleRows, this.mergeCollapse));
 
 
   sampleShown = $derived.by(() => {
-    const hidden = this.sampleFold.hidden;
-    const open = hidden.size === 0 ? this.sampleRows : this.sampleRows.filter((row) => !hidden.has(row.id));
+    const open = this.sampleFold.rows;
     const query = this.sideView === "search" ? this.commitSearch.trim().toLowerCase() : "";
     if (!query) return open;
     const rows = this.commitSearchScope === "branch" ? open.filter((row) => row.badges.includes("main")) : open;
@@ -2180,7 +2247,12 @@ export class ShellState {
   });
 
 
-  sampleShownGraph = $derived(commitGraph(laneCommits(this.sampleShown, this.sampleFold.straight)));
+  sampleShownGraph = $derived.by(() => {
+    const items = this.sampleShown;
+    const graph = new CommitGraph();
+    graph.extend(items, items.length, graphParents(items, this.mergeCollapse, this.sideView === "search"));
+    return graph;
+  });
 
 
   sampleTree = $derived([...new Set(commits.flatMap((commit) => commit.files.map((file) => file.path)))]);
@@ -2404,25 +2476,30 @@ export class ShellState {
   shownCommits = $derived(this.commitsLive);
 
 
-  liveFold = $derived(foldedMerges(this.commitsLive, this.expandedMerges));
+  liveFold = $derived(foldHistory(this.commitsLive, this.mergeCollapse));
 
 
   historyItems = $derived.by(() => {
+    const rows = this.liveFold.rows;
     const stashes = this.refs?.stashes ?? [];
-    const hidden = this.liveFold.hidden;
-    let rows = hidden.size === 0 ? this.shownCommits : this.shownCommits.filter((row) => !hidden.has(row.id));
-    if (stashes.length === 0 && hidden.size === 0) return rows;
-    if (stashes.length > 0) {
-      rows = rows.slice();
-      for (const stash of stashes) {
-        const parent = stash.parent;
-        if (!parent) continue;
-        const extra: CommitRow = { id: stash.id || stash.name, shortId: stash.name, summary: stash.summary, author: "", when: "", parents: [parent], refs: ["stash"], lane: 0, at: 0, email: "", unpushed: true };
-        const at = rows.findIndex((row) => row.id === parent || row.id.startsWith(parent));
-        if (at >= 0) rows.splice(at, 0, extra);
-      }
+    if (stashes.length === 0 || rows.length === 0) return rows;
+    const byParent = new Map<string, CommitRow[]>();
+    const idLength = rows[0].id.length;
+    for (const stash of stashes) {
+      const sha = stash.parent;
+      const parent = sha && (sha.length < idLength ? rows.find((row) => row.id.startsWith(sha))?.id : sha);
+      if (!parent) continue;
+      const siblings = byParent.get(parent) ?? [];
+      siblings.push({ id: stash.id || stash.name, shortId: stash.name, summary: stash.summary, author: "", when: "", parents: [parent], refs: ["stash"], lane: 0, at: 0, email: "", unpushed: true });
+      byParent.set(parent, siblings);
     }
-    return rows;
+    const visible: CommitRow[] = [];
+    for (const row of rows) {
+      const siblings = byParent.get(row.id);
+      if (siblings) for (const stash of siblings) visible.push(stash);
+      visible.push(row);
+    }
+    return visible;
   });
 
 
@@ -2531,14 +2608,21 @@ export class ShellState {
   shownDiffLines = $derived(numberedDiff(this.diffLines));
 
 
+  historyGraphSparse = $derived(Boolean(this.historyFilter || this.worktreeHistory?.base || (this.sideView === "search" && this.commitSearch.trim())));
+
+
   liveGraph = $derived.by(() => {
     const items = this.historyItems;
-    if (items.length > GRAPH_SYNC_LIMIT && this.graphVersion > 0 && this.graphItems === items) {
-      return { rows: this.graphRows, width: this.graphWidth, columns: this.graphColumns };
-    }
-    const limit = items.length > GRAPH_SYNC_LIMIT ? Math.min(items.length, 400) : items.length;
-    const built = commitGraph(laneCommits(items, this.liveFold.straight), undefined, limit);
-    return { rows: built.rows, width: built.width, columns: built.columns };
+    const collapse = this.mergeCollapse;
+    const sparse = this.historyGraphSparse;
+    const previous = this.historyGraphCache;
+    const reuse = previous && previous.collapse === collapse && previous.sparse === sparse
+      && (previous.items === items || (!sparse && sameGraphPrefix(previous.items, items, previous.graph.rows.length)));
+    const graph = reuse ? previous.graph : new CommitGraph();
+    const parents = graphParents(items, collapse, sparse);
+    graph.extend(items, Math.min(GRAPH_INITIAL_ROWS, items.length), parents);
+    this.historyGraphCache = { items, collapse, sparse, graph };
+    return { items, graph, parents };
   });
 
 
@@ -2789,7 +2873,7 @@ export class ShellState {
         ...(this.refs?.tags ?? []).map((tag) => ({
           label: tag.name,
           group: this.tr("chrome.groupTag"),
-          run: () => void this.mutate({ action: "checkout", name: tag.name }),
+          run: () => void this.mutate({ action: "checkout", name: `refs/tags/${tag.name}` }),
         })),
         ...(this.refs?.remotes ?? []).map((remote) => ({
           label: remote.name,
@@ -3286,8 +3370,10 @@ export class ShellState {
       const runtime = await invoke<GitRuntime>("git_runtime").catch(() => null);
       if (runtime) this.gitRuntime = runtime;
       if (!isAppearance(params.get("theme"))) this.restoreAppearance(settings.theme);
-      await applyLabScene(this, item);
       const locale = params.get("locale");
+      if (item.dialog === "remote") this.settings.accounts = accounts;
+      if (locale === "en" || locale === "zh") this.settings.locale = locale;
+      await applyLabScene(this, item);
       if (locale === "en" || locale === "zh") this.settings.locale = locale;
       this.labSceneId = item.id;
     } catch (error) {
@@ -3402,9 +3488,17 @@ export class ShellState {
 
 
 
+  rawError(error: unknown) {
+    return (error instanceof Error ? error.message : String(error)).trim();
+  }
+
   message(error: unknown) {
     if (isReadSuperseded(error)) return "";
-    const raw = (error instanceof Error ? error.message : String(error)).trim();
+    const raw = this.rawError(error);
+    if (raw === "agent-launch-environment") return this.tr("dialog.agentLaunchBadEnvironment");
+    if (raw.startsWith("agent-launch-variable:")) {
+      return this.tr("dialog.agentLaunchMissingVariable", { name: raw.slice("agent-launch-variable:".length) });
+    }
     const coded = /^awegit:([a-z]+):(.*)$/i.exec(raw);
     if (coded) {
       const code = (coded[1] ?? "").toLowerCase();
@@ -3415,7 +3509,10 @@ export class ShellState {
     }
     if (/^could not start git/i.test(raw)) return this.tr("chrome.gitMissing");
     const open = /^could not open repository at (.+)$/i.exec(raw);
-    if (open) return this.tr("dialog.errorOpenRepo", { path: open[1] ?? "" });
+    if (open) {
+      const path = (open[1] ?? "").replace(/: missing$/i, "").trim();
+      return this.tr("dialog.errorOpenRepo", { path });
+    }
     if (/^not a git repository/i.test(raw)) return this.tr("dialog.errorNotRepo");
     return raw;
   }
@@ -3470,6 +3567,7 @@ export class ShellState {
       this.statusObservedRevision = 0;
       this.watchQueued = null;
       this.watchRevision = 0;
+      this.watchPaths = null;
     }
     if (!partialUpdate) {
       this.statusRevision = revision;
@@ -3545,6 +3643,23 @@ export class ShellState {
 
   async loadDiff(loadLarge = false) {
     return loadDiff(this, loadLarge);
+  }
+
+  /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
+  async loadStagedSizes(gen: number, repo: string, files: string[], key: string) {
+    try {
+      const rows = await invoke<StagedFileSize[]>("staged_sizes", { path: repo, files });
+      if (gen !== this.stagedSizeGen) return;
+      const bytes: Record<string, number> = {};
+      for (const row of rows) bytes[commitSizePath(row.path)] = row.bytes;
+      this.stagedSizes = { repo, key, bytes };
+      this.stagedSizeFailed = false;
+    } catch {
+      if (gen === this.stagedSizeGen) {
+        this.stagedSizes = null;
+        this.stagedSizeFailed = true;
+      }
+    }
   }
 
   setDiffContext(value: number) {
@@ -3629,8 +3744,10 @@ export class ShellState {
     // An unversioned event cannot be proved covered by a later snapshot.
     this.watchRevision = this.watchQueued === null ? revision :
       this.watchRevision > 0 && revision > 0 ? Math.max(this.watchRevision, revision) : 0;
-    this.watchPaths = this.watchQueued === null ? paths : this.watchPaths && paths ? [...new Set([...this.watchPaths, ...paths])] : null;
-    if (scope === "full" || (this.watchPaths?.length ?? 0) > 512) this.watchPaths = null;
+    this.watchPaths = scope === "status" && paths?.length && paths.length <= STATUS_PATH_LIMIT
+      ? (this.watchQueued === null ? paths : this.watchPaths && [...new Set([...this.watchPaths, ...paths])])
+      : null;
+    if ((this.watchPaths?.length ?? 0) > STATUS_PATH_LIMIT) this.watchPaths = null;
     if (this.watchQueued !== "full") this.watchQueued = scope;
   }
 
@@ -3650,8 +3767,10 @@ export class ShellState {
   async refresh(scope: "status" | "full" = "full", silent = false, paths: string[] | null = null) {
     const path = this.repoPath();
     if (!this.backend() || !path) return;
+    const files = scope === "status" && paths?.length && paths.length <= STATUS_PATH_LIMIT && this.snapshot
+      ? paths : null;
     if (this.writing || this.repoStagePending || this.backgroundFetch.has(this.jobKey(path))) {
-      this.queueWatch(scope, 0, paths); return;
+      this.queueWatch(scope, 0, files); return;
     }
     if (this.refreshing) {
       const queued = this.refreshQueued;
@@ -3662,33 +3781,47 @@ export class ShellState {
     }
     this.refreshing = true;
     const openGen = this.openGen, statusGen = this.statusGen;
+    const stillCurrent = () => openGen === this.openGen && statusGen === this.statusGen && this.viewing(path);
+    const selected = this.selectedPath;
+    const affectsSelection = () => files?.some((file) => file === selected || selected?.startsWith(file + "/"));
     // The open conflict read is the merge panel body. Cancelling it leaves the
     // headers up and the center on "no changes": the failure is "Preview superseded",
     // and message() turns that into an empty string.
     // A status scan must not cancel history that is already loading for this repository.
     const keep = scope === "status" ? [...HISTORY_READS] : [];
+    if (files && !affectsSelection()) keep.push("file_diff", "file_preview");
     if (this.textMerge) keep.push("conflict_view", "conflict_sides");
     invalidateReads(path, keep);
     try {
-      const gen = this.statusGen;
-      const value = await invoke<StatusSnapshot>(paths?.length ? "workspace_status_paths" : "workspace_status", paths?.length ? { path, files: paths } : { path });
-      if (openGen === this.openGen && gen === this.statusGen && this.viewing(path)) {
+      let value: StatusSnapshot;
+      if (files) {
+        try {
+          value = await invoke<StatusSnapshot>("workspace_status_paths", { path, files });
+        } catch {
+          if (!stillCurrent()) return;
+          value = await invoke<StatusSnapshot>("workspace_status", { path });
+        }
+      } else {
+        value = await invoke<StatusSnapshot>("workspace_status", { path });
+      }
+      if (stillCurrent()) {
         this.applySnapshot(value);
         if (scope === "full") this.scheduleAuxiliary(["refs", "history", "flow"]);
-        if (this.viewing(path) && (!paths || !this.selectedPath || paths.some((file) => file === this.selectedPath || this.selectedPath?.startsWith(`${file}/`)))) void this.loadDiff();
+        if (!value.statusPaths || selected !== this.selectedPath || affectsSelection()) void this.loadDiff();
       }
     } catch (error) {
       if (openGen === this.openGen && statusGen === this.statusGen && this.viewing(path)) {
+        const named = this.missingRepoPath(this.rawError(error));
         const text = this.message(error);
         this.actionError = text;
-        if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
+        if (named) await this.dropMissingRepo(path, text, named);
       }
     } finally {
       this.refreshing = false;
       const next = this.refreshQueued;
       this.refreshQueued = null;
       if (next && this.viewing(next.path)) await this.refresh(next.scope, silent);
-      else if (this.viewing(path)) this.replayWatch();
+      else this.replayWatch();
     }
   }
 
@@ -3795,7 +3928,9 @@ export class ShellState {
       const delayedHistory = this.auxiliaryDeferHistory;
       this.auxiliaryDeferHistory = false;
       if (openGen !== this.openGen || !this.viewing(path)) return;
-      const history = changed.has("history") || (changed.has("refs") && (!this.allBranches || !!this.graphBranches?.length));
+      const scopedHistory = !!(this.graphSolo || this.graphBranches?.length || this.historyFilter
+        || (this.sideView === "search" && this.commitSearch.trim()));
+      const history = changed.has("history") || (changed.has("refs") && (scopedHistory || delayedHistory && !this.allBranches));
       const historyVisible = this.section === "history" || this.standalone === "history";
       const loadHistory = history && !(delayedHistory && !historyVisible);
       if (history && !loadHistory) this.historyRefreshPending = true;
@@ -3849,11 +3984,22 @@ export class ShellState {
       case "pullRef":
         return { title: `${this.tr("chrome.pull")} ${remote}/${text("branch")}`, command: this.gitLine(["pull", "--no-autostash", request.rebase ? "--rebase" : "--no-rebase", remote, text("branch")]) };
       case "pushRef": {
-        const target = text("remoteBranch") || text("branch");
+        const source = text("sourceCommit") || `refs/heads/${text("branch")}`;
+        const target = text("remoteRef") || `refs/heads/${text("remoteBranch") || text("branch")}`;
         return {
           title: this.tr("chrome.commandPushTo", { branch: text("branch"), remote }),
-          command: this.gitLine(["push", request.setUpstream ? "--set-upstream" : "", request.tags ? "--tags" : "", request.force ? "--force" : request.forceWithLease ? "--force-with-lease" : "", remote, text("remoteBranch") ? `${text("branch")}:${target}` : `HEAD:${target}`]),
+          command: this.gitLine(["push", request.setUpstream ? "--set-upstream" : "", request.tags ? "--tags" : "", request.force ? "--force" : request.forceWithLease ? "--force-with-lease" : "", remote, `${source}:${target}`]),
         };
+      }
+      case "pushRefs": {
+        const tags = request.kind === "tags";
+        return { title: this.tr(tags ? "menu.pushSelectedTags" : "menu.pushSelectedBranches"), command: this.gitLine(["push", remote]) };
+      }
+      case "importPatch": {
+        const file = (request.source as { file?: string } | undefined)?.file;
+        return { title: this.tr("flow.importPatch"), command: this.gitLine([
+          request.createCommits ? "am" : "apply", request.createCommits ? "--3way" : "--index", file ? "--" : "", file ?? "",
+        ]) };
       }
       case "checkout":
         return { title: `${this.tr("menu.checkout")} ${text("name")}`, command: this.gitLine(["checkout", text("name")]) };
@@ -4150,8 +4296,8 @@ export class ShellState {
     let refreshStageDiff = false;
     if (!background && ["fetch", "pull", "pullRef"].includes(action)) this.cancelAutomaticFetch();
     // Menus and shortcuts obey the same restrictions as the sync toolbar.
-    if (["fetch", "pull", "pullRef", "push", "pushRef"].includes(action)) {
-      const kind = action === "pullRef" ? "pull" : action === "pushRef" ? "push" : action as "fetch" | "pull" | "push";
+    if (["fetch", "pull", "pullRef", "push", "pushRef", "pushRefs"].includes(action)) {
+      const kind = action === "pullRef" ? "pull" : action === "pushRef" || action === "pushRefs" ? "push" : action as "fetch" | "pull" | "push";
       if (this.viewing(path) && this.syncDisabled(kind)) return;
     }
     if (!background && this.viewing(path) && this.progress && this.startsFlow(action)) {
@@ -4171,7 +4317,8 @@ export class ShellState {
       if (!background) this.mergeConflictRestore = false;
       const described = this.describeRequest(request);
       const dialogBefore = this.dialog;
-      if (!background && dialogBefore && dialogBefore !== "prefs" && dialogBefore !== "worktree") this.dialog = null;
+      if (!background && dialogBefore && dialogBefore !== "prefs" && dialogBefore !== "worktree"
+          && !(dialogBefore === "remoteRefspecs" && action === "setRemoteRefspecs")) this.dialog = null;
       const dialogAfter = this.dialog;
       const refreshContext = this.needsContext(action);
       const followSubmodules = this.settings.updateSubmodulesOnCheckout && (action === "checkout" || action === "checkoutRemote") && (this.refs?.submodules.length ?? 0) > 0;
@@ -4192,7 +4339,7 @@ export class ShellState {
       };
       try {
         report = await invoke<StatusSnapshot & import("../operation-flow").MutationResult>("mutate", { path, request, retryStash, __taskLabel: described.title,
-          ...(["push", "pull"].includes(action) ? { __branch: expectedBranch } : {}),
+          ...(["push", "pull", "importPatch", "applyPatch"].includes(action) ? { __branch: expectedBranch } : {}),
           ...(patchActions.has(action) ? { __expectedDiff: expectedDiff } : {}),
             ...(action === "resolve" && request.side === "text" ? (() => {
               const file = String(request.file ?? "");
@@ -4551,6 +4698,7 @@ export class ShellState {
     if (this.progress === "merge") return this.tr("chrome.finishMerge");
     if (this.progress === "cherryPick") return this.tr("chrome.continueCherryPick");
     if (this.progress === "revert") return this.tr("chrome.continueRevert");
+    if (this.progress === "am") return this.tr("dialog.continuePatchImport");
     return this.tr("chrome.commit");
   }
 
@@ -4593,7 +4741,7 @@ export class ShellState {
 
   /** Writes that start a new flow; a paused flow owns HEAD until it ends. */
   startsFlow(action: string) {
-    return ["pull", "pullRef", "merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "checkout", "checkoutRemote", "reset", "reword", "squash", "stashBranch", "gitFlowStart", "gitFlowFinish"].includes(action);
+    return ["pull", "pullRef", "merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "checkout", "checkoutRemote", "reset", "reword", "squash", "stashBranch", "gitFlowStart", "gitFlowFinish", "importPatch"].includes(action);
   }
 
 
@@ -5225,14 +5373,6 @@ export class ShellState {
 
 
 
-  pickHunk(index: number, pick: MergePick) {
-    return pickHunk(this, index, pick);
-  }
-
-  toggleMergeSide(index: number, side: "ours" | "theirs") {
-    return toggleMergeSide(this, index, side);
-  }
-
   hunkIncludes(pick: MergePick, side: "ours" | "theirs") {
     return hunkIncludes(pick, side);
   }
@@ -5290,21 +5430,100 @@ export class ShellState {
     return pastePatch(this);
   }
 
+  openPatchImport(text = "") {
+    this.patchFile = "";
+    this.patchCommit = false;
+    this.draft = text;
+    this.dialog = "patch";
+  }
+
+  openPatchExport(first: string, last = first) {
+    this.draft = first;
+    this.draftExtra = last;
+    this.dialog = "exportPatch";
+  }
+
+  async openRemoteRefspecs(name: string) {
+    const path = this.repoPath();
+    this.draft = name;
+    this.draftExtra = "";
+    this.draftUser = "";
+    this.refspecsBefore = null;
+    this.dialog = "remoteRefspecs";
+    this.dialogLoading = "remoteRefspecs";
+    const gen = ++this.dialogLoadGen;
+    try {
+      const values = await invoke<import("./types").RemoteRefspecs>("remote_refspecs", { path, name });
+      if (this.dialogLoadGen !== gen || !this.viewing(path)) return;
+      this.refspecsBefore = values;
+      this.draftExtra = values.fetch.join("\n");
+      this.draftUser = values.push.join("\n");
+    } catch (error) {
+      if (this.dialogLoadGen === gen && this.viewing(path)) this.actionError = this.message(error);
+    } finally {
+      if (this.dialogLoadGen === gen) this.dialogLoading = null;
+    }
+  }
+
+  pushRefsDisabled(kind: import("./types").PushRefsKind) {
+    return this.mode !== "live" || this.syncDisabled("push") || !this.refs?.remotes.length || !this.refs[kind].length;
+  }
+
+  openPushRefs(kind: import("./types").PushRefsKind, name?: string) {
+    if (this.pushRefsDisabled(kind)) return;
+    const remotes = this.refs?.remotes ?? [];
+    const branch = this.refs?.branches.find((item) => kind === "branches" && name ? item.name === name : item.current);
+    const upstream = remotes.filter((row) => branch?.upstream?.startsWith(`${row.name}/`))
+      .sort((left, right) => right.name.length - left.name.length)[0];
+    this.draft = upstream?.name ?? remotes.find((row) => row.name === "origin")?.name ?? remotes[0]?.name ?? "";
+    this.pushRefsKind = kind;
+    this.pushRefsSelected = new Set(name ? [name] : []);
+    this.pushRefsQuery = "";
+    this.pushRefsUpstream = false;
+    this.syncForce = kind === "branches" && this.settings.forceWithLease;
+    this.dialog = "pushRefs";
+  }
+
 
 
   toggleFold(id: string) {
-    return toggleFold(this, id);
+    const toggled = new Set(this.mergeCollapse.toggled);
+    if (!toggled.delete(id)) toggled.add(id);
+    this.applyMergeCollapse({ all: this.mergeCollapse.all, toggled });
   }
 
 
-  mergeOwner(id: string) {
-    return (this.mode === "sample" ? this.sampleFold : this.liveFold).owner.get(id) ?? "";
+  setMergeCollapseAll(all: boolean) {
+    this.applyMergeCollapse(all ? { all, toggled: new Set() } : expandedHistory);
+    this.rememberHistoryFilter();
   }
 
 
-  mergeOpen(id: string) {
-    const owner = this.mergeOwner(id);
-    return owner !== "" && this.expandedMerges.includes(owner);
+  mergeCollapsed(id: string) {
+    return mergeCollapsed(this.mergeCollapse, id);
+  }
+
+
+  hiddenMergePath(id: string) {
+    const hidden = (this.mode === "sample" ? this.sampleFold : this.liveFold).hiddenBy;
+    if (hidden.size === 0) return undefined;
+    const path = hidden.get(id);
+    if (path) return path;
+    const parent = this.refs?.stashes.find((row) => (row.id || row.name) === id)?.parent;
+    if (!parent) return undefined;
+    const sha = parent.length < (this.commitsLive[0]?.id.length ?? 0)
+      ? this.commitsLive.find((row) => row.id.startsWith(parent))?.id
+      : parent;
+    return sha ? hidden.get(sha) : undefined;
+  }
+
+
+  private applyMergeCollapse(collapse: MergeCollapse) {
+    this.mergeCollapse = collapse;
+    const owner = this.selectedCommit ? this.hiddenMergePath(this.selectedCommit)?.first : undefined;
+    if (!owner) return;
+    if (this.mode === "sample") this.selectSample(owner);
+    else void this.selectCommit(owner);
   }
 
 
@@ -5504,6 +5723,7 @@ export class ShellState {
 
 
   selectPushRemote(remote: string) {
+    this.pushCustom = null;
     this.pushTo = this.pushTargetOn(remote);
   }
 
@@ -5511,6 +5731,7 @@ export class ShellState {
 
   /** Reset the target to the upstream branch, or the same name on the first remote. */
   resetPushTarget() {
+    this.pushCustom = null;
     const known = this.splitRemoteRef(this.refs?.branches.find((branch) => branch.name === this.pushBranch)?.upstream ?? "");
     const remote = known?.remote ?? this.refs?.remotes[0]?.name ?? "";
     this.pushTo = remote ? this.pushTargetOn(remote) : "";
@@ -5655,17 +5876,6 @@ export class ShellState {
 
 
 
-  /** Color of the commit dot, so a branch chip matches the line it sits on. */
-  laneTone(row: GraphCell[] | undefined) {
-    return laneTone(this, row);
-  }
-
-
-  activeLaneColor() {
-    return activeLaneColor(this);
-  }
-
-
   exactRefs() {
     return exactRefs(this);
   }
@@ -5748,7 +5958,7 @@ export class ShellState {
 
 
 
-  commitMenu(commit: { id: string; summary: string }): MenuItem[] {
+  commitMenu(commit: { id: string; summary: string; parents?: readonly string[] }): MenuItem[] {
     return commitMenu(this, commit);
   }
 
@@ -5889,17 +6099,17 @@ export class ShellState {
   }
 
   /** Show the missing-repository error, then drop that path. Open another tab when this one was on screen. */
-  async dropMissingRepo(path: string, text: string) {
+  async dropMissingRepo(path: string, text: string, named: string | null = null) {
     this.forgetRepo(path);
-    const named = this.missingRepoPath(text);
     if (named && !this.pathsMatch(named, path)) this.forgetRepo(named);
-    const viewingFailed = !this.snapshot || this.pathsMatch(this.snapshot.path, path);
+    const gone = (item: string) => this.pathsMatch(item, path) || (!!named && this.pathsMatch(item, named));
+    const viewingFailed = !this.snapshot || gone(this.snapshot.path);
     if (!viewingFailed) return;
     this.snapshot = null;
     this.refs = null;
     this.mode = "error";
     this.loadError = text;
-    const next = this.repos.find((item) => !this.pathsMatch(item, path));
+    const next = this.repos.find((item) => !gone(item));
     if (next) await this.openRepo(next);
   }
 
@@ -6026,7 +6236,7 @@ export class ShellState {
 
 
 
-  repositoryViews = new Map<string, Pick<ShellState, "snapshot" | "refs" | "commitsLive" | "progress" | "mergeState" | "mergeProgressAutoSummary" | "signOff" | "selectedPath" | "selectedSide" | "selectedCommit" | "commitDetail" | "commitFiles" | "historyFile" | "historyFilter" | "historyFillPending" | "historyRefreshPending" | "worktreeHistory" | "sideTop" | "historyTop" | "fileTop" | "stagedTop" | "combinedTop" | "commitScrollTop" | "commitListTop" | "diffTop" | "historyDiffTop" | "selectedIndex" | "statusRevision" | "statusObservedRevision" | "stageStatusUnverified" | "contextRevision">>();
+  repositoryViews = new Map<string, Pick<ShellState, "snapshot" | "refs" | "commitsLive" | "progress" | "mergeState" | "mergeProgressAutoSummary" | "signOff" | "selectedPath" | "selectedSide" | "selectedCommit" | "commitDetail" | "commitFiles" | "historyFile" | "historyFilter" | "mergeCollapse" | "historyFillPending" | "historyRefreshPending" | "worktreeHistory" | "sideTop" | "historyTop" | "fileTop" | "stagedTop" | "combinedTop" | "commitScrollTop" | "commitListTop" | "diffTop" | "historyDiffTop" | "selectedIndex" | "statusRevision" | "statusObservedRevision" | "stageStatusUnverified" | "contextRevision">>();
 
   /** Watcher events for a repository that is not on screen. Capped with the view cache. */
   repoWatchNotes = new Map<string, WatchNote>();
@@ -6040,6 +6250,7 @@ export class ShellState {
       mergeState: this.mergeState, mergeProgressAutoSummary: this.mergeProgressAutoSummary, signOff: this.signOff,
       selectedPath: this.selectedPath, selectedSide: this.selectedSide, selectedCommit: this.selectedCommit,
       commitDetail: this.commitDetail, commitFiles: this.commitFiles, historyFile: this.historyFile, historyFilter: this.historyFilter,
+      mergeCollapse: this.mergeCollapse,
       historyFillPending: this.historyFillPending, historyRefreshPending: this.historyRefreshPending,
       worktreeHistory: this.worktreeHistory,
       sideTop: this.sideTop, historyTop: this.historyTop, fileTop: this.fileTop, stagedTop: this.stagedTop, combinedTop: this.combinedTop,
@@ -6116,7 +6327,7 @@ export class ShellState {
         this.historyRefreshPending = false;
         this.resetCommitView();
         this.selectedPath = null; this.selectedCommit = null; this.commitDetail = null; this.commitFiles = [];
-        this.contentHits = null; this.expandedMerges = [];
+        this.contentHits = null; this.mergeCollapse = expandedHistory;
         this.drops = []; this.comparePair = null; this.historyTab = "commit";
         this.detailQuery = ""; this.searchOpen.detail = false;
         this.sideTop = 0; this.historyTop = 0;
@@ -6194,18 +6405,8 @@ export class ShellState {
         // Commits do not wait on the work tree. A quiet index can still have history,
         // and a painted status cache does not include the commit list.
         startHistory(!keepHistory || this.commitsLive.length === 0 || !this.refs);
-        if (plan.kind === "trust") {
-          this.stageStatusUnverified = false;
-          void this.loadDiff();
-          return;
-        }
-        if (plan.kind === "full") this.stageStatusUnverified = true;
-        if (plan.kind === "paths") {
-          const noted = this.repoWatchNotes.get(this.jobKey(this.snapshot?.path ?? path));
-          void this.validatePaths(path, gen, plan.paths, noted?.revision ?? 0);
-          return;
-        }
-        void this.refresh("status", true, null);
+        this.stageStatusUnverified = true;
+        void this.refresh("status", true, plan.kind === "paths" ? plan.paths : null);
         return;
       }
       if (!running) {
@@ -6234,13 +6435,14 @@ export class ShellState {
       this.armOpenExtras(path, gen);
     } catch (error) {
       if (gen !== this.openGen) return;
+      const named = this.missingRepoPath(this.rawError(error));
       const text = this.message(error);
       this.actionError = text;
       if (!this.snapshot) {
         this.mode = "error";
         this.loadError = text;
       }
-      if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
+      if (named) await this.dropMissingRepo(path, text, named);
     } finally {
       if (held) this.stopWork(stopAt);
       if (gen === this.openGen) {
@@ -6270,31 +6472,6 @@ export class ShellState {
     void this.fillTemplate();
   }
 
-  /** Refresh only the paths the watcher named, then keep that list. A full walk would defeat the switch. */
-  async validatePaths(path: string, gen: number, files: string[], notedRevision: number) {
-    try {
-      const value = await invoke<StatusSnapshot>("workspace_status_paths", { path, files });
-      if (gen !== this.openGen || !this.viewing(value.path)) return;
-      this.applySnapshot(value);
-      if (this.stageRefreshTimer != null) {
-        clearTimeout(this.stageRefreshTimer);
-        this.stageRefreshTimer = null;
-      }
-      this.stageStatusUnverified = false;
-      const key = this.jobKey(value.path);
-      const noted = this.repoWatchNotes.get(key);
-      if (!noted || noted.revision <= notedRevision) this.repoWatchNotes.delete(key);
-      void this.loadDiff();
-    } catch (error) {
-      if (gen !== this.openGen) return;
-      const text = this.message(error);
-      this.actionError = text;
-      if (this.missingRepoPath(text)) await this.dropMissingRepo(path, text);
-    }
-  }
-
-
-
   composeTool(path: string, args: string) {
     return composeTool(this, path, args);
   }
@@ -6314,7 +6491,9 @@ export class ShellState {
     this.detectingTerminalClis = true;
     if (!silent) this.actionError = null;
     try {
-      this.settings.terminalCliFound = await invoke<Record<string, string>>("detect_terminal_clis", { clis: this.settings.terminalClis });
+      const clis = this.settings.terminalClis.map(({ id, name, path }) => ({ id, name, path }));
+      const found = await invoke<Record<string, string>>("detect_terminal_clis", { clis });
+      this.settings.terminalCliFound = currentDetection(found, clis, this.settings.terminalClis, cliTarget);
       await this.savePrefs(false);
     } catch (error) {
       if (!silent) this.actionError = this.message(error);
@@ -6331,15 +6510,16 @@ export class ShellState {
 
   removeTerminalCli(id: string) {
     this.settings.terminalClis = this.settings.terminalClis.filter((cli) => cli.id !== id);
-    this.settings.terminalCliFound = withoutTerminalCli(this.settings.terminalCliFound, id);
+    this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
     void this.savePrefs(false);
   }
 
-  setTerminalCliField(id: string, field: "name" | "path", value: string) {
+  setTerminalCliField<K extends Exclude<keyof TerminalCli, "id">>(id: string, field: K, value: TerminalCli[K]) {
     const cli = this.settings.terminalClis.find((item) => item.id === id);
-    if (!cli || cli[field] === value) return;
-    this.settings.terminalClis = this.settings.terminalClis.map((item) => (item.id === id ? { ...item, [field]: value } : item));
-    this.settings.terminalCliFound = withoutTerminalCli(this.settings.terminalCliFound, id);
+    if (!cli || (cli[field] ?? "") === value) return;
+    const updated = { ...cli, [field]: value };
+    this.settings.terminalClis = this.settings.terminalClis.map((item) => (item.id === id ? updated : item));
+    if (cliTarget(cli) !== cliTarget(updated)) this.settings.terminalCliFound = withoutFound(this.settings.terminalCliFound, id);
     void this.savePrefs(false);
   }
 
@@ -6351,6 +6531,59 @@ export class ShellState {
       const missing = presets.filter((cli) => !existing.has(cli.id));
       if (missing.length === 0) return;
       this.settings.terminalClis = [...this.settings.terminalClis, ...missing];
+      void this.savePrefs(false);
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
+  }
+
+  detectingAgentDesktops = $state(false);
+
+  async detectAgentDesktops(silent = false) {
+    if (this.detectingAgentDesktops) return;
+    this.detectingAgentDesktops = true;
+    if (!silent) this.actionError = null;
+    try {
+      const apps: AgentDesktop[] = this.settings.agentDesktops.map(({ id, name, url, path }) => ({ id, name, url, path }));
+      const found = await invoke<Record<string, string>>("detect_agent_desktops", { apps });
+      this.settings.agentDesktopFound = currentDetection(found, apps, this.settings.agentDesktops, desktopTarget);
+      await this.savePrefs(false);
+    } catch (error) {
+      if (!silent) this.actionError = this.message(error);
+    } finally {
+      this.detectingAgentDesktops = false;
+    }
+  }
+
+  addAgentDesktop() {
+    const app: AgentDesktop = { id: `agent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: "", url: "" };
+    this.settings.agentDesktops = [...this.settings.agentDesktops, app];
+    void this.savePrefs(false);
+  }
+
+  removeAgentDesktop(id: string) {
+    this.settings.agentDesktops = this.settings.agentDesktops.filter((app) => app.id !== id);
+    this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
+    void this.savePrefs(false);
+  }
+
+  setAgentDesktopField<K extends Exclude<keyof AgentDesktop, "id">>(id: string, field: K, value: AgentDesktop[K]) {
+    const app = this.settings.agentDesktops.find((item) => item.id === id);
+    if (!app || (app[field] ?? "") === value) return;
+    const updated = { ...app, [field]: value };
+    this.settings.agentDesktops = this.settings.agentDesktops.map((item) => (item.id === id ? updated : item));
+    if (desktopTarget(app) !== desktopTarget(updated)) this.settings.agentDesktopFound = withoutFound(this.settings.agentDesktopFound, id);
+    void this.savePrefs(false);
+  }
+
+  /** Adds the preset desktops that are missing, keeping custom entries and their order. */
+  async restoreAgentDesktopPresets() {
+    try {
+      const presets = await invoke<AgentDesktop[]>("agent_desktop_presets");
+      const existing = new Set(this.settings.agentDesktops.map((app) => app.id));
+      const missing = presets.filter((app) => !existing.has(app.id));
+      if (missing.length === 0) return;
+      this.settings.agentDesktops = [...this.settings.agentDesktops, ...missing];
       void this.savePrefs(false);
     } catch (error) {
       this.actionError = this.message(error);
@@ -6788,6 +7021,12 @@ export class ShellState {
 
   appearanceItems(): MenuItem[] {
     return appearanceItems(this);
+  }
+
+
+
+  fileItems(): MenuItem[] {
+    return fileItems(this);
   }
 
 
@@ -7263,6 +7502,7 @@ export class ShellState {
 
   guardMerge(run: () => void) {
     if (this.mergeApplying) return;
+    this.commitMergeEdit?.();
     if (!this.mergeDirty) { run(); return; }
     if (this.confirmAsk) return;
     this.ask(this.tr("dialog.mergeDiscardTitle"), this.tr("dialog.mergeDiscardBody"), () => {
@@ -7283,12 +7523,6 @@ export class ShellState {
   async applyFileMerge(side: "ours" | "theirs") {
     return applyFileMerge(this, side);
   }
-
-
-  takeMergeSide(side: "ours" | "theirs", on: boolean) {
-    return takeMergeSide(this, side, on);
-  }
-
 
 
   openRebase() {
@@ -7877,6 +8111,21 @@ export class ShellState {
     return renameWorkspace(this, id, name);
   }
 
+  moveWorkspace(id: string, target: string, after: boolean) {
+    if (id === target || id === recentWorkspaceId || target === recentWorkspaceId) return;
+    const workspaces = this.settings.workspaces;
+    const from = workspaces.findIndex((item) => item.id === id);
+    const anchor = workspaces.findIndex((item) => item.id === target);
+    if (from < 0 || anchor < 0) return;
+    const to = anchor + Number(after) - Number(from < anchor);
+    if (to === from) return;
+    const next = [...workspaces];
+    next.splice(from, 1);
+    next.splice(to, 0, workspaces[from]);
+    this.settings.workspaces = next;
+    void this.savePrefs(false);
+  }
+
 
 
   async deleteWorkspace(id: string) {
@@ -8192,6 +8441,7 @@ export class ShellState {
 
 
   progressLabel(value: InProgress) {
+    if (value === "am") return this.tr("dialog.patchImportOperation");
     if (value === "cherryPick") return "Cherry-pick";
     if (value === "rebase") return "Rebase";
     if (value === "revert") return "Revert";
@@ -8225,6 +8475,23 @@ export class ShellState {
       this.settings.diffFontSize;
       this.settings.linesHeight;
       this.patchHeights = {};
+    });
+    $effect(() => {
+      // Commit size follows the index, not every status refresh. The header may lag a moment.
+      const gen = ++this.stagedSizeGen;
+      const repo = this.repoPath();
+      const mode = this.mode;
+      const key = this.stagedSizeKey;
+      this.snapshot?.commitIntent?.index;
+      if (mode !== "live" || this.section !== "changes" || this.standalone !== "" || !repo || !key || !this.backend()) {
+        this.stagedSizes = null;
+        this.stagedSizeFailed = false;
+        return;
+      }
+      this.stagedSizeFailed = false;
+      const files = this.staged.filter((row) => row.letter !== "D").map((row) => row.path);
+      const timer = setTimeout(() => void this.loadStagedSizes(gen, repo, files, key), 400);
+      return () => clearTimeout(timer);
     });
     $effect(() => {
       // Leaving History cleared the diff; opening Changes again must start the read,
@@ -8271,54 +8538,19 @@ export class ShellState {
     });
     $effect(() => {
       const visible = this.section === "history" || this.standalone === "history";
-      if (!visible) return;
-      const straight = this.liveFold.straight;
-      const items = this.historyItems;
-      if (items.length <= GRAPH_SYNC_LIMIT) {
-        this.graphItems = null;
-        this.graphRows = [];
-        this.graphCount = 0;
-        this.graphStraight = null;
-        return;
-      }
-      const commits = laneCommits(items, straight);
-      let count = 0;
-      let resume: { columns: Array<string | null>; count: number; rows: GraphCell[][] } | undefined;
-      // Appending older pages keeps the lanes already drawn; only the new tail is laid out.
-      const previous = this.graphItems;
-      if (this.graphVersion > 0 && previous && this.graphStraight && sameNames(this.graphStraight, straight)) {
-        const built = Math.min(this.graphCount, previous.length, items.length);
-        let prefix = built > 0;
-        for (let index = 0; index < built; index += 1) {
-          if (previous[index].id !== items[index].id) { prefix = false; break; }
-        }
-        if (prefix) {
-          count = built;
-          resume = { columns: this.graphColumns.slice(), count, rows: this.graphRows.slice() };
-        }
-      }
-      const publish = (rows: GraphCell[][], width: number, columns: Array<string | null>, laidOut: number) => {
-        this.graphRows = rows;
-        this.graphWidth = width;
-        this.graphColumns = columns;
-        this.graphItems = items;
-        this.graphCount = laidOut;
-        this.graphStraight = straight;
-        this.graphVersion = ++this.graphEpoch;
-      };
-      let frame = 0;
-      let first = count === 0;
+      if (!visible || this.mode !== "live" || this.reflogOn) return;
+      const { items, graph, parents } = this.liveGraph;
+      if (graph.rows.length >= items.length) return;
       const pump = () => {
-        if (count >= commits.length) return;
-        const next = Math.min(commits.length, count + (first ? 2000 : 5000));
-        first = false;
-        const built = commitGraph(commits, resume, next);
-        count = next;
-        resume = { columns: built.columns, count, rows: built.rows };
-        publish(built.rows, built.width, built.columns, count);
-        if (count < commits.length) frame = requestAnimationFrame(pump);
+        const deadline = performance.now() + 5;
+        const end = Math.min(items.length, graph.rows.length + 5_000);
+        do {
+          graph.extend(items, Math.min(end, graph.rows.length + 128), parents);
+        } while (graph.rows.length < end && performance.now() < deadline);
+        this.graphVersion++;
+        if (graph.rows.length < items.length) frame = requestAnimationFrame(pump);
       };
-      pump();
+      let frame = requestAnimationFrame(pump);
       return () => cancelAnimationFrame(frame);
     });
     $effect(() => {
@@ -8456,6 +8688,9 @@ export class ShellState {
       if (this.inApp() && !document.hidden) {
         this.checkUpdateForCurrentDay();
         this.requestAutomaticFetch("focus");
+        if (!this.standalone && this.mode === "live" && this.snapshot && !this.refreshing) {
+          void this.refresh("status", true);
+        }
       }
     };
     const onVisibilityChange = () => {
@@ -8563,6 +8798,7 @@ export class ShellState {
         return;
       }
       if (this.watchCovered(scope, revision)) return;
+      if (path) this.noteRepoWatch(path, scope, revision, event.payload?.paths);
       if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath()))) {
         // A write ignores refreshes for its whole duration; replay the newest event when it ends.
         this.queueWatch(scope, revision, event.payload?.paths);
@@ -8666,6 +8902,7 @@ export class ShellState {
     if (!stopped) {
       void this.loadExternalTools();
       if (this.settings.terminalCliFound == null && this.settings.terminalClis.length > 0) void this.detectTerminalClis(true);
+      if (this.settings.agentDesktopFound == null && this.settings.agentDesktops.length > 0) void this.detectAgentDesktops(true);
     }
     if (!stopped && !targeted && introduce) this.dialog = "features";
     if (!stopped && onboard) firstRunTimer = window.setTimeout(() => { if (!stopped) void this.runFirstRunSetup(); }, 2500);

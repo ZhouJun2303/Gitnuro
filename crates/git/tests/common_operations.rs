@@ -200,6 +200,7 @@ fn push_ref_disambiguates_branch_and_tag_names_on_both_sides() {
             branch: "main".into(),
             source_commit: None,
             remote_branch: "published".into(),
+            remote_ref: None,
             set_upstream: true,
             tags: false,
             force: false,
@@ -219,6 +220,70 @@ fn push_ref_disambiguates_branch_and_tag_names_on_both_sides() {
         repo.output(&["config", "branch.main.merge"]),
         "refs/heads/published\n"
     );
+}
+
+#[test]
+fn push_checks_the_live_remote_when_a_tracking_ref_matches() {
+    let origin = TempRepo::new();
+    origin.git(&["init", "--bare", "-b", "main"]);
+    let repo = repo();
+    save(&repo, "note.txt", "base\n");
+    repo.git(&["remote", "add", "origin", &origin.path.to_string_lossy()]);
+    repo.git(&["push", "-u", "origin", "main"]);
+    let head = repo.output(&["rev-parse", "HEAD"]);
+    let push = || Mutation::Push {
+        remote: Some("origin".into()),
+        set_upstream: false,
+        tags: false,
+        force_with_lease: false,
+        force: false,
+        killer_push: false,
+        rebase: false,
+    };
+
+    origin.git(&["update-ref", "-d", "refs/heads/main"]);
+    assert_eq!(repo.output(&["rev-parse", "refs/remotes/origin/main"]), head);
+    perform(&repo.path, push()).unwrap();
+    assert_eq!(origin.output(&["rev-parse", "refs/heads/main"]), head);
+
+    repo.git(&["switch", "-c", "remote-change"]);
+    save(&repo, "note.txt", "ahead on remote\n");
+    let remote_head = repo.output(&["rev-parse", "HEAD"]);
+    repo.git(&["push", "origin", "refs/heads/remote-change:refs/heads/other"]);
+    origin.git(&["update-ref", "refs/heads/main", remote_head.trim()]);
+    repo.git(&["switch", "main"]);
+    assert_eq!(repo.output(&["rev-parse", "refs/remotes/origin/main"]), head);
+    assert!(perform(&repo.path, push()).is_err());
+    assert_eq!(origin.output(&["rev-parse", "refs/heads/main"]), remote_head);
+}
+
+#[test]
+fn push_ref_can_address_a_full_remote_ref() {
+    let origin = TempRepo::new();
+    origin.git(&["init", "--bare", "-b", "main"]);
+    let repo = repo();
+    save(&repo, "note.txt", "base\n");
+    repo.git(&["tag", "main"]);
+    save(&repo, "note.txt", "next\n");
+    repo.git(&["remote", "add", "origin", &origin.path.to_string_lossy()]);
+    let request = |destination: &str| Mutation::PushRef {
+        remote: "origin".into(),
+        branch: "main".into(),
+        source_commit: None,
+        remote_branch: String::new(),
+        remote_ref: Some(destination.into()),
+        set_upstream: true,
+        tags: false,
+        force: false,
+        force_with_lease: false,
+        killer_push: true,
+        rebase: false,
+    };
+    assert!(matches!(perform(&repo.path, request("refs/for/*")), Err(awegit_git::Error::Rev(_))));
+    perform(&repo.path, request("refs/for/main")).unwrap();
+    assert_eq!(origin.output(&["rev-parse", "refs/for/main"]), repo.output(&["rev-parse", "HEAD"]));
+    assert_ne!(origin.code(&["show-ref", "--verify", "refs/heads/refs/for/main"]), 0);
+    assert_ne!(repo.code(&["config", "--get", "branch.main.merge"]), 0);
 }
 
 #[test]

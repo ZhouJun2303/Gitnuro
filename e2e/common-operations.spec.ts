@@ -25,7 +25,7 @@ for (const theme of ["apple", "light", "dark"]) {
   for (const scene of ["unstage-initial", "stage-conflict-paths"]) {
     test(`common operations ${scene} (${theme})`, async ({ page, request }) => {
       test.setTimeout(90_000);
-      const restored = await request.post("http://127.0.0.1:1429/invoke", {
+      const restored = await request.post("/__lab/invoke", {
         data: { cmd: "lab_restore", args: { name: scene } },
       });
       expect((await restored.json()).ok).toBe(true);
@@ -65,7 +65,7 @@ for (const theme of ["apple", "light", "dark"]) {
 
   test(`discard unstaged restores the index and highlights selections (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
-    const restored = await request.post("http://127.0.0.1:1429/invoke", {
+    const restored = await request.post("/__lab/invoke", {
       data: { cmd: "lab_restore", args: { name: "discard-unstaged" } },
     });
     const fixture = await restored.json();

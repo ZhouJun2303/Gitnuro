@@ -1,3 +1,6 @@
+import type { Locale } from "../i18n";
+import type { AgentPickerState } from "./agent-picker.svelte";
+
 export type Mode = "sample" | "loading" | "live" | "error";
 
 export type Side = "staged" | "unstaged";
@@ -14,26 +17,31 @@ export type Dialog =
     | "command"
     | "tag"
     | "remote"
+    | "remoteRefspecs"
     | "repoInfo"
     | "squash"
     | "credential"
     | "fetch"
     | "pull"
     | "push"
+    | "pushRefs"
     | "stash"
     | "rename"
     | "upstream"
     | "rebase"
     | "patch"
+    | "exportPatch"
     | "about"
     | "features"
     | "submodule"
     | "worktree"
     | "output"
     | "mergeConflict"
+    | "conflictAgent"
     | "workspace"
     | "reword"
     | "merge"
+    | "aiMerge"
     | "repo"
     | "continue"
     | "gitignore"
@@ -56,6 +64,33 @@ export type Dialog =
     | "update"
     | null;
 
+export type AiMergeKind = "branch" | "remote" | "worktree";
+
+export type AiMergePromptLanguage = Locale | "custom";
+
+export type AiMergeState = {
+  source: string;
+  target: string;
+  kind: AiMergeKind;
+  worktreePath: string;
+  directory: string;
+  checkedOut: boolean;
+  remoteSource: boolean;
+  promptLanguage: AiMergePromptLanguage;
+  promptDrafts: Partial<Record<AiMergePromptLanguage, string[]>>;
+  promptPages: string[];
+  promptRevision: number;
+  promptFile: string;
+  fakeRules: string;
+  rulesRead: number;
+  rulesPending: boolean;
+  rulesError: string;
+  agentPicker: AgentPickerState;
+};
+
+export type RemoteRefspecs = { fetch: string[]; push: string[] };
+export type PushRefsKind = "branches" | "tags";
+
 export type MergePick = "ours" | "theirs" | "both" | "none";
 
 export type MergePiece =
@@ -70,6 +105,7 @@ export type MergePiece =
         baseLines?: number;
         oursLines?: number;
         theirsLines?: number;
+        markers?: [start: number, end: number];
       };
 
 export type MergeFileEntry = {

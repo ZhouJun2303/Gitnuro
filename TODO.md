@@ -2,9 +2,65 @@
 
 ## 待处理
 
-- [ ] 正式安装包实机复测，覆盖真实远端网络长尾、系统峰值内存、原生窗口重启和多屏/DPI。历史 TLS 失败待真实远端复核。启动与命令的本地测量见 [性能记录](dev-docs/performance-plan.md#13-2026-11-26-真实仓库打开与常用命令复测对照-eaa465ad)。
+- [ ] 在混合 DPI 的双屏环境复测原生窗口跨屏恢复，采集带身份验证的远端和在线 LFS 长尾。本轮通过了双屏均为 100% 时的窗口恢复，以及 Windows MSI 提取版的匿名 Fetch。 [本轮桌面和网络测量](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 ## 最近完成
+
+- [x] Windows 删除工作树时，Git 遇到长路径可能移除登记并留下磁盘文件。删除前的检查和删除命令均临时启用 Git 长路径支持。修复见本条所在提交 `fix: 修复 Windows 工作树长路径删除`。回归见 `worktree_remove_reviews_and_deletes_windows_long_paths` 及 `e2e/worktrees.spec.ts` 的三主题删除用例。
+
+- [x] 「高级 → 配置文件」可复制完整路径。侧栏用对号和粗体标出当前本地分支的远程上游，切换分支时同步更新。实现见本条所在提交 `feat: 支持复制配置路径并突出当前上游分支`。回归见 `e2e/preferences.spec.ts` 的 `settings file card copies the full path` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
+
+- [x] 工作树侧栏和管理窗口的右键「终端」菜单列出默认终端及已启用且检测到的 CLI，从所选工作树目录启动。实现见本条所在提交 `feat: 为工作树右键补上终端二级菜单`。回归见 `e2e/worktrees.spec.ts` 的 `worktree terminal menu launches in the selected checkout`，覆盖三套主题。
+
+- [x] 侧栏的分支状态和远程默认分支标签可在「偏好设置 → 工作区 → 扫描与显示」中开启，默认关闭。实现见本条所在提交 `feat: 为侧栏分支标签添加显示开关`。回归见 `branch_status_labels_default_off_and_preserve_an_explicit_choice` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
+
+- [x] 内置文本合并对照 Fork 增加上下分栏和三列布局、逐行及整块选择、冲突总览和就地编辑。三栏按 Git 合并段同步滚动，长文件只挂载视口附近的行。实现见本条所在提交 `feat: 按 Fork 重做内置文本合并面板`。回归见 `combined merge context preserves branch line numbers and automatic changes`、`merge layouts support line picks, resizing and edited drafts` 及 `one huge merge hunk stays virtual while scrolling, selecting and previewing`。
+
+- [x] 工作树侧栏显示当前检出、文件改动、进行中的操作和提交纳入状态。以主工作树的 HEAD 为基准，区分同一提交、已合并、全部或部分拣选和待纳入数量。只扫描可见的关联工作树，复用当前检出的文件状态，按提交对缓存比较结果。分歧超过 256 个提交时保留祖先判定，等效补丁显示待核验。实现见本条所在提交 `feat: 丰富工作树状态并按需刷新`。回归见 `worktree_checkout_status_separates_changes_conflicts_and_operation`、`worktree_integration_distinguishes_picked_patches_from_reachable_commits` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar` 用例。
+
+- [x] 提交图按 Fork 绘制泳道交叉、汇合与合并节点，默认展开。支持单个和批量折叠，长历史按帧续算并复用已布局的行。实现见本条所在提交 `feat: 按 Fork 绘制提交图并默认展开合并`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph` 和 `history fold` 用例，覆盖三套主题。
+
+- [x] 侧栏按 Git 上游配置显示本地与远程分支的同步关系，远程默认分支标在远程名称旁。修复见本条所在提交 `fix: 明确侧栏分支同步与远程默认分支`。回归见 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`。
+
+- [x] 补齐桌面工作树状态命令的权限，侧栏显示主检出和关联工作树的「干净」或「未提交改动」。修复见本条所在提交 `fix: 修复桌面侧栏工作树状态未显示`。回归见 `command_acl::main_window_can_invoke_registered_commands`、`command_acl::worktree_statuses_is_only_allowed_in_local_workspace_windows` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`。
+
+- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口，普通文件用独立 IDE 窗口打开。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft`、`cursor_file_open_uses_a_fresh_window_and_temporary_profile` 和 `e2e/conflict-agent.spec.ts`。
+
+- [x] 集成设置为每个 Agent 桌面端和 CLI 保存独立启用状态。右键菜单及 AI 工具选择仅显示已启用且检测到的条目。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `agent_profile_switches_round_trip_without_losing_detection` 和 `e2e/tool-detection.spec.ts` 的 `Agent switches persist and hide only disabled profiles`，覆盖三套主题。
+
+- [x] 侧栏工作树逐项标记「干净」或「未提交改动」，包括外部新增文件和暂存修改。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`，覆盖三套主题。
+
+- [x] 「最近工作区」固定在首位，自建工作区可用上下箭头或拖动排序，重启后恢复顺序，工作区切换菜单同步显示。实现见本条所在提交 `feat: 支持工作区箭头和拖动排序`。回归见 `workspace_reorder_keeps_concurrent_edits_and_membership` 和 `e2e/workspace-order.spec.ts` 的 `workspace order supports arrows and dragging and saves the result`，覆盖三套主题。
+
+- [x] AI 合并和 AI 解决冲突使用「Agent 桌面」和「终端 CLI」页签，各自记住上次选中的页签及每个页签的工具。实现见本条所在提交 `feat: AI 合并与冲突解决记住 Agent 页签和选项`。回归见 `e2e/ai-merge.spec.ts` 的 `agent tabs remember each dialog's choices`，覆盖三套主题。
+
+- [x] Windows 下 Grok CLI 通过显式 `cmd.exe` 启动交互会话，Cursor.exe 启动时打开目标工作区，提示词通过剪贴板交接。Debug 版的 AI 合并和 AI 解决冲突支持用「你好」测试全部已检测到的 Agent。修复见本条所在提交 `fix: 修复 Grok 和 Cursor 启动并添加 Debug 测试按钮`。回归见 `windows_grok_cmd_preserves_positional_prompts`、`windows_cursor_opens_the_repo_and_honors_explicit_prompt_args` 和 `e2e/agent-launch-test.spec.ts`。
+
+- [x] Debug 版两个 AI 面板的 Agent 启动测试为每个程序新建仓库外的临时目录，隔离对测试目录的写入。修复见本条所在提交 `fix: 在临时目录测试 Agent 启动`。回归见 `agent_launch_test_keeps_cli_and_desktop_writes_outside_the_checkout` 和 `e2e/agent-launch-test.spec.ts`。
+
+- [x] AI 合并可切换中英文提示词，保留各选项的草稿及自定义模板。Windows 下 Codex 解决冲突时只收到一个提示词参数。修复见本条所在提交 `fix: 修复 Codex 冲突启动并支持切换 AI 合并提示词语言`。回归见 `windows_conflict_launch_passes_a_single_codex_prompt`、`e2e/ai-merge.spec.ts` 的提示词与启动用例及 `e2e/ai-agent-volume.spec.ts` 的 `AI merge handles 12,000 refs and holds launch for the full prompt`。
+
+- [x] 修复 Windows CLI 的多行提示词和桌面 EXE 的文件交接，超长任务通过完整的 Markdown 文件路径交给 Agent。压测并修复 AI 合并、AI 解决冲突的卡顿和紧凑窗口布局，以及滚动时的差异块操作。修复见本条所在提交 `fix: 修复 AI 提示词交接并优化大数据面板`。回归见 `windows_agent_launch_preserves_multiline_prompts`、`write_conflict_brief_works_when_awegit_is_a_file`、`e2e/ai-agent-volume.spec.ts` 及 `e2e/lab.spec.ts` 的 `floating hunk actions stay inside the pane while scrolling`。 [全量复验](dev-docs/ui-audit.md#2026-11-27-全量界面与-ai-交接复验对照-6481ebc7)。
+
+- [x] 合并提交连到已有分支泳道时，补画该泳道穿过这一行的竖线，修掉提交图上下断线。实现见本条所在提交 `fix: 提交图在已有泳道上合入时补画竖线`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph draws a reused branch lane through the merge row`。
+
+- [x] Agent 桌面和终端 CLI 可以为同一个程序保存多个启动条目，分别指定参数、接口地址环境变量和密钥引用。集成设置直接显示检测到的路径。实现见本条所在提交 `feat: 支持 Agent 独立启动配置并显示实际路径`。回归见 `desktop_profiles_launch_the_same_program_with_independent_environment_and_arguments` 和 `e2e/tool-detection.spec.ts` 的 `independent agent profiles show actual paths and launch with their own settings`，覆盖三套主题。
+
+- [x] 右键本地分支、远程分支或工作树可以选择 AI 合并。确认框显示提示词以及源分支和目标分支，均可修改，然后启动已检测到的 Agent 桌面或终端 CLI 来解决合并；桌面应用把提示词放到剪贴板。实现见本条所在提交。回归见 `prompt_file_flag_is_message_file_for_aider` 及 `e2e/ai-merge.spec.ts`，覆盖三套主题。
+
+- [x] 变更栏在冲突时提供带动画的 AI 解决按钮和二级确认；按内容、增删、双方新增、重命名、二进制、子模块等类型派发任务；提示词写入仓库 Git 目录的 awegit/conflict-agent.md，再打开所选 CLI 或桌面程序。实现见本条所在提交 `feat: 分支菜单增加 AI 合并，冲突可交给 Agent 按类型解决`。回归见 `conflict_agent_plan_sorts_content_delete_add_and_binary`、`conflict_launch_keeps_the_prompt_out_of_the_shell` 及 `e2e/conflict-agent.spec.ts`，覆盖三套主题。
+
+- [x] 打开已经不存在的仓库时卸掉该路径，错误文案不再带上 `: missing`，工作区菜单在错误页仍可切换。克隆、打开、新建仓库移到单独的「文件」菜单。终端 CLI 补上 CC Switch 的 OpenClaw、Hermes、Pi、MiniMax Code、DeepSeek Harness、Antigravity CLI、Oh My Pi，并把 Grok、Kimi、Copilot 的显示名对齐；设置 schema 升到 3，只给非空列表补一次，清空后的列表保持空白。实现见本条所在提交 `fix: 缺失仓库可切换工作区，文件菜单独立，并补上主流 CLI`。回归见 `settings_schema_3_adds_ccswitch_clis_once_and_keeps_an_empty_list` 及 `e2e/missing-workspace.spec.ts`，覆盖三套主题。
+
+- [x] 项目标签和工作树右键增加 AgentGUI，只列出偏好设置里检测到的 Agent 桌面，并用仓库目录打开。实现见本条所在提交 `feat: 项目菜单接入已检测到的 Agent 桌面`。回归见 `agent_desktop_urls_encode_query_paths_and_keep_file_slashes`、`agent_desktop_detection_keeps_a_real_handler_and_drops_an_empty_protocol`、`settings_missing_agent_desktops_use_presets_without_a_schema_bump` 及 `e2e/tool-detection.spec.ts` 的 AgentGUI 用例，覆盖三套主题。
+
+- [x] 侧栏可编辑远端 Fetch 和 Push refspec。历史可导出单提交或包含首尾的提交范围。仓库菜单可从文件或粘贴文本导入补丁，应用到工作区和索引，或按邮件补丁重建提交。推送可多选分支或标签，并为选定分支设置上游。实现见本条所在提交 `feat: 支持远端 refspec、补丁导入导出和批量推送`。回归见 `crates/git/tests/refspecs_and_patches.rs`、`e2e/refspecs-and-patches.spec.ts` 和 `e2e/patch-preview.spec.ts`。
+
+- [x] 等待 AI 生成时禁用生成入口，普通工作区刷新后仍会填入提交说明，暂存内容变化时提示重新生成。偏好设置支持低、中等、高推理强度，默认中等。修复见本条所在提交 `fix: 修复 AI 提交说明回填并配置推理强度`。回归见 `e2e/ai-commit-message.spec.ts`、`ai_reasoning_effort_defaults_to_medium_and_round_trips`、`suggestion_sends_selected_effort_to_the_responses_endpoint`、`suggestion_retries_if_the_endpoint_rejects_reasoning_effort` 和 `suggestion_rejects_a_diff_that_changed_while_the_model_was_replying`。
+
+- [x] 切回大仓库先发布可操作的缓存，有完整路径批次时先刷新这些行，再全仓核对。暂存完成后保留用户在等待期间重新选中的文件。Fetch 只新增无关引用时复用当前分支的历史行。普通 Push 联系真实远端，推送和「推到其他分支」支持自定义目标。修复见本条所在提交 `perf: 优化工作区刷新并完善推送目标`。回归见 `worktree_rules_and_large_batches_request_full_status`、`push_checks_the_live_remote_when_a_tracking_ref_matches`、`push_with_no_new_commit_reports_an_unreachable_remote`、`push_ref_can_address_a_full_remote_ref`，以及 `e2e/status-switch.spec.ts`、`e2e/stage-queue.spec.ts`、`e2e/operation-performance.spec.ts`、`e2e/sync-toolbar.spec.ts` 的相关三主题用例。 [分项实测](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
+
+- [x] 首次访问仓库先画可选中的提交行，稍后补推送状态。标签保留嵌套名和日期顺序，同名分支与标签按完整引用定位。已获取上游的普通快进拉取直接保留无交集的本地改动。推拉进度按任务发布，及时显示传输结束及后续核验。进度条使用纯色填充，减少 WebView2 长帧。本条所在提交 `perf: 加速仓库首屏与推拉流程`。回归见 `deferred_remote_marks_match_the_complete_history`、`tags_use_their_own_names_and_annotated_checkout_peels_to_the_commit`、`previously_fetched_fast_forward_keeps_disjoint_staged_and_unstaged_edits`、`sends_transfer_completion_before_git_closes_stderr`、`e2e/status-switch.spec.ts` 和 `e2e/operation-progress.spec.ts`。 [桌面复测](dev-docs/fork-client-comparison.md#2026-11-27-awegit-移植复测对照-6971d2a4)。
 
 - [x] 大仓库打开时先显示可操作侧栏，历史与工作区扫描、标签排序并行。复用引用和可达数据，减少读取提交差异时的 Git 调用。修复切换后迟到的读取、已删除上游、无 HEAD 的仓库搜索，以及引用未加载时的提交签署。本条所在提交 `perf: 加快大仓库打开和历史读取`。回归见 `e2e/status-switch.spec.ts`、`e2e/performance-refresh.spec.ts`、`current_history_uses_existing_visible_upstream`、`remote_inventory_preserves_names_and_local_urls_with_spaces`、`repository_search_can_read_other_branches_with_an_unborn_head` 和 `queued_commit_resolves_repository_sign_off_when_the_choice_is_omitted`。
 

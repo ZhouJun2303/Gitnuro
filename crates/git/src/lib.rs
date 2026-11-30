@@ -6,14 +6,17 @@
 mod autostash;
 mod change;
 mod cli;
+mod conflict_agent;
 mod fakeignore;
 mod fingerprint;
 pub mod flow;
 mod locks;
 mod model;
 mod ops;
+pub mod patch;
 mod proc;
 mod pull;
+pub mod remote;
 mod status_fallback;
 mod submodule;
 mod timing;
@@ -22,21 +25,26 @@ pub mod worktree;
 use std::path::{Path, PathBuf};
 
 pub use timing::{enter_timing, set_timing_trace, timing_context, timing_phase, timing_repository, TimingContext, TimingPhase, TimingScope};
-pub use pull::{refresh_state as pull_refresh_state, RefreshState as PullRefreshState};
+pub use pull::{current_head, refresh_state as pull_refresh_state, RefreshState as PullRefreshState};
 
 pub use change::{
-    blob_preview, blob_view, commit, conflict_sides, conflict_view, discard_hunk, discard_line,
+    blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
     discard_lines, file_diff, file_diff_with, file_preview, index_preview, launch_diff_pair, launch_diff_tool,
     launch_editor, launch_folder_editor, launch_merge_tool, porcelain_z_paths, range_diff, resolve_conflict,
     compact_directory_paths, resolve_conflicts, revision_bytes, stage_all, stage_hunk, stage_line, stage_lines, stage_paths,
-    staged_diff, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
-    ConflictSides, ConflictView, DiffLine, DiffLineKind, FileDiff, FilePreview, LineEdit,
+    staged_diff, staged_sizes, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
+    ConflictSides, ConflictView, DiffLine, DiffLineKind, FileDiff, FilePreview, LineEdit, StagedFileSize,
+};
+pub use conflict_agent::{
+    conflict_agent_plan, fakeignore_prompt, prompt_template, write_conflict_brief, ConflictAgentPlan,
+    ConflictAgentTask,
 };
 pub use cli::{
     cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,
     set_https_credentials, set_passphrase, set_progress, set_trace, stop_process_tree, use_bundled_git,
     common_repo_key, check_cancelled, cancel_token, check_path, with_cancellation, without_cancellation, with_operation_repo, GitRuntime, HttpsCredential, Session, Trace,
+    with_transfer_progress,
 };
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};
@@ -50,15 +58,16 @@ pub use model::{
     write_expanded_groups, write_hidden_refs, write_remote_account, write_sign_off, BlameLine,
     BlameSource, BranchRow, CommitDetail, CommitRow, InProgress, LfsLockRow, LocatedRef, RefSnapshot,
     commit_log_page, commit_log_page_with_revision, file_history_page, file_history_page_with_revision,
+    initial_commit_log, commit_remote_marks, CommitRemoteMarks,
     search_log_page, search_log_page_with_revision, reflog_page,
     ReflogRow, RemoteRow, RepoSummary, StaleIndexLock, StashRow, SubmoduleRow, TagRow,
 };
 pub use worktree::WorktreeRow;
 pub use ops::{
     approve_credential, cherry_preview, merge_preview, merge_state, merged_branches, perform, perform_stashed,
-    pick_history, push_commit_target, push_is_up_to_date, repo_facts, repo_facts_brief, scan_repositories, search_commits, set_repo_author,
+    pick_history, push_commit_target, repo_facts, repo_facts_brief, scan_repositories, search_commits, set_repo_author,
     tracked_directories, HotPath, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
-    RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
+    PushRefsKind, RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
 };
 
 use gix::bstr::BStr;

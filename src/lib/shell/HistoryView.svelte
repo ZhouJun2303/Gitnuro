@@ -10,7 +10,9 @@
   import { worktreeName } from "./worktrees";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { sampleReflog } from "../sample";
-  import { gravatarUrl, laneColors, onVirtualScroll, rowGraph, syncVirtualScroll, windowSlice, type GraphCell } from "../view";
+  import { gravatarUrl, onVirtualScroll, syncVirtualScroll, windowSlice } from "../view";
+  import { laneColors, rowGraph, type GraphRow } from "../commitGraph";
+  import { mergeGraphMenu } from "./menus";
   import type { Row, SearchKey } from "./types";
 
   const shell = getShell();
@@ -20,7 +22,14 @@
     getTop: () => shell.historyTop,
     setTop: (top: number) => { shell.historyTop = top; },
   };
-  const activeColor = $derived(shell.activeLaneColor());
+  const graphRows = $derived.by(() => {
+    if (shell.mode === "sample" || shell.reflogOn) return [];
+    const rows = shell.liveGraph.graph.rows;
+    const start = shell.historyStart;
+    const end = start + shell.historyRows.length;
+    if (rows.length < end) shell.graphVersion;
+    return rows.slice(start, end);
+  });
   const reflogWindow = $derived(windowSlice(shell.reflogRows, shell.historyTop, shell.rowCommit, 80, shell.windowRows(shell.historyHeight, shell.rowCommit)));
   const historyContentKey = $derived.by(() => {
     if (shell.reflogOn) return shell.mode === "sample" ? sampleReflog : shell.reflogRows;
@@ -106,10 +115,11 @@
             {:else}
               <div class="commit-window" style:height="{shell.historyItems.length * shell.rowCommit}px">
                 {#each shell.historyRows as commit, index (commit.id)}
-                  {@const graphRow = shell.liveGraph.rows[shell.historyStart + index] ?? []}
-                {@const tone = shell.laneTone(graphRow)}
-                {@const plate = shell.stashParts(commit.summary, commit.refs)}
+                  {@const graphRow = graphRows[index]}
+                  {@const plate = shell.stashParts(commit.summary, commit.refs)}
                   {@const worktrees = shell.worktreeHeads.get(commit.id) ?? []}
+                  {@const refLabels = shell.branchRefLabels(commit.refs)}
+                  {@const looseWorktrees = worktrees.filter((row) => !row.branch || !refLabels.includes(row.branch))}
                   <div
                     class="commit-row virtual"
                     class:match={shell.commitHit(shell.historyStart + index)}
@@ -119,7 +129,7 @@
                     data-commit-id={commit.id}
                     class:head={shell.refs?.head === commit.id}
                     class:unpushed={shell.isCommitUnpushed(commit)}
-                    class:pushed={(shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true}
+                    class:pushed={!commit.remoteMarksPending && (shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true}
                     class:remote-only={commit.remoteOnly === true}
                     class:good={shell.bisectMark(commit.id) === "good"}
                     class:bad={shell.bisectMark(commit.id) === "bad"}
@@ -144,16 +154,19 @@
                     }}
                     oncontextmenu={(event) => shell.openMenu(event, shell.commitMenu(commit))}
                   >
-                    {@render laneGraph(graphRow, commit.id)}
+                    {@render laneGraph(graphRow, commit.id, commit.parents.length > 1)}
                     <span class="commit-copy">
-                      {@render branchChips(shell.branchRefLabels(commit.refs), tone, activeColor)}
-                      {#if worktrees.length}
+                      {@render branchChips(refLabels, graphRow && laneColors[graphRow.color])}
+                      {#if looseWorktrees.length}
                         <span class="worktree-chips">
-                          {#each worktrees.slice(0, 2) as row (row.path)}
-                            <span class="worktree-chip" data-worktree-head title={row.path}>{shell.tr("chrome.worktrees")} · {worktreeName(shell, row)}</span>
+                          {#each looseWorktrees.slice(0, 2) as row (row.path)}
+                            <span class="worktree-chip" data-worktree-head title={row.path}>
+                              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="6" rx="1"/><rect x="13.5" y="4" width="7" height="6" rx="1"/><rect x="3.5" y="14" width="7" height="6" rx="1"/><rect x="13.5" y="14" width="7" height="6" rx="1"/></svg>
+                              <span>{shell.tr("chrome.worktrees")} · {worktreeName(shell, row)}</span>
+                            </span>
                           {/each}
-                          {#if worktrees.length > 2}
-                            <span class="worktree-chip" title={worktrees.slice(2).map((row) => row.path).join("\n")}>+{worktrees.length - 2}</span>
+                          {#if looseWorktrees.length > 2}
+                            <span class="worktree-chip" title={looseWorktrees.slice(2).map((row) => row.path).join("\n")}>+{looseWorktrees.length - 2}</span>
                           {/if}
                         </span>
                       {/if}
@@ -202,13 +215,17 @@
               <p class="empty">{shell.tr("chrome.noCommits")}</p>
             {:else}
               {#each shell.sampleShown as commit, index (commit.id)}
-                {@const graphRow = shell.sampleShownGraph.rows[index] ?? []}
-                {@const tone = shell.laneTone(graphRow)}
+                {@const graphRow = shell.sampleShownGraph.rows[index]}
                 {@const plate = shell.stashParts(commit.summary, commit.badges)}
-                <button class="commit-row" data-commit-id={commit.id} class:match={shell.commitHit(index)} class:current-match={index === shell.commitMatchCurrent} class:selected={shell.commitSelection.has(commit.id, shell.selectedCommit)} class:unpushed={shell.isCommitUnpushed(commit)} class:pushed={(shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true} class:remote-only={commit.remoteOnly === true} type="button" onclick={(event) => shell.selectSample(commit.id, event)} oncontextmenu={(event) => commit.badges.includes("stash") ? shell.openMenu(event, [{ label: shell.tr("menu.apply"), disabled: true }, { label: shell.tr("menu.pop"), disabled: true }, { label: shell.tr("menu.drop"), disabled: true }]) : shell.openMenu(event, shell.commitMenu(commit))}>
-                  {@render laneGraph(graphRow, commit.id)}
+                <div class="commit-row" data-commit-id={commit.id} class:match={shell.commitHit(index)} class:current-match={index === shell.commitMatchCurrent} class:selected={shell.commitSelection.has(commit.id, shell.selectedCommit)} class:unpushed={shell.isCommitUnpushed(commit)} class:pushed={(shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true} class:remote-only={commit.remoteOnly === true} role="button" tabindex="0" onclick={(event) => shell.selectSample(commit.id, event)} onkeydown={(event) => {
+                  if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  shell.selectSample(commit.id, event);
+                }} oncontextmenu={(event) => commit.badges.includes("stash") ? shell.openMenu(event, [{ label: shell.tr("menu.apply"), disabled: true }, { label: shell.tr("menu.pop"), disabled: true }, { label: shell.tr("menu.drop"), disabled: true }]) : shell.openMenu(event, shell.commitMenu(commit))}>
+                  {@render laneGraph(graphRow, commit.id, commit.parents.length > 1)}
                   <span class="commit-copy">
-                    {@render branchChips(shell.branchRefLabels(commit.badges), tone, activeColor)}
+                    {@render branchChips(shell.branchRefLabels(commit.badges), graphRow && laneColors[graphRow.color])}
                     {#if shell.plainRefLabels(commit.badges).length > 0}
                       <span class="badges">
                         {#each shell.plainRefLabels(commit.badges) as label (label)}<RefChip {label} kind={shell.refKind(label)} compact={shell.settings.compactBranchLabels} />{/each}
@@ -228,7 +245,7 @@
                     <span class="meta sha">{commit.id}</span>
                     <span class="meta date" title={commit.when}>{commit.when}</span>
                   </span>
-                </button>
+                </div>
               {/each}
             {/if}
           {/if}
@@ -249,38 +266,65 @@
 
       </div>
 
-{#snippet laneGraph(graphRow: GraphCell[], commitId: string)}
-      {@const drawn = rowGraph(graphRow)}
-      {@const owner = shell.mergeOwner(commitId)}
-      {@const folded = owner !== "" && !shell.mergeOpen(commitId)}
-      <span class="graph" class:foldable={owner !== ""} style:width="{drawn.width}px" role="presentation" title={owner ? (folded ? shell.tr("menu.unfold") : shell.tr("menu.fold")) : undefined} onclick={(event) => { if (!owner) return; event.stopPropagation(); shell.toggleFold(commitId); }}>
-        <svg class="graph-svg" viewBox="0 0 {drawn.width} 28" preserveAspectRatio="none">
-          {#each drawn.lines as stroke, index (`${commitId}-l-${index}`)}
-            <path d={stroke.d} class:dim={activeColor !== null && stroke.color !== activeColor} stroke={laneColors[stroke.color]} />
-          {/each}
-          {#each drawn.curves as stroke, index (`${commitId}-c-${index}`)}
-            <path d={stroke.d} class:dim={activeColor !== null && stroke.color !== activeColor} stroke={laneColors[stroke.color]} />
-          {/each}
-        </svg>
-        {#each drawn.nodes as node, index (`${commitId}-n-${index}`)}
-          <i class="graph-node" class:folded class:dim={activeColor !== null && node.color !== activeColor} style:left="{node.x - 4}px" style:background={folded ? "var(--canvas)" : laneColors[node.color]} style:box-shadow={folded ? `inset 0 0 0 2px ${laneColors[node.color]}` : undefined}></i>
+{#snippet laneGraph(graphRow: GraphRow | undefined, commitId: string, isMerge: boolean)}
+  {#if graphRow?.lines.length}
+    {@const drawn = rowGraph(graphRow, shell.rowCommit)}
+    {@const color = laneColors[graphRow.color]}
+    <span class="graph" style:width="{drawn.width}px" role="presentation" oncontextmenu={isMerge ? (event) => shell.openMenu(event, mergeGraphMenu(shell, commitId)) : undefined}>
+      <svg class="graph-svg" viewBox="0 0 {drawn.width} {drawn.height}" preserveAspectRatio="none" aria-hidden="true">
+        {#each drawn.strokes as stroke}
+          <path d={stroke.d} stroke={laneColors[stroke.color]} />
         {/each}
-      </span>
-    {/snippet}
+        {#if !isMerge && graphRow.column >= 0}
+          <circle class="graph-node" cx={drawn.x} cy={drawn.height / 2} r="1.7" fill={color} stroke={color} />
+        {/if}
+      </svg>
+      {#if isMerge && graphRow.column >= 0}
+        {@const collapsed = shell.mergeCollapsed(commitId)}
+        {@const label = shell.tr(collapsed ? "menu.unfold" : "menu.fold")}
+        <button
+          class="graph-toggle"
+          type="button"
+          style:left="{drawn.x}px"
+          style:--lane={color}
+          aria-label={label}
+          aria-expanded={!collapsed}
+          title={label}
+          onclick={(event) => { event.stopPropagation(); shell.toggleFold(commitId); }}
+        >
+          <svg viewBox="0 0 14 14" aria-hidden="true">
+            <circle cx="7" cy="7" r="5.75" />
+            <path d={collapsed ? "M5.25 3.5L8.75 7L5.25 10.5" : "M3.5 5.25L7 8.75L10.5 5.25"} />
+          </svg>
+        </button>
+      {/if}
+    </span>
+  {:else if !graphRow}
+    <span class="graph pending"></span>
+  {:else}
+    <span class="graph"></span>
+  {/if}
+{/snippet}
 
-{#snippet branchChips(labels: string[], tone: string | undefined, active: number | null)}
+{#snippet branchChips(labels: string[], tone: string | undefined)}
       {#if labels.length > 0}
         <span class="lane-names">
           {#each labels as label (label)}
             {@const remoteState = shell.branchRemoteState(label)}
-            <span class="lane-name" class:compact={shell.settings.compactBranchLabels} class:quiet={active !== null && tone !== laneColors[active]} class:local={shell.refKind(label) === "local"} style:--lane={tone ?? "var(--text-secondary)"} title={remoteState === "missing" ? `${label} · ${shell.tr("chrome.localOnly")}` : label}>
-              {#if shell.refKind(label) === "remote" && !shell.refs?.branches.some((branch) => branch.name === label)}
+            {@const kind = shell.refKind(label)}
+            {@const worktreePaths = kind === "local" ? (shell.refs?.worktrees ?? []).filter((row) => row.branch === label).map((row) => row.path) : []}
+            {@const chipTitle = [remoteState === "missing" ? `${label} · ${shell.tr("chrome.localOnly")}` : label, ...worktreePaths.map((path) => `${shell.tr("chrome.worktrees")}: ${path}`)].join("\n")}
+            <span class="lane-name" class:compact={shell.settings.compactBranchLabels} class:local={kind === "local"} style:--lane={tone ?? "var(--text-secondary)"} title={chipTitle}>
+              {#if kind === "remote" && !shell.refs?.branches.some((branch) => branch.name === label)}
                 <svg class="lane-remote" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="6" cy="6" r="1.15" fill="currentColor"/></svg>
               {/if}
               {#if remoteState === "missing"}
                 <span class="lane-dot missing"></span>
               {:else if remoteState === "mirrored"}
                 <span class="lane-dot mirrored"></span>
+              {/if}
+              {#if worktreePaths.length}
+                <svg class="line-icon lane-worktree" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="6" rx="1"/><rect x="13.5" y="4" width="7" height="6" rx="1"/><rect x="3.5" y="14" width="7" height="6" rx="1"/><rect x="13.5" y="14" width="7" height="6" rx="1"/></svg>
               {/if}
               <span>{label}</span>
             </span>

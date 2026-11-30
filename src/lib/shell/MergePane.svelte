@@ -1,100 +1,204 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { tick } from "svelte";
   import { getShell } from "./context";
-  import { hunkIncludes } from "./dialogs.svelte";
-  import { mergeBlocks, MergeLayout, type MergeSide } from "./mergeLayout";
+  import type { MergeDocument, MergeRow, MergeSide, MergeSourceSide } from "./mergeLayout";
 
-  let { side, onpick, onscroll }: { side: MergeSide; onpick: (index: number, side: "ours" | "theirs") => void; onscroll?: (event: Event) => void } = $props();
+  let { document, revision, side, rowHeight, minHeight, onpick, onedit, onscroll, onoverview }: {
+    document: MergeDocument;
+    revision: number;
+    side: MergeSide;
+    rowHeight: number;
+    minHeight: number;
+    onpick: (chunk: number, side: MergeSourceSide, line?: number) => void;
+    onedit?: (chunk: number, line: number, text: string) => void;
+    onscroll?: (viewport: HTMLElement) => void;
+    onoverview?: (line: number) => void;
+  } = $props();
+
   const shell = getShell();
   let viewport: HTMLDivElement;
-  let top = $state(0), height = $state(0), width = $state(0), revision = $state(0);
-  let scrollFrame = 0, measureFrame = 0;
-  const sourcePieces = $derived(side === "result" ? shell.mergePieces : side === "base" ? shell.mergeBase : shell.mergeSource);
-  const blocks = $derived(mergeBlocks(sourcePieces, side,
-    shell.tr("dialog.mergeEmpty"), shell.tr("dialog.mergeConflictMark"), side === "result" && shell.mergeEdited ? shell.mergeResult : undefined));
-  const layout = $derived(new MergeLayout(blocks, width));
-  const range = $derived.by(() => {
-    revision;
-    if (blocks.length <= 80) return { start: 0, end: blocks.length };
-    return { start: Math.max(0, layout.at(top) - 4), end: Math.min(blocks.length, layout.at(top + height) + 5) };
+  let viewportHeight = $state(0);
+  let viewportWidth = $state(0);
+  let top = $state(0);
+  let frame = 0;
+  let map = $state<HTMLCanvasElement>();
+  let editor = $state<HTMLTextAreaElement>();
+  let editing = $state<{ chunk: number; line: number; row: number; original: string; value: string } | null>(null);
+  const lineCount = $derived.by(() => { revision; return document.lineCount; });
+  const columns = $derived.by(() => { revision; return document.columns; });
+  const range = $derived({
+    start: Math.min(lineCount, Math.max(0, Math.floor(top / rowHeight) - 12)),
+    end: Math.min(lineCount, Math.ceil((top + viewportHeight) / rowHeight) + 12),
   });
-  const visible = $derived(blocks.slice(range.start, range.end));
-  const before = $derived.by(() => { revision; return layout.offset(range.start); });
-  const after = $derived.by(() => { revision; return Math.max(0, layout.height - layout.offset(range.end)); });
+  const blocks = $derived.by(() => { revision; return document.visible(side, range.start, range.end); });
 
-  function scrolled(event: Event) {
-    onscroll?.(event);
-    if (!scrollFrame) scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; top = viewport.scrollTop; });
-  }
-  function measure(node: HTMLElement, value: { index: number; layout: MergeLayout }) {
-    let current = value;
-    const observer = new ResizeObserver(() => {
-      if (current.layout !== untrack(() => layout)) return;
-      if (current.layout.measure(current.index, node.getBoundingClientRect().height) && !measureFrame) {
-        measureFrame = requestAnimationFrame(() => { measureFrame = 0; revision++; });
-      }
+  function scrolled() {
+    if (onscroll) { onscroll(viewport); return; }
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      refreshViewport();
     });
-    observer.observe(node);
-    return { update(next: typeof value) {
-      if (next.layout === current.layout && next.index === current.index) return;
-      current = next;
-      if (current.layout.measure(current.index, node.getBoundingClientRect().height) && !measureFrame) {
-        measureFrame = requestAnimationFrame(() => { measureFrame = 0; revision++; });
-      }
-    }, destroy() { observer.disconnect(); } };
   }
+
   export function element() { return viewport; }
-  export async function reveal(piece: number) {
-    // Selection changes the result's block heights. Read the new layout after Svelte flushes it.
+  export function height() { return viewportHeight; }
+
+  export function refreshViewport() {
+    top = viewport.scrollTop;
+    if (editing && (editing.row < range.start || editing.row >= range.end)) finishEdit();
+  }
+
+  export function finishEdit() {
+    if (!editing) return;
+    const { chunk, line, original, value } = editing;
+    editing = null;
+    if (value !== original) onedit?.(chunk, line, value);
+  }
+
+  async function edit(chunk: number, row: MergeRow) {
+    if (!onedit || shell.mergeApplying) return;
+    finishEdit();
+    const value = row.kind === "pending" ? "" : row.text.replace(/\r$/, "");
+    editing = { chunk, line: row.index, row: document.start(chunk) + row.index, original: value, value };
     await tick();
-    const index = blocks.findIndex((block) => block.piece === piece);
-    if (index < 0) return;
-    const start = layout.offset(index), end = layout.offset(index + 1);
-    if (start < viewport.scrollTop || end > viewport.scrollTop + viewport.clientHeight) {
-      viewport.scrollTop = start;
-      top = viewport.scrollTop;
-      await tick();
-    }
-    const node = viewport.querySelector<HTMLElement>(`[data-merge-piece="${piece}"]`);
-    if (node) {
-      const box = node.getBoundingClientRect(), pane = viewport.getBoundingClientRect();
-      if (box.top < pane.top || box.bottom > pane.bottom) {
-        viewport.scrollTop += box.top - pane.top;
-        top = viewport.scrollTop;
-      }
+    editor?.focus({ preventScroll: true });
+    editor?.setSelectionRange(value.length, value.length);
+  }
+
+  function editKey(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      editing = null;
+      viewport.focus({ preventScroll: true });
+    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      finishEdit();
+      viewport.focus({ preventScroll: true });
     }
   }
+
+  function editFocusedRow(event: KeyboardEvent) {
+    if (event.target !== viewport || event.key !== "Enter" || !onedit) return;
+    const row = Math.floor(top / rowHeight);
+    for (const block of blocks) {
+      const line = block.rows.find((item) => document.start(block.chunk) + item.index >= row && item.kind !== "padding");
+      if (!line) continue;
+      event.preventDefault();
+      event.stopPropagation();
+      void edit(block.chunk, line);
+      break;
+    }
+  }
+
+  $effect(() => () => cancelAnimationFrame(frame));
+
   $effect(() => {
-    layout;
-    untrack(() => { if (viewport) top = viewport.scrollTop; });
+    revision;
+    shell.settings.theme;
+    if (!map || viewportHeight < 1) return;
+    const context = map.getContext("2d");
+    if (!context) return;
+    const colors = getComputedStyle(map);
+    const scale = window.devicePixelRatio || 1;
+    const width = 6, usable = Math.max(1, viewportHeight - 4);
+    map.width = Math.ceil(width * scale);
+    map.height = Math.ceil(usable * scale);
+    context.scale(scale, scale);
+    const count = Math.max(1, document.lineCount);
+    const pending = colors.getPropertyValue("--merge-map-pending");
+    const resolved = colors.getPropertyValue("--merge-map-resolved");
+    for (const chunk of document.conflicts) {
+      const start = document.start(chunk), end = document.end(chunk);
+      context.fillStyle = document.isResolved(chunk) ? resolved : pending;
+      context.fillRect(0, Math.min(usable - 2, start / count * usable), width, Math.max(2, (end - start) / count * usable));
+    }
   });
-  $effect(() => () => { cancelAnimationFrame(scrollFrame); cancelAnimationFrame(measureFrame); });
+
+  function jumpFromMap(event: MouseEvent) {
+    if (!onoverview) return;
+    if (event.detail === 0) {
+      const next = document.conflicts.find((chunk) => document.start(chunk) > Math.floor(top / rowHeight));
+      onoverview(next === undefined ? 0 : document.start(next));
+      return;
+    }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const offset = event.clientY - rect.top;
+    onoverview(offset <= 2 ? 0 : offset >= rect.height - 2 ? lineCount : offset / rect.height * lineCount);
+  }
+
+  function display(text: string) {
+    return text.endsWith("\r") ? text.slice(0, -1) : text;
+  }
 </script>
 
-<div class={side === "result" ? "merge-result-scroll" : `merge-side ${side === "theirs" ? "left" : side === "ours" ? "right" : "base"}`}
-  bind:this={viewport} bind:clientHeight={height} bind:clientWidth={width} onscroll={scrolled}>
-  {#if before > 0}<div class="merge-spacer" style:height="{before}px"></div>{/if}
-  {#each visible as block, offset (block.key)}
-    {@const piece = sourcePieces[block.piece] ?? shell.mergePieces[block.piece]}
-    {@const selected = piece?.kind === "hunk" && (side === "ours" || side === "theirs") && hunkIncludes(piece.pick, side)}
-    <div class="merge-block" data-merge-piece={block.piece} use:measure={{ index: range.start + offset, layout }}>
-      {#if (side === "ours" || side === "theirs") && block.kind === "hunk"}
-        <div class="merge-cell hunk" class:on={selected} data-merge-hunk={block.piece} role="group">
-          <pre class:empty={block.empty}>{block.text}</pre>
-          <button class="merge-hover-btn" class:remove={selected} type="button" disabled={shell.mergeApplying}
-            aria-pressed={selected} onclick={() => onpick(block.piece, side === "theirs" ? "theirs" : "ours")}>
-            {shell.tr(selected ? side === "theirs" ? "dialog.removeLeft" : "dialog.removeRight" : side === "theirs" ? "dialog.selectLeft" : "dialog.selectRight")}
-          </button>
+<div class="merge-editor" class:with-map={!!onoverview}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The scroll region supports keyboard navigation and opening the result editor.) -->
+  <div
+    class={side === "result" ? "merge-result-scroll" : side === "theirs" ? "merge-side left" : "merge-side right"}
+    role="region" aria-label={side === "result" ? shell.tr("dialog.result") : side === "theirs" ? shell.mergeLeft : shell.mergeRight}
+    tabindex="0" bind:this={viewport} bind:clientHeight={viewportHeight} bind:clientWidth={viewportWidth} onscroll={scrolled} onkeydown={editFocusedRow}
+    style:--merge-gutter={Math.max(2, String(lineCount).length) + "ch"}
+    style:--merge-columns={columns + "ch"}
+    style:--merge-viewport={viewportWidth + "px"}
+  >
+    <div class="merge-document">
+      <div class="merge-spacer" style:height={range.start * rowHeight + "px"}></div>
+      {#each blocks as block (block.chunk)}
+        <div class="merge-block" data-merge-piece={block.chunk}>
+          {#if side !== "result" && block.conflict}
+            <div class="merge-cell hunk" data-merge-hunk={block.chunk} role="group">
+              <div class="merge-hunk-actions">
+                <button class="merge-hover-btn" type="button" disabled={shell.mergeApplying}
+                  aria-pressed={block.allSelected} onclick={() => onpick(block.chunk, side)}>
+                  {shell.tr(block.allSelected ? side === "theirs" ? "dialog.removeLeft" : "dialog.removeRight" : side === "theirs" ? "dialog.selectLeft" : "dialog.selectRight")}
+                </button>
+              </div>
+              {#each block.rows as row (row.index)}
+                <div class="merge-row {row.kind}">
+                  {#if row.kind === "padding"}
+                    <span class="merge-line-number"></span>
+                  {:else}
+                    <button class="merge-line-number merge-line-pick" type="button" class:selected={row.selected} aria-pressed={row.selected}
+                      aria-label={row.number === undefined ? shell.tr("dialog.mergeEmpty") : shell.tr("dialog.mergeSelectLine", { line: String(row.number) })}
+                      disabled={shell.mergeApplying} onclick={() => onpick(block.chunk, side, row.index)}>{row.number ?? "–"}</button>
+                  {/if}
+                  <span class="merge-code" class:empty={row.empty}>{row.empty ? shell.tr("dialog.mergeEmpty") : display(row.text)}</span>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class={side === "result" ? block.conflict && block.resolved ? "merge-result-hunk" : "merge-result-text" : "merge-cell context"}
+              class:merge-pending={side === "result" && block.conflict && !block.resolved}
+              data-merge-result={side === "result" && block.conflict ? block.chunk : undefined}>
+              {#each block.rows as row (row.index)}
+                <div class="merge-row {row.kind}" class:merge-conflict-mark={row.kind === "pending"}>
+                  <span class="merge-line-number" aria-hidden="true">{row.number ?? ""}</span>
+                  {#if editing?.chunk === block.chunk && editing.line === row.index}
+                    <textarea class="merge-inline-edit" bind:this={editor} bind:value={editing.value} rows="1" wrap="off" spellcheck="false"
+                      aria-label={shell.tr("dialog.editResult")} onblur={finishEdit} onkeydown={editKey}></textarea>
+                  {:else if onedit && row.kind !== "padding"}
+                    <button class="merge-code merge-edit-line" tabindex="-1" type="button" disabled={shell.mergeApplying} onclick={() => void edit(block.chunk, row)}>
+                      {row.kind === "pending" ? shell.tr("dialog.mergeConflictMark") : display(row.text)}
+                    </button>
+                  {:else}
+                    <span class="merge-code">{display(row.text)}</span>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
         </div>
-      {:else if side !== "result"}
-        <pre class="merge-cell context">{block.text}</pre>
-      {:else if block.kind === "pending"}
-        <div class="merge-conflict-mark" data-merge-result={block.piece}>{block.text}</div>
-      {:else}
-        <pre class={block.kind === "hunk" && piece?.kind === "hunk" ? `merge-result-hunk pick-${piece.pick}` : "merge-result-text"}
-          data-merge-result={block.kind === "hunk" ? block.piece : undefined} class:merge-manual-preview={block.kind === "manual"}>{block.text}</pre>
-      {/if}
+      {/each}
+      <div class="merge-spacer" style:height={((lineCount - range.end) * rowHeight + (minHeight ? Math.max(0, viewportHeight - minHeight) : 0)) + "px"}></div>
     </div>
-  {/each}
-  {#if after > 0}<div class="merge-spacer" style:height="{after}px"></div>{/if}
+  </div>
+  {#if onoverview && document.total > 0}
+    <button type="button" class="merge-overview" aria-label={shell.tr("dialog.mergeConflictOverview")} disabled={shell.mergeApplying} onclick={jumpFromMap}>
+      <canvas class="merge-scroll-map" bind:this={map} aria-hidden="true"></canvas>
+    </button>
+  {/if}
 </div>

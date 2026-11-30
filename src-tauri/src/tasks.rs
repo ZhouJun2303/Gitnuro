@@ -80,13 +80,6 @@ pub fn install(app: tauri::AppHandle) { let _ = APP.set(app); install_progress()
 
 pub fn install_progress() {
     awegit_git::set_progress(|path, percent| {
-        let key = awegit_git::repo_key(Path::new(path));
-        let id = {
-            let registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
-            registry.tasks.values().find(|task| matches!(task.snapshot.state.as_str(), "running" | "cancelling")
-                && awegit_git::repo_key(Path::new(&task.snapshot.path)) == key).map(|task| task.snapshot.id.clone())
-        };
-        if let Some(id) = id { update_progress(&id, |progress| progress.transfer(percent)); }
         if let Some(app) = APP.get() { let _ = app.emit("git-progress", super::GitProgress { path: path.into(), percent }); }
     });
 }
@@ -358,8 +351,12 @@ pub fn run<T>(id: &str, body: impl FnOnce() -> Result<T, String>, outcome: impl 
     update_progress(id, Progress::prepared);
     let task_id = id.to_string();
     let observer = Arc::new(move |event: awegit_git::flow::Event| observe(&task_id, &event));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| awegit_git::flow::observe(observer, || awegit_git::with_cancellation(token.clone(), body))))
-        .unwrap_or_else(|_| Err("Task stopped unexpectedly".into()));
+    let task_id = id.to_string();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        awegit_git::with_transfer_progress(move |_, percent| update_progress(&task_id, |progress| progress.transfer(percent)), || {
+            awegit_git::flow::observe(observer, || awegit_git::with_cancellation(token, body))
+        })
+    })).unwrap_or_else(|_| Err("Task stopped unexpectedly".into()));
     let state = match &result {
         Ok(value) => outcome(value),
         Err(error) if error.starts_with("awegit:cancelled:") => "cancelled",
@@ -409,7 +406,8 @@ pub fn verifying() {
     let Some(id) = CURRENT.with(|current| current.borrow().clone()) else { return };
     let mut registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
     let Some(task) = registry.tasks.get_mut(&id) else { return };
-    if task.verifying.is_none() { task.verifying = Some(Instant::now()); }
+    if task.verifying.is_some() { return; }
+    task.verifying = Some(Instant::now());
     task.progress.verifying();
     task.snapshot.percent = task.progress.percent;
     task.snapshot.phase = task.progress.phase.into();
@@ -549,12 +547,12 @@ fn verified_push(repo: &Path, prerequisite: &str, force_with_lease: bool, killer
     }
     let (remote, remote_branch, set_upstream) = awegit_git::push_commit_target(repo, &branch).map_err(|error| error.to_string())?;
     let target = serde_json::json!({ "remote": remote, "branch": branch, "remoteBranch": remote_branch });
-    Ok((awegit_git::Mutation::PushRef { remote, branch, source_commit: Some(head), remote_branch, set_upstream, force_with_lease, force: false, tags: false, killer_push, rebase }, target))
+    Ok((awegit_git::Mutation::PushRef { remote, branch, source_commit: Some(head), remote_branch, remote_ref: None, set_upstream, force_with_lease, force: false, tags: false, killer_push, rebase }, target))
 }
 
 /// Keep the original IPC names so desktop and lab exercise exactly the same commands.
 pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
-    if matches!(args.pointer("/request/action").and_then(Value::as_str), Some("push" | "pull")) && args.get("__pushCommit").is_none() {
+    if matches!(args.pointer("/request/action").and_then(Value::as_str), Some("push" | "pull" | "applyPatch" | "importPatch")) && args.get("__pushCommit").is_none() {
         if let Some(branch) = args.get("__branch") {
             let repo = super::repo_from(arg(args, "path")?)?;
             let current = awegit_git::current_branch(&repo).map_err(|error| error.to_string())?;
@@ -565,7 +563,7 @@ pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
     }
     validate_diff(args)?;
     if let Some(expected) = args.get("__expectedConflict") {
-        let report = super::conflict_sides(arg(args, "path")?, arg(expected, "file")?)?;
+        let report = super::read_conflict_sides(arg(args, "path")?, arg(expected, "file")?, None)?;
         if expected.get("version").and_then(Value::as_str) != Some(report.version.as_str()) {
             return Err("Conflict content changed outside this editor. Reload before saving. / 冲突文件已在外部改变，请重新加载后保存。".into());
         }
@@ -1062,7 +1060,7 @@ mod tests {
     fn stale_conflict_editor_cannot_overwrite_an_external_file_edit() {
         let repo = Repo::new(); let file = repo.0.join("file.txt");
         std::fs::write(&file, "original\n").unwrap();
-        let sides = super::super::conflict_sides(Some(repo.0.to_string_lossy().into()), "file.txt".into()).unwrap();
+        let sides = super::super::read_conflict_sides(Some(repo.0.to_string_lossy().into()), "file.txt".into(), None).unwrap();
         std::fs::write(&file, "external\n").unwrap();
         let args = json!({ "path": repo.0, "request": { "action": "resolve", "file": "file.txt", "side": "text", "text": "from stale editor" },
             "__expectedConflict": { "file": "file.txt", "version": sides.version } });

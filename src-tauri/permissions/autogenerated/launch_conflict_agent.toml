@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-launch-conflict-agent"
+description = "Enables the launch_conflict_agent command without any pre-configured scope."
+commands.allow = ["launch_conflict_agent"]
+
+[[permission]]
+identifier = "deny-launch-conflict-agent"
+description = "Denies the launch_conflict_agent command without any pre-configured scope."
+commands.deny = ["launch_conflict_agent"]

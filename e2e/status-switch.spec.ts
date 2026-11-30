@@ -1,7 +1,38 @@
 import { expect, test } from "@playwright/test";
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { openLabScene, pinLabSettings } from "./helpers";
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`${theme} paints selectable history before remote marks and updates the same row`, async ({ page }) => {
+    let releaseMarks!: () => void;
+    const pending = new Promise<void>((resolve) => { releaseMarks = resolve; });
+    let firstId = "";
+    await pinLabSettings(page, { theme, fetchAutomatically: false, statusInterval: 0 });
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "commit_remote_marks") return route.fallback();
+      firstId = args.ids[0];
+      await pending;
+      await route.fulfill({ json: { ok: true, value: { unpushed: [firstId], remoteOnly: [] } } });
+    });
+    try {
+      await page.goto(`/?scene=clean&theme=${theme}`, { waitUntil: "domcontentloaded" });
+      await page.locator('.sidebar [data-section="history"]').click();
+      await expect.poll(() => firstId).not.toBe("");
+      const commit = page.locator(`.commit-row[data-commit-id="${firstId}"]`);
+      await expect(commit).toBeVisible();
+      await expect(commit).not.toHaveClass(/\b(unpushed|pushed|remote-only)\b/);
+      await commit.click();
+      await expect(commit).toHaveAttribute("aria-pressed", "true");
+      releaseMarks();
+      await expect(commit).toHaveClass(/\bunpushed\b/);
+      await expect(commit).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      releaseMarks();
+    }
+  });
+
   test(`${theme} reads and selects history while the initial file status and refs are pending`, async ({ page }) => {
     let finishStatus!: () => void;
     const gate = new Promise<void>((resolve) => { finishStatus = resolve; });
@@ -76,9 +107,71 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await expect(page.locator(submoduleChange)).toBeVisible();
     await expect(page.getByText("Could not determine status for submodule", { exact: false })).toHaveCount(0);
   });
+
+  test(`${theme} paints cached files while a quiet watcher misses 700 files`, async ({ page }) => {
+    const folder = mkdtempSync(resolve(".lab/repos/even/awegit-watch-"));
+    const cached = join(folder, "cached.txt");
+    const added: string[] = [];
+    let unblock!: () => void;
+    const blocked = new Promise<void>((done) => { unblock = done; });
+    let inspect = false;
+    let checked = false;
+    let partial = 0;
+    let full = 0;
+    try {
+      writeFileSync(cached, "cached content\n");
+      await pinLabSettings(page, { locale: "en", fetchAutomatically: false, statusInterval: 0, fileLayout: "list" });
+      await openLabScene(page, "workspace-tabs", ".chrome-tabs .tab", { theme });
+      await page.route("**/__lab/invoke", async (route) => {
+        const { cmd, args } = route.request().postDataJSON();
+        if (!inspect || !/[\\/]even$/.test(args.path ?? "")) return route.fallback();
+        if (cmd === "status_probe") {
+          const response = await route.fetch();
+          const data = await response.json();
+          checked = true;
+          return route.fulfill({ json: { ...data, value: { ...data.value, watcherAlive: true } } });
+        }
+        if (cmd === "workspace_status_paths") partial++;
+        if (cmd !== "workspace_status") return route.fallback();
+        full++;
+        await blocked;
+        return route.fallback();
+      });
+      const tab = (name: string) => page.locator(`.tab[data-repo$="${name}"] .file-select`);
+      const row = (name: string) => page.locator(`.unstaged-pane .file-select[title="${basename(folder)}/${name}"]`);
+      const preview = page.locator("section.diff .diff-body").getByText(/^\+?cached content$/).first();
+      await tab("even").click();
+      await expect(row("cached.txt")).toBeVisible();
+      await row("cached.txt").click();
+      await expect(preview).toBeVisible();
+      await tab("full").click();
+      await expect(page.locator(".tab.active[data-repo$='full']")).toBeVisible();
+      for (let index = 0; index < 700; index++) {
+        const path = join(folder, `new-${String(index).padStart(3, "0")}.txt`);
+        writeFileSync(path, "new file\n");
+        added.push(path);
+      }
+      inspect = true;
+      await tab("even").click();
+      await expect.poll(() => checked && full === 1).toBe(true);
+      await expect(row("cached.txt")).toBeVisible();
+      await expect(row("new-000.txt")).toHaveCount(0);
+      await row("cached.txt").click();
+      await expect(preview).toBeVisible();
+      unblock();
+      await expect(row("new-000.txt")).toBeVisible();
+      expect(partial).toBe(0);
+    } finally {
+      unblock();
+      await page.unrouteAll({ behavior: "wait" });
+      for (const path of added) unlinkSync(path);
+      unlinkSync(cached);
+      rmdirSync(folder);
+    }
+  });
 }
 
-test("a quiet watcher keeps the painted status and a named edit refreshes only those paths", async ({ page }) => {
+test("only a complete named batch can publish a path-limited status before the full scan", async ({ page }) => {
   await page.goto("/?scene=clean");
   await expect(page.locator('[data-lab-scene="clean"]')).toBeVisible();
   const result = await page.evaluate(async () => {
@@ -88,7 +181,7 @@ test("a quiet watcher keeps the painted status and a named edit refreshes only t
     const { ShellState } = await import(/* @vite-ignore */ statePath);
     const fingerprint = { head: "ref: refs/heads/main", refId: "abc", indexLen: 10, indexSum: "ff", submoduleSum: "child-one", worktreeSum: "checkout-one" };
     const probe = { fingerprint, revision: 4, watcherAlive: true };
-    const trust = planStatusRefresh({ fingerprint, seen: 4, unverified: false, probe, note: null });
+    const quiet = planStatusRefresh({ fingerprint, seen: 4, unverified: false, probe, note: null });
     const staleIndex = planStatusRefresh({
       fingerprint, seen: 4, unverified: false,
       probe: { ...probe, fingerprint: { ...fingerprint, indexSum: "ee" } }, note: null,
@@ -104,6 +197,8 @@ test("a quiet watcher keeps the painted status and a named edit refreshes only t
     const cold = planStatusRefresh({ fingerprint, seen: 0, unverified: true, probe: { ...probe, watcherAlive: false, revision: 0 }, note: null });
     const noted = mergeWatchNote(null, "status", 5, ["src/a.ts"]);
     const paths = planStatusRefresh({ fingerprint, seen: 4, unverified: false, probe: { ...probe, revision: 5 }, note: noted });
+    const stillDebouncing = planStatusRefresh({ fingerprint, seen: 4, unverified: false, probe: { ...probe, revision: 6 }, note: noted });
+    const large = mergeWatchNote(null, "status", 5, Array.from({ length: 700 }, (_, index) => `new/${index}`));
     const overflow = planStatusRefresh({
       fingerprint, seen: 4, unverified: false, probe: { ...probe, revision: 9 },
       note: mergeWatchNote(noted, "full", 9, null),
@@ -119,14 +214,16 @@ test("a quiet watcher keeps the painted status and a named edit refreshes only t
     shell.noteRepoWatch("D:/Two", "full", 4, null);
     const one = shell.repoWatchNotes.get("d:/one");
     const two = shell.repoWatchNotes.get("d:/two");
-    return { trust, staleIndex, staleSubmodule, staleWorktree, cold, paths, overflow, missed, one, two };
+    return { quiet, staleIndex, staleSubmodule, staleWorktree, cold, paths, stillDebouncing, large, overflow, missed, one, two };
   });
-  expect(result.trust).toEqual({ kind: "trust" });
+  expect(result.quiet).toEqual({ kind: "full" });
   expect(result.staleIndex).toEqual({ kind: "full" });
   expect(result.staleSubmodule).toEqual({ kind: "full" });
   expect(result.staleWorktree).toEqual({ kind: "full" });
   expect(result.cold).toEqual({ kind: "full" });
   expect(result.paths).toEqual({ kind: "paths", paths: ["src/a.ts"] });
+  expect(result.stillDebouncing).toEqual({ kind: "full" });
+  expect(result.large).toEqual({ revision: 5, scope: "full", paths: null });
   expect(result.overflow).toEqual({ kind: "full" });
   expect(result.missed).toEqual({ kind: "full" });
   expect(result.one).toEqual({ revision: 3, scope: "status", paths: ["a.ts", "b.ts"] });

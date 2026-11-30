@@ -14,11 +14,10 @@ export type StatusProbe = {
 };
 
 export type OpenPlan =
-  | { kind: "trust" }
   | { kind: "paths"; paths: string[] }
   | { kind: "full" };
 
-const PATH_LIMIT = 512;
+export const STATUS_PATH_LIMIT = 512;
 
 export function sameFingerprint(left: StatusFingerprint | null | undefined, right: StatusFingerprint | null | undefined) {
   if (left === right) return true;
@@ -28,9 +27,9 @@ export function sameFingerprint(left: StatusFingerprint | null | undefined, righ
 }
 
 /**
- * Decide whether switching back can keep the painted status.
- * A quiet watcher plus an unchanged HEAD and index skips the work tree.
- * Anything else is a full read, unless the watcher named a short path list.
+ * An unchanged index and a complete batch of named events let us paint a
+ * provisional update. The watcher covers selected directories, so even an
+ * unchanged revision needs a full worktree read when returning to a tab.
  */
 export function planStatusRefresh(input: {
   fingerprint: StatusFingerprint | null | undefined;
@@ -42,28 +41,21 @@ export function planStatusRefresh(input: {
   if (input.unverified || !input.fingerprint || !input.probe?.watcherAlive || !sameFingerprint(input.fingerprint, input.probe.fingerprint)) {
     return { kind: "full" };
   }
-  const seen = input.seen || 0;
   const note = input.note;
-  if (note && note.revision > seen && (note.scope === "full" || !note.paths)) return { kind: "full" };
-  if ((input.probe.revision || 0) !== seen) {
-    if (note && note.scope === "status" && note.paths && note.paths.length > 0 && note.paths.length <= PATH_LIMIT && note.revision >= input.probe.revision) {
-      return { kind: "paths", paths: note.paths };
-    }
-    return { kind: "full" };
+  if (note?.scope === "status" && note.revision > input.seen && note.revision === input.probe.revision
+    && note.paths?.length && note.paths.length <= STATUS_PATH_LIMIT) {
+    return { kind: "paths", paths: note.paths };
   }
-  return { kind: "trust" };
+  return { kind: "full" };
 }
 
 export function mergeWatchNote(previous: WatchNote | null, scope: "status" | "full", revision: number, paths: string[] | null | undefined): WatchNote {
-  const incoming = scope === "full" || paths == null ? null : [...new Set(paths)];
+  const incoming = scope === "status" && revision > 0 && paths?.length && paths.length <= STATUS_PATH_LIMIT ? paths : null;
   const nextRevision = Math.max(previous?.revision ?? 0, revision);
-  if (!previous) {
-    return incoming == null ? { revision: nextRevision, scope: "full", paths: null } : { revision: nextRevision, scope: "status", paths: incoming };
-  }
-  if (previous.scope === "full" || previous.paths == null || incoming == null) {
+  if (!incoming || (previous && (previous.scope === "full" || previous.paths == null))) {
     return { revision: nextRevision, scope: "full", paths: null };
   }
-  const merged = [...new Set([...previous.paths, ...incoming])];
-  if (merged.length > PATH_LIMIT) return { revision: nextRevision, scope: "full", paths: null };
+  const merged = [...new Set([...(previous?.paths ?? []), ...incoming])];
+  if (merged.length > STATUS_PATH_LIMIT) return { revision: nextRevision, scope: "full", paths: null };
   return { revision: nextRevision, scope: "status", paths: merged };
 }

@@ -1,6 +1,7 @@
 //! Commit-message suggestion. The key stays in the OS credential store, `XAI_API_KEY`, or `OPENAI_API_KEY`.
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::settings::Settings;
 
@@ -70,39 +71,45 @@ pub fn suggest(repo: &std::path::Path, settings: &Settings) -> Result<Suggestion
         &diff,
         &types,
     );
-    let xai = base.contains("api.x.ai");
+    let responses = base.ends_with("/responses")
+        || (base.contains("api.x.ai") && !base.ends_with("/chat/completions"));
+    let (endpoint, effort_field) = if responses {
+        ("/responses", "reasoning")
+    } else {
+        ("/chat/completions", "reasoning_effort")
+    };
+    let url = if base.ends_with(endpoint) { base } else { format!("{base}{endpoint}") };
+    let mut effort = Some(settings.ai_reasoning_effort);
     let system = format!(
         "You write git commit messages. Write in {language} only, never in another language. \
 The first line must match type: description. type is {}. No scope. Reply with the message only.",
         types.join(", ")
     );
-    let ask = |prompt: &str| -> Result<String, String> {
-        let (url, mut body) = if xai {
-            let body = serde_json::json!({ "model": model, "input": prompt });
-            (format!("{base}/responses"), body)
+    let mut ask = |prompt: &str| -> Result<String, String> {
+        let mut body = if responses {
+            serde_json::json!({ "model": model, "input": prompt })
         } else {
-            let body = serde_json::json!({
+            serde_json::json!({
                 "model": model,
                 "messages": [
                     { "role": "system", "content": system },
                     { "role": "user", "content": prompt }
                 ]
-            });
-            (format!("{base}/chat/completions"), body)
+            })
         };
+        if let Some(effort) = effort {
+            body[effort_field] = if responses { serde_json::json!({ "effort": effort }) } else { serde_json::json!(effort) };
+        }
         if settings.ai_temperature > 0.0 {
             body["temperature"] = serde_json::json!(settings.ai_temperature);
         }
-        let payload = serde_json::to_string(&body).map_err(|error| error.to_string())?;
-        let text = post_json(&url, &key, &payload)?;
-        let value: serde_json::Value =
-            serde_json::from_str(&text).map_err(|_| text.clone())?;
-        if let Some(message) = value
-            .pointer("/error/message")
-            .and_then(|item| item.as_str())
-        {
-            return Err(message.to_string());
+        let mut response = post_json(&url, &key, &body.to_string())?;
+        if effort.is_some() && rejects_reasoning(&response, effort_field) {
+            effort = None;
+            body.as_object_mut().expect("request is an object").remove(effort_field);
+            response = post_json(&url, &key, &body.to_string())?;
         }
+        let value = parse_endpoint(response.status, &response.body)?;
         Ok(extract_text(&value))
     };
     let answer = ask(&prompt)?;
@@ -125,7 +132,7 @@ The first line must match type: description. type is {}. No scope. Reply with th
     }
     let (files, branch, _, diff) = awegit_git::prompt_facts(repo, settings.fake_ignore).map_err(|error| error.to_string())?;
     if prompt_version(&files, &branch, &diff) != input_version {
-        return Err("The staged changes changed during generation. Generate a new message. / 暂存内容已变化，请重新生成提交说明。".into());
+        return Err("The staged changes changed during generation. Generate a new message.".into());
     }
     Ok(suggestion)
 }
@@ -208,7 +215,7 @@ pub fn review(repo: &std::path::Path, settings: &Settings, base: &str) -> Result
         format!("{base_url}/chat/completions")
     };
     let payload = serde_json::to_string(&body).map_err(|error| error.to_string())?;
-    let text = post_json(&url, &key, &payload)?;
+    let text = post_json(&url, &key, &payload)?.body;
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| text.clone())?;
     if let Some(message) = value
         .pointer("/error/message")
@@ -316,7 +323,7 @@ fn parse_endpoint(status: u16, body: &str) -> Result<serde_json::Value, String> 
             format!("The endpoint did not return JSON. {sample}")
         }
     })?;
-    if status >= 400 || value.get("error").is_some() {
+    if status >= 400 || value.get("error").is_some_and(|error| !error.is_null()) {
         let message = value
             .pointer("/error/message")
             .and_then(|item| item.as_str())
@@ -342,15 +349,31 @@ fn http_get(url: &str, key: &str) -> Result<(u16, String), String> {
     Ok((response.status, response.body))
 }
 
-fn post_json(url: &str, key: &str, payload: &str) -> Result<String, String> {
+fn post_json(url: &str, key: &str, payload: &str) -> Result<crate::http::HttpResponse, String> {
     let auth = format!("Bearer {key}");
-    let response = crate::http::send(
+    crate::http::send(
         "POST",
         url,
         &[("Content-Type", "application/json"), ("Authorization", &auth)],
         Some(payload),
-    )?;
-    Ok(response.body)
+    )
+}
+
+fn rejects_reasoning(response: &crate::http::HttpResponse, field: &str) -> bool {
+    if !matches!(response.status, 400 | 422) {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&response.body) else { return false };
+    if let Some(param) = value.pointer("/error/param").and_then(Value::as_str) {
+        return param == field || (field == "reasoning" && param == "reasoning.effort");
+    }
+    let message = value.pointer("/error/message").and_then(Value::as_str)
+        .or_else(|| value.get("error").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    (message.contains(field) || message.contains("reasoning effort"))
+        && ["unsupported", "not supported", "unknown", "unrecognized", "unexpected"]
+            .iter().any(|reason| message.contains(reason))
 }
 
 fn extract_text(value: &serde_json::Value) -> String {
@@ -679,11 +702,22 @@ mod tests {
                 .output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         }
+
     }
 
     impl Drop for SuggestRepo {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn suggest_settings(port: u16, endpoint: &str) -> Settings {
+        Settings {
+            ai_enabled: true,
+            ai_api_key: "fixture-key".into(),
+            ai_base_url: format!("http://127.0.0.1:{port}{endpoint}"),
+            ai_language: "en".into(),
+            ..Settings::default()
         }
     }
 
@@ -699,18 +733,16 @@ mod tests {
         ] {
             let (port, request) = serve_captured("200 OK", r#"{"choices":[{"message":{"content":"fix: describe staged changes"}}]}"#);
             let settings = Settings {
-                ai_enabled: true,
-                ai_api_key: "fixture-key".into(),
-                ai_base_url: format!("http://127.0.0.1:{port}/v1"),
-                ai_language: "en".into(),
                 ai_prompt_style: style.into(),
                 ai_prompt: custom.into(),
                 fake_ignore,
-                ..Settings::default()
+                ..suggest_settings(port, "/v1")
             };
             assert_eq!(suggest(&repo.0, &settings).unwrap().summary, "fix: describe staged changes");
-            let body = request.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let (line, body) = request.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert_eq!(line, "POST /v1/chat/completions HTTP/1.1");
             let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["reasoning_effort"], "medium");
             let prompt = body.pointer("/messages/1/content").unwrap().as_str().unwrap();
             assert!(prompt.contains("visible.txt"), "{prompt}");
             assert!(prompt.contains("+STAGED_VISIBLE"), "{prompt}");
@@ -721,6 +753,61 @@ mod tests {
         }
         assert_eq!(std::fs::read(repo.0.join(".git/index")).unwrap(), index);
         assert_eq!(std::fs::read_to_string(repo.0.join("visible.txt")).unwrap(), "LATER_UNSTAGED\n");
+    }
+
+    #[test]
+    fn suggestion_sends_selected_effort_to_the_responses_endpoint() {
+        let repo = SuggestRepo::new();
+        let (port, request) = serve_captured(
+            "200 OK",
+            r#"{"error":null,"output":[{"type":"message","content":[{"type":"output_text","text":"fix: keep the subject\n\nInclude the body."}]}]}"#,
+        );
+        let settings = Settings {
+            ai_reasoning_effort: crate::settings::ReasoningEffort::High,
+            ai_prompt_style: "long".into(),
+            ..suggest_settings(port, "/v1/responses")
+        };
+        let suggestion = suggest(&repo.0, &settings).unwrap();
+        assert_eq!(suggestion.summary, "fix: keep the subject");
+        assert_eq!(suggestion.description, "Include the body.");
+        let (line, body) = request.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(line, "POST /v1/responses HTTP/1.1");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn suggestion_retries_if_the_endpoint_rejects_reasoning_effort() {
+        let repo = SuggestRepo::new();
+        let (port, requests) = serve_requests(2, |index| match index {
+            0 => ("400 Bad Request", r#"{"error":{"message":"Unsupported parameter: reasoning_effort"}}"#),
+            _ => ("200 OK", r#"{"choices":[{"message":{"content":"fix: describe staged changes"}}]}"#),
+        });
+        let settings = suggest_settings(port, "/v1/chat/completions");
+        assert_eq!(suggest(&repo.0, &settings).unwrap().summary, "fix: describe staged changes");
+        let read_body = || -> Value {
+            let (line, body) = requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert_eq!(line, "POST /v1/chat/completions HTTP/1.1");
+            serde_json::from_str(&body).unwrap()
+        };
+        let first = read_body();
+        let second = read_body();
+        assert_eq!(first["reasoning_effort"], "medium");
+        assert!(second.get("reasoning_effort").is_none());
+        assert_eq!(first["messages"], second["messages"]);
+    }
+
+    #[test]
+    fn suggestion_rejects_a_diff_that_changed_while_the_model_was_replying() {
+        let repo = std::sync::Arc::new(SuggestRepo::new());
+        let server_repo = repo.clone();
+        let (port, _request) = serve_requests(1, move |_| {
+            server_repo.git(&["add", "visible.txt"]);
+            ("200 OK", r#"{"choices":[{"message":{"content":"fix: describe the older staged changes"}}]}"#)
+        });
+        let error = suggest(&repo.0, &suggest_settings(port, "/v1")).unwrap_err();
+        assert!(error.starts_with("The staged changes changed during generation"), "{error}");
     }
 
     #[test]
@@ -920,44 +1007,55 @@ mod tests {
         assert_eq!(resolve_key("  abc  "), "abc");
     }
 
-    fn serve_once(status: &str, body: &str) -> u16 {
+    fn serve_once(status: &'static str, body: &'static str) -> u16 {
         serve_captured(status, body).0
     }
 
-    fn serve_captured(status: &str, body: &str) -> (u16, std::sync::mpsc::Receiver<String>) {
+    fn serve_captured(status: &'static str, body: &'static str) -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
+        serve_requests(1, move |_| (status, body))
+    }
+
+    fn serve_requests(
+        count: usize,
+        respond: impl Fn(usize) -> (&'static str, &'static str) + Send + 'static,
+    ) -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (send, receive) = std::sync::mpsc::channel();
-        let status = status.to_string();
-        let body = body.to_string();
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 512];
-            while !buf.windows(4).any(|item| item == b"\r\n\r\n") && buf.len() < 8192 {
-                match std::io::Read::read(&mut stream, &mut tmp) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            for index in 0..count {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 512];
+                while !buf.windows(4).any(|item| item == b"\r\n\r\n") && buf.len() < 8192 {
+                    match std::io::Read::read(&mut stream, &mut tmp) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    }
                 }
+                let end = buf.windows(4).position(|item| item == b"\r\n\r\n").unwrap() + 4;
+                let head = String::from_utf8_lossy(&buf[..end]);
+                let mut lines = head.lines();
+                let line = lines.next().unwrap().to_string();
+                let length = lines.find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().unwrap())
+                }).unwrap_or(0);
+                while buf.len() < end + length {
+                    let read = std::io::Read::read(&mut stream, &mut tmp).unwrap();
+                    assert!(read > 0, "request body ended early");
+                    buf.extend_from_slice(&tmp[..read]);
+                }
+                let _ = send.send((line, String::from_utf8_lossy(&buf[end..end + length]).into_owned()));
+                let (status, body) = respond(index);
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = std::io::Write::write_all(&mut stream, header.as_bytes());
+                let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
             }
-            let end = buf.windows(4).position(|item| item == b"\r\n\r\n").unwrap() + 4;
-            let length = String::from_utf8_lossy(&buf[..end]).lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().unwrap())
-            }).unwrap_or(0);
-            while buf.len() < end + length {
-                let read = std::io::Read::read(&mut stream, &mut tmp).unwrap();
-                assert!(read > 0, "request body ended early");
-                buf.extend_from_slice(&tmp[..read]);
-            }
-            let _ = send.send(String::from_utf8_lossy(&buf[end..end + length]).into_owned());
-            let header = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = std::io::Write::write_all(&mut stream, header.as_bytes());
-            let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
         });
         (port, receive)
     }

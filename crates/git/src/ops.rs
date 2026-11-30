@@ -29,6 +29,13 @@ pub enum ResetMode {
     Hard,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PushRefsKind {
+    Branches,
+    Tags,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     tag = "action",
@@ -322,6 +329,9 @@ pub enum Mutation {
         /// When set, push `branch` to this remote branch name.
         #[serde(default)]
         remote_branch: String,
+        /// An explicit destination in the remote's refs namespace.
+        #[serde(default)]
+        remote_ref: Option<String>,
         #[serde(default)]
         set_upstream: bool,
         #[serde(default)]
@@ -331,6 +341,15 @@ pub enum Mutation {
         killer_push: bool,
         #[serde(default)]
         rebase: bool,
+    },
+    PushRefs {
+        remote: String,
+        kind: PushRefsKind,
+        names: Vec<String>,
+        #[serde(default)]
+        force_with_lease: bool,
+        #[serde(default)]
+        set_upstream: bool,
     },
     PullRef {
         remote: String,
@@ -361,6 +380,10 @@ pub enum Mutation {
     ApplyPatch {
         patch: String,
     },
+    ImportPatch {
+        source: crate::patch::Source,
+        create_commits: bool,
+    },
     AddRemote {
         name: String,
         url: String,
@@ -371,6 +394,11 @@ pub enum Mutation {
     SetRemoteUrl {
         name: String,
         url: String,
+    },
+    SetRemoteRefspecs {
+        name: String,
+        expected: crate::remote::Refspecs,
+        refspecs: crate::remote::Refspecs,
     },
     AddWorktree {
         path: String,
@@ -508,16 +536,17 @@ impl Mutation {
     pub fn refresh_areas(&self) -> &'static [&'static str] {
         use Mutation::*;
         match self {
-            Fetch { .. } | Push { .. } | PushRef { .. } | CreateBranch { .. } | DeleteBranch { .. }
+            Fetch { .. } | Push { .. } | PushRef { .. } | PushRefs { set_upstream: false, .. } | CreateBranch { .. } | DeleteBranch { .. }
                 | Tag { .. } | DeleteTag { .. } | DeleteRemoteTag { .. } | DeleteRemoteBranch { .. } => &["refs"],
             RenameBranch { .. } | SetUpstream { .. } | AddRemote { .. } | RemoveRemote { .. } | SetRemoteUrl { .. }
+                | SetRemoteRefspecs { .. } | PushRefs { set_upstream: true, .. }
                 => &["refs", "config"],
             AddWorktree { .. } | RemoveWorktree { .. } | PruneWorktrees { .. } => &["refs", "history"],
             SetWorktreeLock { .. } | MoveWorktree { .. } | RepairWorktree { .. } => &["refs"],
             StashDrop { .. } | StashRename { .. } => &["stashes"],
             Stash { .. } | StashPop { .. } | StashPaths { .. } => &["worktree", "index", "stashes"],
             StashApply { .. } | RestoreFile { .. } | Discard { .. } | DiscardPaths { .. } | Delete { .. } | DeletePaths { .. }
-                | ApplyPatch { .. } => &["worktree", "index"],
+                | ApplyPatch { .. } | ImportPatch { create_commits: false, .. } => &["worktree", "index"],
             SubmoduleUpdate | SubmoduleUpdatePath { .. } => &["worktree", "index", "refs"],
             StageHunk { .. } | StageLine { .. } | StageLines { .. } | StagePaths { .. } => &["index"],
             DiscardUnstaged { .. } | DiscardHunk { .. } | DiscardLine { .. } | DiscardLines { .. } | LfsPull => &["worktree"],
@@ -533,7 +562,8 @@ impl Mutation {
             Pull { .. } | PullRef { .. } | Checkout { .. } | CheckoutRemote { .. } | Merge { .. } | MergeWorktree { .. } | Rebase { .. }
                 | RebaseInteractive { .. } | Abort | Continue { .. } | Skip | Reset { .. } | CherryPick { .. }
                 | Revert { .. } | Reword { .. } | Bisect { .. } | GitFlowStart { .. } | GitFlowFinish { .. }
-                | Squash { .. } | Clone { .. } | Init { .. } | Custom { .. } => &["worktree", "index", "refs", "history", "flow"],
+                | Squash { .. } | Clone { .. } | Init { .. } | Custom { .. }
+                | ImportPatch { create_commits: true, .. } => &["worktree", "index", "refs", "history", "flow"],
             StashBranch { .. } => &["worktree", "index", "refs", "history", "stashes", "flow"],
         }
     }
@@ -541,9 +571,6 @@ impl Mutation {
 
 pub fn perform(repo: &Path, mutation: Mutation) -> Result<String, Error> {
     crate::cli::check_cancelled()?;
-    if push_is_up_to_date(repo, &mutation) {
-        return Ok(String::new());
-    }
     if let Mutation::Custom {
         command,
         repo: marked,
@@ -579,7 +606,7 @@ pub fn perform_stashed(repo: &Path, mut mutation: Mutation) -> Result<String, Er
             with_autostash(repo, "retry stash", || { output = perform(repo, mutation)?; Ok(()) })?;
             Ok(output)
         }
-        Mutation::ApplyPatch { .. } => {
+        Mutation::ApplyPatch { .. } | Mutation::ImportPatch { create_commits: false, .. } => {
             let mut output = String::new();
             with_autostash(repo, "retry patch", || { output = perform(repo, mutation)?; Ok(()) })?;
             Ok(output)
@@ -845,6 +872,7 @@ fn ensure_no_paused_flow(repo: &Path, mutation: &Mutation) -> Result<(), Error> 
         InProgress::Rebase => "rebase",
         InProgress::CherryPick => "cherry-pick",
         InProgress::Revert => "revert",
+        InProgress::Am => "patch import",
     };
     Err(Error::Git(format!(
         "a {name} is in progress; continue or abort it before starting another operation"
@@ -872,6 +900,7 @@ fn starts_flow(mutation: &Mutation) -> bool {
             | Mutation::StashPop { .. }
             | Mutation::GitFlowStart { .. }
             | Mutation::GitFlowFinish { .. }
+            | Mutation::ImportPatch { .. }
     )
 }
 
@@ -937,6 +966,11 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
         } => stash_paths(repo, &files, &message, include_untracked),
         Mutation::Checkout { name } => {
             check_rev(&name)?;
+            if name.starts_with("refs/tags/") {
+                return with_autostash(repo, &format!("checkout {name}"), || {
+                    run(repo, &["checkout", "--detach", &name, "--"]).map(|_| ())
+                });
+            }
             // Only a proven local branch enters the carry path; guessing remote
             // branches and detached revisions retain native checkout semantics.
             let target = local_checkout_target(repo, &name);
@@ -1143,6 +1177,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             force_with_lease,
             force,
             remote_branch,
+            remote_ref,
             set_upstream,
             tags,
             killer_push,
@@ -1154,6 +1189,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
                 branch: &branch,
                 source_commit: source_commit.as_deref(),
                 remote_branch: &remote_branch,
+                remote_ref: remote_ref.as_deref(),
                 force_with_lease,
                 force,
                 set_upstream,
@@ -1162,6 +1198,9 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
                 rebase,
             },
         ),
+        Mutation::PushRefs { remote, kind, names, force_with_lease, set_upstream } => {
+            push_refs(repo, &remote, kind, &names, force_with_lease, set_upstream)
+        }
         Mutation::PullRef {
             remote,
             branch,
@@ -1182,6 +1221,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
         Mutation::ApplyPatch { patch } => {
             run_stdin(repo, &["apply", "--index"], patch.as_bytes()).map(|_| ())
         }
+        Mutation::ImportPatch { source, create_commits } => crate::patch::import(repo, source, create_commits),
         Mutation::AddRemote { name, url } => run(
             repo,
             &["remote", "add", check_name(&name)?, check_url(&url)?],
@@ -1195,6 +1235,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             &["remote", "set-url", check_name(&name)?, check_url(&url)?],
         )
         .map(|_| ()),
+        Mutation::SetRemoteRefspecs { name, expected, refspecs } => crate::remote::set_refspecs(repo, &name, expected, refspecs),
         Mutation::AddWorktree { path, branch, mode, start } => crate::worktree::add(repo, &path, &branch, mode, start.as_deref()),
         Mutation::RemoveWorktree { .. } => Ok(()),
         Mutation::SetWorktreeLock { path, locked, reason } => crate::worktree::set_lock(repo, &path, locked, reason.as_deref()),
@@ -1307,7 +1348,7 @@ fn pull_autostashed(repo: &Path, rebase: bool, explicit: Option<(&str, &str)>) -
             if explicit.is_some() { args.extend([prepared.remote.as_str(), prepared.remote_branch.as_str()]); }
             surface(run(repo, &args).map(|_| ()))?;
         }
-        if let Some(target) = prepared.target(repo) {
+        if let Some((target, forward)) = prepared.target(repo) {
             if target == prepared.head {
                 crate::flow::emit(crate::flow::Event {
                     key: "pull-up-to-date".into(), kind: "integration".into(), state: "completed".into(),
@@ -1315,7 +1356,7 @@ fn pull_autostashed(repo: &Path, rebase: bool, explicit: Option<(&str, &str)>) -
                 });
                 return Ok(());
             }
-            if is_ancestor(repo, &prepared.head, &target) {
+            if forward || is_ancestor(repo, &prepared.head, &target) {
                 return with_tree_autostash(repo, &label, Some(&target), || {
                     let _phase = crate::timing_phase("pull-integrate");
                     surface(with_editor_mode(repo, &["merge", "--ff-only", "--no-autostash", &target],
@@ -1368,99 +1409,6 @@ fn push(
         }
     }
     push_with_killer(repo, args, None, killer_push, rebase, force_with_lease, force, target)
-}
-
-/// Avoid starting a network push when the local tracking ref already points at
-/// the exact commit that would be sent. The tracking ref is deliberately used
-/// as the proof: it keeps this path local and makes it conservative for a
-/// branch with no fetched remote state. Operations that may intentionally alter
-/// remote refs still go through Git below.
-pub fn push_is_up_to_date(repo: &Path, mutation: &Mutation) -> bool {
-    match mutation {
-        Mutation::Push {
-            remote,
-            set_upstream,
-            tags,
-            force_with_lease,
-            force,
-            ..
-        } => {
-            if *tags || *force_with_lease || *force {
-                return false;
-            }
-            let Some(target) = integration_target(repo, None, remote.as_deref(), None, *set_upstream) else { return false };
-            let Some(branch) = head_branch_name(repo) else { return false };
-            push_target_is_up_to_date(repo, &branch, None, &target.remote, &target.branch, *set_upstream)
-        }
-        Mutation::PushRef {
-            remote,
-            branch,
-            source_commit,
-            remote_branch,
-            set_upstream,
-            tags,
-            force_with_lease,
-            force,
-            ..
-        } => {
-            if *tags || *force_with_lease || *force {
-                return false;
-            }
-            let target = remote_branch.trim();
-            if check_name(remote).is_err() || check_name(branch).is_err() || (!target.is_empty() && check_name(target).is_err()) {
-                return false;
-            }
-            push_target_is_up_to_date(repo, branch, source_commit.as_deref(), remote, target, *set_upstream)
-        }
-        _ => return false,
-    }
-}
-
-fn push_target_is_up_to_date(
-    repo: &Path,
-    branch: &str,
-    source_commit: Option<&str>,
-    remote: &str,
-    remote_branch: &str,
-    set_upstream: bool,
-) -> bool {
-    if remote == "." {
-        return false;
-    }
-    let target = if remote_branch.is_empty() { branch } else { remote_branch };
-    let Ok(opened) = crate::open_repo(repo) else { return false };
-    let source = match source_commit {
-        Some(source) if matches!(source.len(), 40 | 64) && source.bytes().all(|byte| byte.is_ascii_hexdigit()) => source.to_string(),
-        Some(_) => return false,
-        None => {
-            let name = format!("refs/heads/{branch}");
-            let Ok(mut reference) = opened.find_reference(name.as_str()) else { return false };
-            let Ok(id) = reference.peel_to_id_in_place() else { return false };
-            id.to_string()
-        }
-    };
-    let tracking = format!("refs/remotes/{remote}/{target}");
-    let Ok(mut tracking) = opened.find_reference(tracking.as_str()) else { return false };
-    let Ok(tracking) = tracking.peel_to_id_in_place() else { return false };
-    let tracking = tracking.to_string();
-    if source != tracking {
-        return false;
-    }
-    if set_upstream {
-        let config = opened.config_snapshot();
-        let stored_remote = config.string(format!("branch.{branch}.remote")).map(|value| value.to_string());
-        let stored_merge = config.string(format!("branch.{branch}.merge")).map(|value| value.to_string());
-        let expected_merge = format!("refs/heads/{target}");
-        if stored_remote.as_deref() != Some(remote) || stored_merge.as_deref() != Some(expected_merge.as_str()) {
-            return false;
-        }
-    }
-    true
-}
-
-fn head_branch_name(repo: &Path) -> Option<String> {
-    let opened = crate::open_repo(repo).ok()?;
-    Some(opened.head().ok()?.referent_name()?.shorten().to_string())
 }
 
 /// The remote branch a rejected push would have updated. Recovery only
@@ -1639,6 +1587,7 @@ fn abort_killer_pull(repo: &Path) -> String {
                     InProgress::Rebase => "rebase",
                     InProgress::CherryPick => "cherry-pick",
                     InProgress::Revert => "revert",
+                    InProgress::Am => "am",
                 };
                 match run(repo, &[name, "--abort"]) {
                     Ok(_) => notes.push(format!("{name} aborted. / 已中止 {name}。")),
@@ -2327,7 +2276,7 @@ fn flow(repo: &Path, verb: &str) -> Result<(), Error> {
     }
     if verb == "skip" && matches!(in_progress(repo)?, Some(InProgress::Merge) | None) {
         return Err(Error::Git(
-            "skip is only available during rebase, cherry-pick, or revert".into(),
+            "skip is only available during rebase, cherry-pick, revert, or patch import".into(),
         ));
     }
     let (command, mode) = match in_progress(repo)? {
@@ -2335,6 +2284,7 @@ fn flow(repo: &Path, verb: &str) -> Result<(), Error> {
         Some(InProgress::Rebase) => ("rebase", AuthorMode::CommitterOnly),
         Some(InProgress::CherryPick) => ("cherry-pick", AuthorMode::CommitterOnly),
         Some(InProgress::Revert) => ("revert", AuthorMode::CommitterOnly),
+        Some(InProgress::Am) => ("am", AuthorMode::CommitterOnly),
         None => return Err(Error::Git("nothing in progress".into())),
     };
     let flag = format!("--{verb}");
@@ -3489,6 +3439,7 @@ struct PushRefOptions<'a> {
     branch: &'a str,
     source_commit: Option<&'a str>,
     remote_branch: &'a str,
+    remote_ref: Option<&'a str>,
     force_with_lease: bool,
     force: bool,
     set_upstream: bool,
@@ -3517,20 +3468,27 @@ fn push_ref(repo: &Path, options: PushRefOptions<'_>) -> Result<(), Error> {
     let remote = check_name(options.remote)?;
     let branch = check_name(options.branch)?;
     let remote_branch = options.remote_branch.trim();
-    let target = if remote_branch.is_empty() {
-        branch
+    let (destination, target_branch) = if let Some(destination) = options.remote_ref {
+        let reference = gix::bstr::BStr::new(destination.as_bytes());
+        if !destination.starts_with("refs/") || gix::validate::reference::name(reference).is_err() {
+            return Err(Error::Rev(destination.into()));
+        }
+        (destination.to_string(), None)
     } else {
-        check_name(remote_branch)?
+        let target = if remote_branch.is_empty() { branch } else { check_name(remote_branch)? };
+        (format!("refs/heads/{target}"), Some(target))
     };
+    let set_upstream = options.set_upstream && target_branch.is_some();
+    let killer_push = options.killer_push && target_branch.is_some();
     // The branch selector must keep working when a tag has the same name.
     let source = match options.source_commit {
         Some(id) if matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) => id.to_string(),
         Some(id) => return Err(Error::Rev(id.into())),
         None => format!("refs/heads/{branch}"),
     };
-    let spec = format!("{source}:refs/heads/{target}");
+    let spec = format!("{source}:{destination}");
     let mut args = vec!["push".to_string()];
-    if options.set_upstream && options.source_commit.is_none() {
+    if set_upstream && options.source_commit.is_none() {
         args.push("--set-upstream".into());
     }
     if options.tags {
@@ -3544,23 +3502,59 @@ fn push_ref(repo: &Path, options: PushRefOptions<'_>) -> Result<(), Error> {
     }
     args.push(remote.to_string());
     args.push(spec);
-    let recovery = || integration_target(repo, Some(branch), Some(remote), Some(target), options.set_upstream);
+    let recovery = || integration_target(repo, Some(branch), Some(remote), target_branch, set_upstream);
     // A commit push names one object id. After integrating, the retry pushes the
     // branch tip that now contains the remote commits instead of that stale id.
-    let retry = (options.killer_push && options.source_commit.is_some()).then(|| {
+    let retry = (killer_push && options.source_commit.is_some()).then(|| {
         let mut retry = args.clone();
         if let Some(last) = retry.last_mut() {
-            *last = format!("refs/heads/{branch}:refs/heads/{target}");
+            *last = format!("refs/heads/{branch}:{destination}");
         }
         retry
     });
-    push_with_killer(repo, args, retry, options.killer_push, options.rebase, force_with_lease, force, recovery)?;
-    if options.set_upstream && options.source_commit.is_some() {
+    push_with_killer(repo, args, retry, killer_push, options.rebase, force_with_lease, force, recovery)?;
+    if set_upstream && options.source_commit.is_some() {
         // Git cannot infer the local branch when the refspec uses an object ID.
         config_local(repo, &format!("branch.{branch}.remote"), remote)?;
-        config_local(repo, &format!("branch.{branch}.merge"), &format!("refs/heads/{target}"))?;
+        config_local(repo, &format!("branch.{branch}.merge"), &destination)?;
     }
     Ok(())
+}
+
+fn push_refs(
+    repo: &Path,
+    remote: &str,
+    kind: PushRefsKind,
+    names: &[String],
+    force_with_lease: bool,
+    set_upstream: bool,
+) -> Result<(), Error> {
+    crate::remote::check_remote(repo, remote)?;
+    if names.is_empty() {
+        return Err(Error::Git("select at least one reference to push".into()));
+    }
+    let mut args = vec!["push".into(), "--no-follow-tags".into(), "--no-mirror".into()];
+    if force_with_lease {
+        args.push("--force-with-lease".into());
+    }
+    if kind == PushRefsKind::Branches && set_upstream {
+        args.push("--set-upstream".into());
+    }
+    args.push(remote.into());
+    let namespace = if kind == PushRefsKind::Branches { "heads" } else { "tags" };
+    let mut seen = HashSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            continue;
+        }
+        let reference = format!("refs/{namespace}/{name}");
+        if gix::validate::reference::name(gix::bstr::BStr::new(reference.as_bytes())).is_err() {
+            return Err(Error::Rev(reference));
+        }
+        args.push(format!("{reference}:{reference}"));
+    }
+    crate::submodule::check_push(repo, &args)?;
+    push_args(repo, &args)
 }
 
 fn pull_ref(repo: &Path, remote: &str, branch: &str, rebase: bool) -> Result<(), Error> {

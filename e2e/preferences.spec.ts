@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openLabScene } from "./helpers";
 
 async function openPreferences(page: Page) {
   await page.goto("/?scene=prefs-language");
@@ -79,6 +80,25 @@ test("preferences backdrop keeps the panel open and explicit controls close it",
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`settings file card copies the full path (${theme})`, async ({ page, context }) => {
+    const locale = theme === "dark" ? "en" : "zh";
+    if (theme === "dark") await page.setViewportSize({ width: 960, height: 640 });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const loaded = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
+      && response.request().postDataJSON()?.cmd === "settings_path");
+    await openLabScene(page, "prefs-advanced", ".copy-settings-path:enabled", { theme, locale });
+    const payload = await (await loaded).json();
+    expect(payload.ok).toBe(true);
+    expect(payload.value).toMatch(/[/\\]settings\.json$/);
+
+    const copy = page.getByRole("button", { name: locale === "zh" ? "复制路径" : "Copy path", exact: true });
+    const card = page.locator(".pref-card").filter({ has: copy });
+    await expect(card.locator(".source-path")).toHaveText(payload.value);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await copy.click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(payload.value);
+  });
+
   test(`settings file card exports a dated backup (${theme})`, async ({ page }) => {
     await page.goto(`/?scene=prefs-advanced&theme=${theme}`);
     await expect(page.locator('[data-lab-scene="prefs-advanced"]')).toBeVisible();
@@ -158,6 +178,8 @@ test("independent windows update language immediately and retain merge edits", a
   const history = await context.newPage();
   const blob = await context.newPage();
   const merge = await context.newPage();
+  let releaseSave!: () => void;
+  const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
   try {
     await Promise.all([
       flow.goto("/?scene=operation-flow&view=flow&file=live"),
@@ -184,9 +206,7 @@ test("independent windows update language immediately and retain merge edits", a
     await expect(result).toHaveValue("Keep my independent merge draft\n");
 
     // A settings reply from before the switch must not restore the old language.
-    let releaseSave!: () => void;
     let saveArrived!: () => void;
-    const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
     const arrived = new Promise<void>((resolve) => { saveArrived = resolve; });
     await page.route("**/__lab/invoke", async (route) => {
       const body = route.request().postDataJSON();
@@ -213,6 +233,8 @@ test("independent windows update language immediately and retain merge edits", a
     const saved = await page.request.post("/__lab/invoke", { data: { cmd: "load_settings", args: {} } });
     expect((await saved.json()).value.locale).toBe("zh");
   } finally {
+    releaseSave();
+    await page.unrouteAll({ behavior: "wait" });
     await Promise.all([flow.close(), history.close(), blob.close(), merge.close()]);
   }
 });

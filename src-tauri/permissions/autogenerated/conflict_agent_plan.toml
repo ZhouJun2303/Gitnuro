@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conflict-agent-plan"
+description = "Enables the conflict_agent_plan command without any pre-configured scope."
+commands.allow = ["conflict_agent_plan"]
+
+[[permission]]
+identifier = "deny-conflict-agent-plan"
+description = "Denies the conflict_agent_plan command without any pre-configured scope."
+commands.deny = ["conflict_agent_plan"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-refspecs"
+description = "Enables the remote_refspecs command without any pre-configured scope."
+commands.allow = ["remote_refspecs"]
+
+[[permission]]
+identifier = "deny-remote-refspecs"
+description = "Denies the remote_refspecs command without any pre-configured scope."
+commands.deny = ["remote_refspecs"]

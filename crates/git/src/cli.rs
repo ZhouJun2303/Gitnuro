@@ -56,7 +56,19 @@ pub fn set_progress(hook: impl Fn(&str, u8) + Send + Sync + 'static) {
 }
 
 fn progress_hook() -> Option<ProgressHook> {
-    PROGRESS.lock().ok().and_then(|guard| guard.clone())
+    TRANSFER_PROGRESS.with(|slot| slot.borrow().clone())
+        .or_else(|| PROGRESS.lock().ok().and_then(|guard| guard.clone()))
+}
+
+/// Bind transfer output to the write that starts the process. The reader gets
+/// this callback before it moves to the stderr thread.
+pub fn with_transfer_progress<T>(hook: impl Fn(&str, u8) + Send + Sync + 'static, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<ProgressHook>);
+    impl Drop for Restore {
+        fn drop(&mut self) { TRANSFER_PROGRESS.with(|slot| slot.replace(self.0.take())); }
+    }
+    let _restore = Restore(TRANSFER_PROGRESS.with(|slot| slot.replace(Some(Arc::new(hook)))));
+    body()
 }
 
 /// Stable identity for one repository. Slash direction and a trailing slash do not matter.
@@ -79,6 +91,7 @@ thread_local! {
     static OPERATION_REPO: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static READ_SCOPE: Cell<bool> = const { Cell::new(false) };
     static CANCELLATION: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    static TRANSFER_PROGRESS: RefCell<Option<ProgressHook>> = const { RefCell::new(None) };
 }
 
 pub fn with_cancellation<T>(token: Arc<AtomicBool>, body: impl FnOnce() -> T) -> T {
@@ -683,6 +696,10 @@ pub fn run_stdin(repo: &Path, args: &[&str], stdin: &[u8]) -> Result<std::proces
     run_prepared(repo, args, &[], Some(stdin), AuthorMode::Both, false)
 }
 
+pub(crate) fn run_stdin_committer_only(repo: &Path, args: &[&str], stdin: &[u8]) -> Result<std::process::Output, Error> {
+    run_prepared(repo, args, &[], Some(stdin), AuthorMode::CommitterOnly, false)
+}
+
 /// Like `run_stdin`, but a non-zero exit still returns the output.
 pub(crate) fn run_stdin_output(
     repo: &Path,
@@ -809,12 +826,16 @@ fn run_prepared_capped(
 ) -> Result<(std::process::Output, bool), Error> {
     check_cancelled()?;
     let mut flow_command = crate::flow::CommandSpan::start(args);
-    let progress = progress_hook();
+    let progress = if cap.is_none() && command_verb(args).is_some_and(|verb| matches!(verb,
+        "fetch" | "pull" | "push" | "clone" | "checkout" | "switch" | "restore" | "submodule" |
+        "worktree" | "lfs" | "merge" | "rebase" | "cherry-pick" | "revert" | "reset" | "stash" | "add" | "apply")) {
+        progress_hook()
+    } else { None };
     let (credential_args, helper_dir) = https_prefix(args);
     let _remove_helper = RemoveDir(helper_dir);
     let mut command = git_command();
     command.current_dir(repo).env("GIT_TERMINAL_PROMPT", "0");
-    let progressed = if progress.is_some() && cap.is_none() {
+    let progressed = if progress.is_some() {
         command.env("GIT_LFS_FORCE_PROGRESS", "1");
         progress_args(args)
     } else {
@@ -1083,7 +1104,9 @@ fn read_stderr(pipe: Option<impl Read>, progress: ProgressHook, repo: String) ->
     };
     let mut buf = Vec::new();
     let mut pending = Vec::new();
-    let mut last = None;
+    let mut latest = None;
+    let mut published = None;
+    let mut next_update = std::time::Instant::now();
     let mut chunk = [0u8; 1024];
     loop {
         match pipe.read(&mut chunk) {
@@ -1091,44 +1114,32 @@ fn read_stderr(pipe: Option<impl Read>, progress: ProgressHook, repo: String) ->
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
                 pending.extend_from_slice(&chunk[..n]);
-                drain_progress(&mut pending, &mut last, &progress, &repo);
+                if let Some(end) = pending.iter().rposition(|byte| matches!(*byte, b'\r' | b'\n')) {
+                    latest = latest_percent(&pending[..=end]).or(latest);
+                    pending.drain(..=end);
+                }
+                let now = std::time::Instant::now();
+                // A server-side hook can leave the pipe quiet after the last transfer line.
+                if let Some(percent) = latest.filter(|percent| {
+                    Some(*percent) != published && (*percent == 100 || now >= next_update)
+                }) {
+                    progress(&repo, percent);
+                    published = latest;
+                    next_update = now + std::time::Duration::from_millis(50);
+                }
             }
         }
     }
-    if !pending.is_empty() {
-        report_percent(&pending, &mut last, &progress, &repo);
+    // Deliver the last actual measurement before the command's completion event.
+    if let Some(percent) = latest_percent(&pending).or(latest).filter(|percent| Some(*percent) != published) {
+        progress(&repo, percent);
     }
     buf
 }
 
-fn drain_progress(
-    pending: &mut Vec<u8>,
-    last: &mut Option<u8>,
-    progress: &ProgressHook,
-    repo: &str,
-) {
-    loop {
-        let Some(index) = pending
-            .iter()
-            .position(|byte| *byte == b'\r' || *byte == b'\n')
-        else {
-            break;
-        };
-        let piece: Vec<u8> = pending.drain(..=index).collect();
-        report_percent(&piece, last, progress, repo);
-    }
-}
-
-fn report_percent(piece: &[u8], last: &mut Option<u8>, progress: &ProgressHook, repo: &str) {
-    let text = String::from_utf8_lossy(piece);
-    let Some(percent) = percent_in(text.trim()) else {
-        return;
-    };
-    if *last == Some(percent) {
-        return;
-    }
-    *last = Some(percent);
-    progress(repo, percent);
+fn latest_percent(bytes: &[u8]) -> Option<u8> {
+    bytes.rsplit(|byte| matches!(*byte, b'\r' | b'\n'))
+        .find_map(|line| percent_in(&String::from_utf8_lossy(line)))
 }
 
 /// Last `N% (` on a git progress line. Other text is ignored.
@@ -1684,7 +1695,10 @@ pub fn check_path(path: &str) -> Result<&str, Error> {
 
 #[cfg(test)]
 mod progress_tests {
-    use super::{failure_note, percent_in, progress_args, settle_stderr};
+    use std::io::{self, Read};
+    use std::sync::{mpsc, Arc};
+
+    use super::{failure_note, percent_in, progress_args, read_stderr, settle_stderr};
 
     #[test]
     fn reads_the_latest_git_percent() {
@@ -1706,6 +1720,24 @@ mod progress_tests {
         );
         assert_eq!(percent_in("nothing to report"), None);
         assert_eq!(percent_in("already 100% complete"), None);
+    }
+
+    #[test]
+    fn sends_transfer_completion_before_git_closes_stderr() {
+        struct RemoteWait(mpsc::Receiver<u8>);
+
+        impl Read for RemoteWait {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                assert_eq!(self.0.try_iter().collect::<Vec<_>>(), [99, 100]);
+                Ok(0)
+            }
+        }
+
+        let (send, receive) = mpsc::channel();
+        let pipe = b"Writing objects: 99% (99/100)\r".as_slice()
+            .chain(b"Writing objects: 100% (100/100), done.\n".as_slice())
+            .chain(RemoteWait(receive));
+        read_stderr(Some(pipe), Arc::new(move |_, percent| send.send(percent).unwrap()), "repo".into());
     }
 
     #[test]

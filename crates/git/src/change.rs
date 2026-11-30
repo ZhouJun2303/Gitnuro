@@ -1,6 +1,6 @@
 //! Stage, unstage, and commit through the `git` command.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,74 @@ pub fn stage_paths(repo: &Path, paths: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     run_paths(repo, &["add"], paths).map(|_| ())
+}
+
+/// Size of one path as it sits in the index, which is the content of the next commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedFileSize {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// Index blob sizes for the given staged paths. A staged deletion and a gitlink
+/// have no blob, so they are omitted; the caller treats a missing path as zero.
+pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>, Error> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = run_paths(repo, &["ls-files", "-s", "-z"], paths)?;
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for record in list.stdout.split(|byte| *byte == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+        let header = &record[..tab];
+        let path = std::str::from_utf8(&record[tab + 1..])
+            .map_err(|_| Error::Git("path is not utf-8".into()))?
+            .to_string();
+        let mut fields = header.split(|byte| *byte == b' ');
+        let mode = fields.next().unwrap_or_default();
+        let object = fields.next().unwrap_or_default();
+        let stage = fields.next().unwrap_or_default();
+        // Conflict stages and gitlinks cannot become blob content in a commit.
+        if stage != b"0".as_slice() || mode == b"160000".as_slice() {
+            continue;
+        }
+        let object = std::str::from_utf8(object)
+            .map_err(|_| Error::Git("object id is not utf-8".into()))?
+            .to_string();
+        entries.push((path, object));
+    }
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = HashSet::new();
+    let mut input = String::new();
+    for (_, object) in &entries {
+        if seen.insert(object.as_str()) {
+            input.push_str(object);
+            input.push('\n');
+        }
+    }
+    let output = run_stdin(repo, &["cat-file", "--batch-check"], input.as_bytes())?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let mut sizes = HashMap::new();
+    for line in listing.lines() {
+        let mut fields = line.split(' ');
+        let (Some(object), Some(kind), Some(size)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        if kind != "blob" {
+            continue;
+        }
+        if let Ok(bytes) = size.parse() {
+            sizes.insert(object.to_string(), bytes);
+        }
+    }
+    Ok(entries
+        .into_iter()
+        .filter_map(|(path, object)| sizes.get(&object).map(|bytes| StagedFileSize { path, bytes: *bytes }))
+        .collect())
 }
 
 /// Replace a complete file selection with its directory only after checking
@@ -171,6 +239,7 @@ pub fn commit(repo: &Path, request: CommitRequest) -> Result<(), Error> {
                     InProgress::Revert => {
                         "a revert is in progress; continue or skip it instead of committing"
                     }
+                    InProgress::Am => "a patch import is in progress; continue or skip it instead of committing",
                     InProgress::Merge => unreachable!(),
                 }
                 .into(),
@@ -735,6 +804,18 @@ pub fn conflict_sides(repo: &Path, path: &str) -> Result<ConflictSides, Error> {
     })
 }
 
+/// Include unchanged lines so all three merge editors can use the same row index.
+pub fn conflict_combined_diff(repo: &Path, path: &str) -> Result<Option<String>, Error> {
+    let path = check_path(path)?;
+    let args = [
+        "--literal-pathspecs", "diff", "-c", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--no-renames", "--unified=200000", "--", path,
+    ];
+    let (output, capped) = run_capped(repo, &args, 2 * MAX_CONFLICT_TEXT_BYTES)?;
+    Ok((!capped && !output.stdout.is_empty())
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
 fn show_existing_stage(repo: &Path, path: &str, stage: u8, present: bool) -> Result<String, Error> {
     if !present {
         return Ok(String::new());
@@ -1139,6 +1220,7 @@ fn theirs_party(repo: &Path, path: &str, theirs: Option<&str>) -> (String, Optio
             subject_of(repo, "REVERT_HEAD").unwrap_or_else(|| "revert".into()),
             Some("REVERT_HEAD".into()),
         ),
+        Some(InProgress::Am) => ("patch".into(), None),
         None => match theirs.and_then(|oid| stash_party(repo, path, oid)) {
             Some((label, rev)) => (label, Some(rev)),
             None => ("theirs".into(), None),
@@ -2213,6 +2295,7 @@ pub fn launch_diff_tool(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
+        false,
     )
 }
 
@@ -2240,6 +2323,7 @@ pub fn launch_diff_pair(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
+        false,
     )
 }
 
@@ -2264,6 +2348,7 @@ pub fn launch_merge_tool(repo: &Path, template: &str, file: &str) -> Result<(), 
             ("{working}", &working),
             ("{file}", &working),
         ],
+        false,
     )
 }
 
@@ -2278,12 +2363,13 @@ pub fn launch_editor(repo: &Path, template: &str, file: &str, line: u32) -> Resu
         template,
         path,
         &[("{file}", &absolute), ("{line}", &line)],
+        true,
     )
 }
 
 pub fn launch_folder_editor(repo: &Path, template: &str) -> Result<(), Error> {
     let absolute = repo.display().to_string();
-    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")])
+    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")], false)
 }
 
 fn stage_bytes(repo: &Path, path: &str, stage: u8) -> Vec<u8> {
@@ -2361,6 +2447,7 @@ fn launch_template(
     template: &str,
     file: &str,
     vars: &[(&str, &str)],
+    open_file: bool,
 ) -> Result<(), Error> {
     let raw = template.trim();
     if raw.is_empty() {
@@ -2382,6 +2469,13 @@ fn launch_template(
             None,
         ));
     }
+    let cursor_args;
+    let rest = if open_file && is_cursor_editor(program) {
+        cursor_args = cursor_file_arguments(rest);
+        cursor_args.as_slice()
+    } else {
+        rest
+    };
     match classify_program(program) {
         ToolLaunch::Missing => Err(tool_failure("missing", program, raw, &command, file, None)),
         ToolLaunch::Directory => Err(tool_failure(
@@ -2404,6 +2498,25 @@ fn launch_template(
             .map(|_| ())
             .map_err(|source| tool_failure("spawn", program, raw, &command, file, Some(&source))),
     }
+}
+
+fn is_cursor_editor(program: &str) -> bool {
+    Path::new(program).file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        ["cursor", "cursor.exe", "cursor.cmd"].iter().any(|cursor| name.eq_ignore_ascii_case(cursor))
+    })
+}
+
+fn cursor_file_arguments(args: &[String]) -> Vec<String> {
+    // Open a separate IDE window so its editor state is independent of Agent sessions.
+    let mut isolated = vec!["--classic".to_string(), "--new-window".to_string()];
+    if !args.iter().any(|arg| arg == "--profile" || arg.starts_with("--profile=") || arg == "--profile-temp") {
+        isolated.push("--profile-temp".into());
+    }
+    isolated.extend(args.iter().filter(|arg| {
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+        !matches!(flag, "-r" | "--reuse-window" | "-n" | "--new-window" | "--classic" | "--no-classic" | "--glass" | "--no-glass")
+    }).cloned());
+    isolated
 }
 
 enum ToolLaunch {
@@ -2702,6 +2815,22 @@ mod porcelain_tests {
     use super::{
         commit_subject_allowed, count_hunk_markers, porcelain_z_paths, status_record_paths,
     };
+
+    #[test]
+    fn cursor_file_open_uses_a_fresh_window_and_temporary_profile() {
+        let args = ["--reuse-window=true", "--glass", "-g", "D:/My Git/src/lib.rs:23"].map(str::to_string);
+        assert!(super::is_cursor_editor("D:/My Cursor/Cursor.exe"));
+        assert!(super::is_cursor_editor("D:/My Cursor/resources/app/bin/cursor.cmd"));
+        assert!(!super::is_cursor_editor("D:/My Cursor/Code.exe"));
+        assert_eq!(
+            super::cursor_file_arguments(&args),
+            ["--classic", "--new-window", "--profile-temp", "-g", "D:/My Git/src/lib.rs:23"]
+        );
+        assert_eq!(
+            super::cursor_file_arguments(&["--profile=Custom".into()]),
+            ["--classic", "--new-window", "--profile=Custom"]
+        );
+    }
 
     #[test]
     fn configured_types_replace_the_builtin_rule() {

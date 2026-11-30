@@ -2,7 +2,7 @@ import { onMount, tick } from "svelte";
 import { invoke } from "../perf";
 import { cancelReads, isReadSuperseded, STATUS_READS } from "../read-scheduler";
 import { commits, diffs, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
-import { branchGroup, changedRanges, formatWhen, gravatarUrl, laneColors, markTokens, numberedDiff, rowAtUnit, sameHistory, splitDiff, windowSlice, type GraphCell, type SplitRow } from "../view";
+import { branchGroup, changedRanges, formatWhen, gravatarUrl, markTokens, numberedDiff, rowAtUnit, sameHistory, splitDiff, windowSlice, type SplitRow } from "../view";
 import {
     badge,
     type BlameLine,
@@ -91,7 +91,7 @@ function defaultBranchHistory(shell: ShellState) {
     return !shell.allBranches && !shell.graphSolo && !shell.graphBranches?.length;
 }
 
-export async function loadCommits(shell: ShellState, path: string | undefined, operation?: string, offset = 0, limit = shell.logLimit, background = false) {
+export async function loadCommits(shell: ShellState, path: string | undefined, operation?: string, offset = 0, limit = shell.logLimit, background = false, deferRemoteState = false) {
     const order = shell.settings.commitSort === "topo" ? "topo" : "date";
     const query = shell.sideView === "search" ? shell.commitSearch.trim() : "";
     const extra = background ? { __prefetch: true } : {};
@@ -114,7 +114,7 @@ export async function loadCommits(shell: ShellState, path: string | undefined, o
       }, undefined, operation);
     }
     if (shell.historyFilter) return invoke<CommitRow[]>("file_history", { path, file: shell.historyFilter, limit, offset, ...extra }, undefined, operation);
-    if (defaultBranchHistory(shell)) return invoke<CommitRow[]>("commit_log", { path, limit, offset, order, defaultBranch: true, ...extra }, undefined, operation);
+    if (defaultBranchHistory(shell)) return invoke<CommitRow[]>("commit_log", { path, limit, offset, order, defaultBranch: true, deferRemoteState, ...extra }, undefined, operation);
     const revs = shell.allBranches ? [] : shell.exactRefs();
     if (revs.length > 0) {
       try {
@@ -124,7 +124,7 @@ export async function loadCommits(shell: ShellState, path: string | undefined, o
         return invoke<CommitRow[]>("commit_log", { path, limit, offset, all: false, order, ...extra }, undefined, operation);
       }
     }
-    return invoke<CommitRow[]>("commit_log", { path, limit, offset, all: true, order, ...extra }, undefined, operation);
+    return invoke<CommitRow[]>("commit_log", { path, limit, offset, all: true, order, deferRemoteState, ...extra }, undefined, operation);
   }
 
 const moreReads = new WeakSet<ShellState>();
@@ -259,16 +259,35 @@ async function readContext(shell: ShellState, operation?: string, parts: Context
     // An empty list is still loading. A later status snapshot must not turn that into "no commits".
     const trackLoading = parts.history && shell.commitsLive.length === 0;
     if (trackLoading) shell.historyLoading = true;
+    const hasSearch = shell.sideView === "search" && !!shell.commitSearch.trim();
+    const simpleScope = !shell.worktreeHistory && !shell.historyFilter && !hasSearch && (shell.allBranches || defaultBranchHistory(shell));
+    const deferRemoteState = trackLoading && firstPage <= HISTORY_FIRST_PAGE && simpleScope;
+    const markHistory = async () => {
+      if (!path || !simpleScope || !current()) return;
+      const ids = shell.commitsLive.filter((row) => row.remoteMarksPending).map((row) => row.id);
+      if (!ids.length) return;
+      const marks = await invoke<{ unpushed: string[]; remoteOnly: string[] }>("commit_remote_marks", {
+        path, ids, defaultBranch: defaultBranchHistory(shell), __prefetch: true,
+      }, undefined, operation).catch(() => null);
+      if (!marks || !current()) return;
+      const requested = new Set(ids);
+      const unpushed = new Set(marks.unpushed), remoteOnly = new Set(marks.remoteOnly);
+      shell.commitsLive = shell.commitsLive.map((row) => row.remoteMarksPending && requested.has(row.id)
+        ? { ...row, unpushed: unpushed.has(row.id), remoteOnly: remoteOnly.has(row.id), remoteMarksPending: undefined }
+        : row);
+    };
     const publishHistory = async () => {
-      const rows = await shell.loadCommits(path, operation, 0, firstPage);
+      let rows = await loadCommits(shell, path, operation, 0, firstPage, false, deferRemoteState);
       if (!current()) return;
+      if (deferRemoteState) rows = rows.map((row) => ({ ...row, remoteMarksPending: true }));
       if (!sameHistory(shell.commitsLive, rows)) shell.commitsLive = rows;
       shell.historyFillPending = rows.length >= firstPage && firstPage < shell.logLimit;
       if (trackLoading) shell.historyLoading = false;
+      await markHistory();
+      if (!current()) return;
       if (shell.historyFillPending) queueHistoryFill(shell);
     };
     // Only explicitly selected branches and worktrees need the sidebar's full inventory.
-    const hasSearch = shell.sideView === "search" && !!shell.commitSearch.trim();
     const earlyHistory = parts.history && !shell.worktreeHistory && (shell.allBranches || defaultBranchHistory(shell) || shell.historyFilter || hasSearch)
       ? Promise.allSettled([publishHistory()]) : null;
     const progress = parts.flow ? Promise.allSettled([(async () => {
@@ -290,9 +309,15 @@ async function readContext(shell: ShellState, operation?: string, parts: Context
     const refsChanged = !shell.same(shell.refs, visibleRefs);
     if (!parts.history && !parts.deferHistory) {
       if (refsChanged) {
-        const loaded = new Set(shell.commitsLive.map((row) => row.id));
-        const previousTips = shell.refs?.labels ?? {};
-        if (Object.keys(nextRefs.labels ?? {}).some((id) => !loaded.has(id) && !Object.hasOwn(previousTips, id))) parts = { ...parts, history: true };
+        if (defaultBranchHistory(shell) && !shell.worktreeHistory && !shell.historyFilter && !hasSearch) {
+          const previousTips = shell.refs?.currentHistoryTips;
+          const nextTips = nextRefs.currentHistoryTips;
+          if (!previousTips || !nextTips || !shell.same(previousTips, nextTips)) parts = { ...parts, history: true };
+        } else {
+          const loaded = new Set(shell.commitsLive.map((row) => row.id));
+          const previousTips = shell.refs?.labels ?? {};
+          if (Object.keys(nextRefs.labels ?? {}).some((id) => !loaded.has(id) && !Object.hasOwn(previousTips, id))) parts = { ...parts, history: true };
+        }
       }
       const detached = (refs: RefSnapshot | null) => (refs?.worktrees ?? []).filter((row) => row.detached).map((row) => row.head);
       const scoped = shell.worktreeHistory;
@@ -337,6 +362,7 @@ async function readContext(shell: ShellState, operation?: string, parts: Context
         ...nextRefs.branches.map((branch) => branch.name),
         ...nextRefs.remotes.flatMap((remote) => remote.branches.map((branch) => `${remote.name}/${branch}`)),
         ...nextRefs.tags.map((tag) => tag.name),
+        ...nextRefs.tags.map((tag) => `refs/tags/${tag.name}`),
       ]);
       const remaining = shell.graphBranches.filter((name) => available.has(name));
       if (remaining.length !== shell.graphBranches.length) {
@@ -346,7 +372,7 @@ async function readContext(shell: ShellState, operation?: string, parts: Context
     }
     shell.signOff = nextRefs.signOffSet ? !!nextRefs.signOff : shell.settings.signOff;
     const results = await Promise.all([
-      earlyHistory ?? (parts.history ? Promise.allSettled([publishHistory()]) : []),
+      earlyHistory ?? Promise.allSettled([parts.history ? publishHistory() : markHistory()]),
       progress ?? [],
     ]);
     if (!current()) return;
@@ -394,12 +420,6 @@ export async function previewCherry(shell: ShellState, rev: string, record: bool
     if (owner && shell.confirmAsk === owner && openGen === shell.openGen && shell.viewing(path)) {
       shell.confirmAsk = { ...owner, detail: text.trim().replace(/^[0-9a-f]{40,64}\s*/i, "").trim() };
     }
-  }
-
-export function toggleFold(shell: ShellState, id: string) {
-    const owner = (shell.mode === "sample" ? shell.sampleFold : shell.liveFold).owner.get(id);
-    if (!owner) return;
-    shell.expandedMerges = shell.expandedMerges.includes(owner) ? shell.expandedMerges.filter((item) => item !== owner) : [...shell.expandedMerges, owner];
   }
 
 export function showSideRefs(shell: ShellState) {
@@ -511,44 +531,19 @@ export function refKind(shell: ShellState, label: string) {
   }
 
 export function branchRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label) => {
+    return labels.filter((label, index) => {
+      if (labels.indexOf(label) !== index) return false;
       const kind = shell.refKind(label);
       return kind === "local" || kind === "remote";
     });
   }
 
 export function plainRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label) => {
+    return labels.filter((label, index) => {
+      if (labels.indexOf(label) !== index) return false;
       const kind = shell.refKind(label);
       return kind !== "local" && kind !== "remote";
     });
-  }
-
-export function laneTone(shell: ShellState, row: GraphCell[] | undefined) {
-    const node = row?.find((cell) => cell?.role.split(" ").includes("node"));
-    return node ? laneColors[node.color] : undefined;
-  }
-
-function nodeColor(row: GraphCell[] | undefined) {
-    const node = row?.find((cell) => cell?.role.split(" ").includes("node"));
-    return node ? node.color : null;
-  }
-
-/** Lane color of the selected commit, or of the current branch tip when nothing is selected. */
-export function activeLaneColor(shell: ShellState): number | null {
-    const sample = shell.mode === "sample";
-    const rows = sample ? shell.sampleShownGraph.rows : shell.liveGraph.rows;
-    const items = sample ? shell.sampleShown : shell.historyItems;
-    let index = shell.selectedCommit ? items.findIndex((row) => row.id === shell.selectedCommit) : -1;
-    if (index < 0) {
-      if (sample) index = shell.sampleShown.findIndex((row) => row.badges.includes("main"));
-      else if (shell.currentBranch?.name) {
-        const name = shell.currentBranch.name;
-        index = shell.historyItems.findIndex((row) => row.refs.includes(name));
-      }
-    }
-    if (index < 0 || index >= rows.length) return null;
-    return nodeColor(rows[index]);
   }
 
 /** Revisions the history should walk while “checked branches only” is on. */
@@ -1173,18 +1168,16 @@ export function stepCommitMatch(shell: ShellState, delta: number) {
   }
 
 function expandToCommit(shell: ShellState, id: string) {
-    const expanded = new Set(shell.expandedMerges);
-    let changed = false;
-    for (let guard = 0; guard < 8; guard += 1) {
-      const fold = shell.liveFold;
-      if (!fold?.hidden.has(id)) break;
-      const owner = fold.owner.get(id);
-      if (!owner || expanded.has(owner)) break;
-      expanded.add(owner);
-      changed = true;
-      shell.expandedMerges = [...expanded];
+    let path = shell.hiddenMergePath(id);
+    if (!path) return;
+    const { all, toggled } = shell.mergeCollapse;
+    const next = new Set(toggled);
+    while (path) {
+      if (all) next.add(path.merge);
+      else next.delete(path.merge);
+      path = path.outer;
     }
-    return changed;
+    shell.mergeCollapse = { all, toggled: next };
   }
 
 function nextFrame() {
@@ -1310,7 +1303,7 @@ export async function locateRef(shell: ShellState, name: string) {
     // walk and materialise every commit above it just to scroll to one row.
     const namedRef =
       (shell.refs?.branches.some((branch) => branch.name === name) ?? false) ||
-      (shell.refs?.tags.some((tag) => tag.name === name) ?? false) ||
+      (shell.refs?.tags.some((tag) => `refs/tags/${tag.name}` === name || tag.name === name) ?? false) ||
       (shell.refs?.remotes.some((remote) => name === remote.name || name.startsWith(`${remote.name}/`)) ?? false);
     if (!shell.allBranches || namedRef) {
       shell.allBranches = false;
@@ -1319,21 +1312,28 @@ export async function locateRef(shell: ShellState, name: string) {
       } else shell.graphSolo = name;
       await shell.withWork(shell.tr("chrome.locating", { name }), async () => {
         try {
-          const rows = await invoke<CommitRow[]>("commit_log", {
+          const revs = shell.exactRefs();
+          const tag = name.startsWith("refs/tags/");
+          const [rows, tagTip] = await Promise.all([invoke<CommitRow[]>("commit_log", {
             path,
             limit: shell.logLimit,
             order: shell.settings.commitSort === "topo" ? "topo" : "date",
-            revs: shell.exactRefs(),
-          });
+            revs,
+          }), tag && revs.length > 1 ? invoke<CommitDetail>("commit_detail", { path, id: `${name}^{commit}` }) : null]);
           if (!waiting()) return;
           if (!sameHistory(shell.commitsLive, rows)) shell.commitsLive = rows;
           await tick();
           if (!waiting()) return;
-          const tip = rows.find((commit) => commit.refs.includes(name)) ?? rows[0];
+          const tip = tag ? tagTip?.id ?? rows[0]?.id : (rows.find((commit) => commit.refs.includes(name)) ?? rows[0])?.id;
           if (!tip) return;
-          await shell.selectCommit(tip.id);
+          if (tagTip && !rows.some((row) => row.id === tip)) {
+            await revealCommit(shell, tip);
+            return;
+          }
+          expandToCommit(shell, tip);
+          await shell.selectCommit(tip);
           await tick();
-          if (current() && shell.selectedCommit === tip.id) shell.scrollToCommit(tip.id);
+          if (current() && shell.selectedCommit === tip) shell.scrollToCommit(tip);
         } catch (error) {
           if (!waiting()) return;
           shell.actionError = shell.message(error);
@@ -1353,6 +1353,7 @@ export async function locateRef(shell: ShellState, name: string) {
         if (!sameHistory(shell.commitsLive, found.commits)) shell.commitsLive = found.commits;
         await tick();
         if (!waiting()) return;
+        expandToCommit(shell, found.id);
         await shell.selectCommit(found.id);
         await tick();
         if (current() && shell.selectedCommit === found.id) shell.scrollToCommit(found.id);
@@ -1368,6 +1369,7 @@ export async function locateStash(shell: ShellState, stash: { name: string; id?:
     shell.openHistory();
     const id = stash.id || stash.name;
     await shell.withWork(shell.tr("chrome.locating", { name: stash.name }), async () => {
+      expandToCommit(shell, id);
       await tick();
       await shell.selectCommit(id);
       await tick();
