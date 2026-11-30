@@ -1371,6 +1371,7 @@ export type Messages = {
     font: string;
     network: string;
     auth: string;
+    signIn: string;
     update: string;
     git: string;
     cancelled: string;

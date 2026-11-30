@@ -3507,6 +3507,7 @@ export class ShellState {
       const sentence = known ? this.tr(`error.${code}`) : raw;
       return detail && known ? `${sentence} ${detail}` : sentence;
     }
+    if (/unable to update url base from redirection|could not read (?:username|password) for '/i.test(raw)) return this.tr("error.signIn");
     if (/^could not start git/i.test(raw)) return this.tr("chrome.gitMissing");
     const open = /^could not open repository at (.+)$/i.exec(raw);
     if (open) {

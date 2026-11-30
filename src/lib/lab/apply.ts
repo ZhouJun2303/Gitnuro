@@ -587,6 +587,10 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.actionError = shell.message("awegit:update:sha256 mismatch");
     return;
   }
+  if (id === "action-error-signin") {
+    shell.actionError = shell.message("fatal: unable to update url base from redirection:\nasked for: https://codeup.aliyun.com/lab/repo/info/refs?service=git-upload-pack\nredirect: https://account.aliyun.com/login/login.htm");
+    return;
+  }
   if (id === "action-error-retry") {
     shell.actionError = "error: Your local changes to the following files would be overwritten by merge:";
     shell.stashRetry = { request: { action: "stashApply", name: "stash@{0}" }, source: "user" };

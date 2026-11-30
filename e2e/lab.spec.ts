@@ -1227,6 +1227,15 @@ test("a coded error keeps the translated sentence and the detail", async ({ page
   await expect(floor).toContainText("sha256 mismatch");
 });
 
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`a redirected clone asks for the host token (${theme})`, async ({ page }) => {
+    await openLabScene(page, "action-error-signin", '.identity-floor[data-layer="error"]', { theme });
+    const floor = page.locator('.identity-floor[data-layer="error"]');
+    await expect(floor).toContainText(/requires sign-in|要求登录/);
+    await expect(floor).toContainText(/Preferences → Accounts|偏好设置 → 账号/);
+  });
+}
+
 test("a truncated repository scan says more remain", async ({ page }) => {
   await openLabScene(page, "picker-truncated", "[data-scan-truncated]");
   await expect(page.locator("[data-scan-truncated]")).toContainText("300");

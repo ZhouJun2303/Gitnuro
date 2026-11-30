@@ -1321,7 +1321,8 @@ export async function startClone(shell: ShellState) {
     shell.cloneJob = { name, destination, workspace: shell.settings.currentWorkspace };
     shell.startWork(shell.tr("chrome.clone"), destination);
     try {
-      await invoke("mutate", { path: shell.repoPath(), request: { action: "clone", url, destination } });
+      const report = await invoke<import("../operation-flow").MutationResult>("mutate", { path: shell.repoPath(), request: { action: "clone", url, destination } });
+      if (report.outcome === "failed") throw new Error(report.error || report.log || "clone failed");
       shell.noteActivity(`clone ${name}`);
       shell.cloneJob = null;
       await shell.finishCloneOpen(destination);
@@ -1353,7 +1354,8 @@ export async function startInit(shell: ShellState) {
     shell.cloneDone = null;
     shell.cloneJob = { name, destination, workspace: shell.settings.currentWorkspace };
     try {
-      await invoke("mutate", { path: shell.repoPath(), request: { action: "init", destination } });
+      const report = await invoke<import("../operation-flow").MutationResult>("mutate", { path: shell.repoPath(), request: { action: "init", destination } });
+      if (report.outcome === "failed") throw new Error(report.error || report.log || "init failed");
       shell.noteActivity(`init ${name}`);
       shell.cloneJob = null;
       await shell.finishCloneOpen(destination);
