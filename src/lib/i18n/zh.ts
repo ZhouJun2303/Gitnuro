@@ -769,6 +769,8 @@ export const zh: Messages = {
     aiMergeFrom: "从",
     aiMergeTo: "到",
     aiMergePrompt: "提示词",
+    aiMergePromptLanguage: "提示词语言",
+    aiMergePromptCustom: "自定义模板",
     aiMergeRegenerate: "重新生成提示词",
     aiMergeLoadingRules: "正在读取 .fakeignore 规则…",
     aiMergeLaunch: "启动",

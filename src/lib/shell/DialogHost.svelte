@@ -18,8 +18,9 @@
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
   import { patchFiles } from "../patch-preview";
-  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
+  import { aiMergeBranchOptions, aiMergeCanLaunch, launchAiMerge, regenerateAiMergePrompt, setAiMergeAgent, setAiMergePromptLanguage, setAiMergeSource, setAiMergeTarget, targetIsLocal, touchAiMergePrompt } from "./ai-merge";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
+  import type { AiMergePromptLanguage } from "./types";
 
   const shell = getShell();
   const rebaseEntries = $derived(shell.rebaseSteps.map((step) => ({ text: "", step })));
@@ -998,6 +999,16 @@
             {/if}
           </div>
           <p class="empty" data-ai-merge-note>{desktopOn ? shell.tr("dialog.aiMergeDesktopNote") : cliOn ? shell.tr("dialog.aiMergeCliNote") : shell.tr("dialog.aiMergeNoneHint")}</p>
+          <label class="ai-merge-prompt-language">
+            <span>{shell.tr("dialog.aiMergePromptLanguage")}</span>
+            <select value={state.promptLanguage} disabled={loading} onchange={(event) => setAiMergePromptLanguage(shell, event.currentTarget.value as AiMergePromptLanguage)}>
+              <option value="zh">{shell.tr("dialog.chinese")}</option>
+              <option value="en">{shell.tr("dialog.english")}</option>
+              {#if shell.settings.aiMergePrompt.trim()}
+                <option value="custom">{shell.tr("dialog.aiMergePromptCustom")}</option>
+              {/if}
+            </select>
+          </label>
           {#key state.promptRevision}
             <AgentPromptEditor id="ai-merge-prompt" label={shell.tr("dialog.aiMergePrompt")} pages={state.promptPages} disabled={loading} onedit={(page, text) => touchAiMergePrompt(shell, page, text)} />
           {/key}

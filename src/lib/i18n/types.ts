@@ -681,6 +681,8 @@ export type Messages = {
     aiMergeFrom: string;
     aiMergeTo: string;
     aiMergePrompt: string;
+    aiMergePromptLanguage: string;
+    aiMergePromptCustom: string;
     aiMergeRegenerate: string;
     aiMergeLoadingRules: string;
     aiMergeLaunch: string;

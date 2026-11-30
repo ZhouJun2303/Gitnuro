@@ -1,3 +1,5 @@
+import type { Locale } from "../i18n";
+
 export type Mode = "sample" | "loading" | "live" | "error";
 
 export type Side = "staged" | "unstaged";
@@ -63,6 +65,8 @@ export type Dialog =
 
 export type AiMergeKind = "branch" | "remote" | "worktree";
 
+export type AiMergePromptLanguage = Locale | "custom";
+
 export type AiMergeState = {
   source: string;
   target: string;
@@ -71,9 +75,10 @@ export type AiMergeState = {
   directory: string;
   checkedOut: boolean;
   remoteSource: boolean;
+  promptLanguage: AiMergePromptLanguage;
+  promptDrafts: Partial<Record<AiMergePromptLanguage, string[]>>;
   promptPages: string[];
   promptRevision: number;
-  promptTouched: boolean;
   promptFile: string;
   fakeRules: string;
   rulesRead: number;

@@ -768,6 +768,8 @@ export const en: Messages = {
     aiMergeFrom: "From",
     aiMergeTo: "Into",
     aiMergePrompt: "Prompt",
+    aiMergePromptLanguage: "Prompt language",
+    aiMergePromptCustom: "Custom template",
     aiMergeRegenerate: "Regenerate prompt",
     aiMergeLoadingRules: "Reading .fakeignore rules…",
     aiMergeLaunch: "Launch",

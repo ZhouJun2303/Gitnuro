@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] AI 合并可切换中英文提示词，保留各选项的草稿及自定义模板。Windows 下 Codex 解决冲突时只收到一个提示词参数。修复见本条所在提交 `fix: 修复 Codex 冲突启动并支持切换 AI 合并提示词语言`。回归见 `windows_conflict_launch_passes_a_single_codex_prompt`、`e2e/ai-merge.spec.ts` 的提示词与启动用例及 `e2e/ai-agent-volume.spec.ts` 的 `AI merge handles 12,000 refs and holds launch for the full prompt`。
+
 - [x] 修复 Windows CLI 的多行提示词和桌面 EXE 的文件交接，超长任务通过完整的 Markdown 文件路径交给 Agent。压测并修复 AI 合并、AI 解决冲突的卡顿和紧凑窗口布局，以及滚动时的差异块操作。修复见本条所在提交 `fix: 修复 AI 提示词交接并优化大数据面板`。回归见 `windows_agent_launch_preserves_multiline_prompts`、`write_conflict_brief_works_when_awegit_is_a_file`、`e2e/ai-agent-volume.spec.ts` 及 `e2e/lab.spec.ts` 的 `floating hunk actions stay inside the pane while scrolling`。 [全量复验](dev-docs/ui-audit.md#2026-11-27-全量界面与-ai-交接复验对照-6481ebc7)。
 
 - [x] 合并提交连到已有分支泳道时，补画该泳道穿过这一行的竖线，修掉提交图上下断线。实现见本条所在提交 `fix: 提交图在已有泳道上合入时补画竖线`。回归见 `e2e/history-regressions.spec.ts` 的 `history graph draws a reused branch lane through the merge row`。

@@ -507,6 +507,17 @@
     overflow-wrap: anywhere;
   }
 
+.dialog .ai-merge-prompt-language {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+.dialog .ai-merge-prompt-language select {
+    width: auto;
+    max-width: 100%;
+  }
+
 /* Both agent dialogs show a fixed header and actions with one flexible prompt
    area, so no section is cut in half when the window is short. */
 .dialog.lg[data-dialog="aiMerge"],

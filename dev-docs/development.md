@@ -329,7 +329,7 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 同一个桌面应用或 CLI 可以添加多个条目，分别命名并展开「启动配置」。桌面端填写程序或启动脚本的完整路径后直接启动该文件。启动参数每行一个。桌面配置可用 `{path}` 传入项目路径，用 `{promptFile}` 传入完整提示词的文件路径。使用 `{prompt}` 时，短提示词按原换行传入，长提示词传入带路径的读取指令。CLI 将项目目录作为工作目录。环境变量每行填写 `NAME=value`，接口地址使用对应工具支持的变量名，密钥使用 `NAME=${WORK_AGENT_KEY}` 引用已设置的环境变量。修改程序路径或系统链接后重新检测，列表会显示实际路径。系统仅提供协议注册时，列表显示协议。
 
-本地分支、远程分支和工作树的右键菜单可以 AI 合并。AI 合并与 AI 解决冲突都允许分段编辑长提示词，启动时把各段按顺序合成完整任务。约 4 KB 的内联参数预算包含提示词和启动参数。Windows 批处理包装器也可以通过文件接收多行提示词。AI 合并任务文件保存在系统临时目录，每次解决冲突的任务文件单独保存在当前工作树的 Git 目录。桌面 EXE 可通过启动参数或 `AWEGIT_PROMPT_FILE` 取得路径，剪贴板会复制短提示词或长文件的路径。三套主题回归使用 `pnpm test:ui -- --reuse e2e/ai-merge.spec.ts e2e/conflict-agent.spec.ts e2e/ai-agent-volume.spec.ts`。
+本地分支、远程分支和工作树的右键菜单可以 AI 合并。对话框的「提示词语言」可以切换中文和英文，模板及 `.fakeignore` 说明会随之切换。已配置的自定义模板仍为默认选项，当前对话框会保留各选项的编辑草稿。AI 合并与 AI 解决冲突都允许分段编辑长提示词，启动时把各段按顺序合成完整任务。约 4 KB 的内联参数预算包含提示词和启动参数。Windows 批处理包装器也可以通过文件接收多行提示词。AI 合并任务文件保存在系统临时目录，每次解决冲突的任务文件单独保存在当前工作树的 Git 目录。桌面 EXE 可通过启动参数或 `AWEGIT_PROMPT_FILE` 取得路径，剪贴板会复制短提示词或长文件的路径。三套主题回归使用 `pnpm test:ui -- --reuse e2e/ai-merge.spec.ts e2e/conflict-agent.spec.ts e2e/ai-agent-volume.spec.ts`。
 
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。
 

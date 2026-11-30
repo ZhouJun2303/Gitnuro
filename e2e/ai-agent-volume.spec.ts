@@ -103,8 +103,11 @@ for (const appearance of themes) {
       await expect.poll(() => ruleCalls).toBe(1);
       await expect(launch).toBeDisabled();
       await fullyClickable(dialog.locator(".dialog-close"));
-      ruleGate.release();
+      const language = dialog.getByRole("combobox", { name: /提示词语言|Prompt language/ });
+      const promptLocale = appearance.locale === "zh" ? "en" : "zh";
+      await language.selectOption(promptLocale);
       await expect(launch).toBeEnabled();
+      ruleGate.release();
       const source = dialog.locator("[data-ai-merge-source]");
       const target = dialog.locator("[data-ai-merge-target]");
       const prompt = dialog.locator("[data-agent-prompt]");
@@ -130,6 +133,8 @@ for (const appearance of themes) {
       expect(count).toBeGreaterThan(50);
       await copy.click();
       const complete = await copiedPrompt(page);
+      expect(complete).toContain(promptLocale === "en" ? "Content conflicts" : "内容冲突");
+      expect(complete).toContain(promptLocale === "en" ? "Local-only files (.fakeignore)" : "本地测试文件（.fakeignore）");
       expect(complete).toContain("local/generated-fixture-1999");
       expect(complete).toContain("local/audit-cache-13999");
       expect(complete.length).toBeGreaterThan(800_000);

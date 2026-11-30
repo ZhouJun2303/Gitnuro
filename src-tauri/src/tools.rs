@@ -299,7 +299,7 @@ pub const CONFLICT_AGENT_INSTRUCTION: &str = "Read the markdown file named by th
 
 const TERMINAL_START: &str = r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#;
 const TERMINAL_SHELL: &str = r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%""#;
-const CONFLICT_SHELL_SUFFIX: &str = r#" %AWEGIT_CONFLICT_FLAGS% "%AWEGIT_CONFLICT_ASK%""#;
+const CONFLICT_SHELL_SUFFIX: &str = r#" "%AWEGIT_CONFLICT_ASK%""#;
 
 struct TerminalLaunchPlan {
     raw_arg: &'static str,
@@ -311,13 +311,19 @@ struct TerminalLaunchPlan {
 fn terminal_launch_plan(cli_id: &str, brief: Option<&Path>) -> TerminalLaunchPlan {
     let mut shell = String::from(TERMINAL_SHELL);
     let (flags, ask) = if let Some(brief) = brief {
+        let flags = conflict_cli_flags(cli_id);
+        // cmd /K can leave an empty environment variable reference in the command line.
+        if !flags.is_empty() {
+            shell.push(' ');
+            shell.push_str(flags);
+        }
         shell.push_str(CONFLICT_SHELL_SUFFIX);
         let ask = if cfg!(windows) && !cmd_safe_prompt_path(brief) {
             CONFLICT_AGENT_INSTRUCTION.to_string()
         } else {
             format!("Read the complete conflict tasks in the Markdown file at {}. Stage each resolution. Do not commit, push, reset, or abort.", brief.display())
         };
-        (conflict_cli_flags(cli_id), ask)
+        (flags, ask)
     } else {
         ("", String::new())
     };
@@ -363,7 +369,6 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
         .env("AWEGIT_TERMINAL_CLI", tool);
     if let Some(brief) = brief {
         command.env("AWEGIT_CONFLICT_BRIEF", brief)
-            .env("AWEGIT_CONFLICT_FLAGS", plan.flags)
             .env("AWEGIT_CONFLICT_ASK", &plan.ask);
     }
     command.stdin(Stdio::null())
@@ -2016,12 +2021,11 @@ mod tests {
         let claude = terminal_launch_plan("claude", Some(brief));
         assert_eq!(
             claude.shell,
-            r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%" %AWEGIT_CONFLICT_FLAGS% "%AWEGIT_CONFLICT_ASK%""#
+            r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%" --permission-mode acceptEdits "%AWEGIT_CONFLICT_ASK%""#
         );
         assert!(claude.shell.contains("AWEGIT_CONFLICT_ASK"));
         assert!(!claude.shell.contains(prompt));
         assert!(!claude.shell.contains("hostile"));
-        assert!(!claude.shell.contains("--permission-mode"));
         assert!(!claude.raw_arg.contains(prompt));
         assert!(!claude.raw_arg.contains("AWEGIT_CONFLICT"));
         assert_eq!(claude.raw_arg, r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#);
@@ -2058,6 +2062,35 @@ mod tests {
         assert_eq!(process_args_from_plan(&terminal_launch_plan("grok", Some(brief))), vec![claude.ask]);
         #[cfg(windows)]
         assert_eq!(terminal_launch_plan("grok", Some(std::path::Path::new(r"D:\a%b!\brief.md"))).ask, CONFLICT_AGENT_INSTRUCTION);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_conflict_launch_passes_a_single_codex_prompt() {
+        use std::{fs, os::windows::process::CommandExt};
+
+        let repo = super::unique_ai_merge_path("conflict command test", "dir").unwrap();
+        fs::create_dir(&repo).unwrap();
+        let shim = repo.join("codex.cmd");
+        fs::write(&shim, "@echo off\r\necho %*\r\n").unwrap();
+
+        let brief = std::path::Path::new(r"D:\Fixture Repo\.git\awegit-conflict-agent.md");
+        let plan = super::terminal_launch_plan("codex", Some(brief));
+        let shell = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+        // Run the inner command without keeping a console open after the shim exits.
+        let output = std::process::Command::new(shell)
+            .args(["/D", "/E:ON", "/V:OFF", "/S", "/C"])
+            .raw_arg(format!(r#""{}""#, plan.shell))
+            .env("AWEGIT_TERMINAL_PROJECT", &repo)
+            .env("AWEGIT_TERMINAL_CLI", &shim)
+            .env("AWEGIT_CONFLICT_ASK", &plan.ask)
+            .env_remove("AWEGIT_CONFLICT_FLAGS")
+            .output().unwrap();
+        fs::remove_file(shim).unwrap();
+        fs::remove_dir(repo).unwrap();
+
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), format!(r#""{}""#, plan.ask));
     }
 
     #[test]

@@ -48,7 +48,9 @@ for (const theme of themes) {
     const source = dialog.locator("select[data-ai-merge-source]");
     const target = dialog.locator("select[data-ai-merge-target]");
     const prompt = dialog.locator("textarea[data-agent-prompt]");
+    const language = dialog.getByRole("combobox", { name: /提示词语言|Prompt language/ });
     const launch = dialog.locator("button[data-ai-merge-launch]");
+    await expect(language).toHaveValue(theme.locale);
     await expect(source).toHaveValue("topic");
     const initialTarget = await target.inputValue();
     expect(initialTarget.length).toBeGreaterThan(0);
@@ -67,6 +69,13 @@ for (const theme of themes) {
 
     const marker = "typed-ai-merge-prompt";
     await prompt.fill(marker);
+    const otherLocale = theme.locale === "zh" ? "en" : "zh";
+    await language.selectOption(otherLocale);
+    await expect(prompt).toHaveValue(new RegExp(phraseFor(otherLocale)));
+    await expect(dialog.getByRole("heading", { name: theme.locale === "zh" ? "AI 合并" : "AI merge" })).toBeVisible();
+    await language.selectOption(theme.locale);
+    await expect(prompt).toHaveValue(marker);
+
     const otherSource = (await optionValues(source)).find((value) => value !== "topic");
     expect(otherSource, "source select needs another branch").toBeTruthy();
     await source.selectOption(otherSource!);
@@ -90,7 +99,7 @@ for (const theme of themes) {
 
   test(`${theme.name}: AI merge launches a CLI terminal and a desktop agent`, async ({ page }) => {
     test.setTimeout(60_000);
-    const phrase = phraseFor(theme.locale);
+    const promptLocale = theme.locale === "zh" ? "en" : "zh";
     await pinLabSettings(page, { theme: theme.name, locale: theme.locale, terminalCliFound: null, agentDesktopFound: null });
     const launches = await interceptLaunches(page);
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: theme.name, locale: theme.locale });
@@ -99,12 +108,13 @@ for (const theme of themes) {
     const cli = page.locator('[data-ai-merge-agent][data-agent-kind="cli"]');
     await expect(cli.first()).toBeVisible();
     await cli.first().check();
+    await page.getByRole("combobox", { name: /提示词语言|Prompt language/ }).selectOption(promptLocale);
     await page.locator("button[data-ai-merge-launch]").click();
     await expect.poll(() => launches.map((item) => item.kind)).toEqual(["terminal"]);
     expect(launches[0].path.length).toBeGreaterThan(0);
     expect(launches[0].id.length).toBeGreaterThan(0);
     expect(launches[0].prompt.length).toBeGreaterThan(0);
-    expect(launches[0].prompt).toContain(phrase);
+    expect(launches[0].prompt).toContain(phraseFor(promptLocale));
     await expect(page.locator('[data-dialog="aiMerge"]')).toHaveCount(0);
 
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: theme.name, locale: theme.locale });
@@ -123,6 +133,23 @@ for (const theme of themes) {
     await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toBe(desktopPrompt);
   });
 }
+
+test("apple: AI merge can switch between the configured template and both built-in languages", async ({ page }) => {
+  test.setTimeout(60_000);
+  await pinLabSettings(page, { aiMergePrompt: "Review {source} before merging into {target}." });
+  await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: "apple", locale: "zh" });
+  const dialog = page.locator('[data-dialog="aiMerge"]');
+  const language = dialog.getByRole("combobox", { name: "提示词语言" });
+  const prompt = dialog.locator("[data-agent-prompt]");
+  await expect(language).toHaveValue("custom");
+  await expect(prompt).toHaveValue(/^Review topic before merging into /);
+  for (const locale of ["en", "zh"] as const) {
+    await language.selectOption(locale);
+    await expect(prompt).toHaveValue(new RegExp(phraseFor(locale)));
+  }
+  await language.selectOption("custom");
+  await expect(prompt).toHaveValue(/^Review topic before merging into /);
+});
 
 test("apple: branch and worktree menus offer AI merge", async ({ page }) => {
   test.setTimeout(60_000);
