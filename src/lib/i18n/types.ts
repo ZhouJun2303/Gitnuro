@@ -13,6 +13,9 @@ export type Messages = {
     workspaceConfigure: string;
     workspaceName: string;
     workspaceCreate: string;
+    workspaceMoveUp: string;
+    workspaceMoveDown: string;
+    workspaceDrag: string;
     workspaceGroupRename: string;
     workspaceDefault: string;
     errorTitle: string;

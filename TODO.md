@@ -14,6 +14,8 @@
 
 - [x] 侧栏工作树逐项标记「干净」或「未提交改动」，包括外部新增文件和暂存修改。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`，覆盖三套主题。
 
+- [x] 「最近工作区」固定在首位，自建工作区可用上下箭头或拖动排序，重启后恢复顺序，工作区切换菜单同步显示。实现见本条所在提交 `feat: 支持工作区箭头和拖动排序`。回归见 `workspace_reorder_keeps_concurrent_edits_and_membership` 和 `e2e/workspace-order.spec.ts` 的 `workspace order supports arrows and dragging and saves the result`，覆盖三套主题。
+
 - [x] AI 合并和 AI 解决冲突使用「Agent 桌面」和「终端 CLI」页签，各自记住上次选中的页签及每个页签的工具。实现见本条所在提交 `feat: AI 合并与冲突解决记住 Agent 页签和选项`。回归见 `e2e/ai-merge.spec.ts` 的 `agent tabs remember each dialog's choices`，覆盖三套主题。
 
 - [x] Windows 下 Grok CLI 通过显式 `cmd.exe` 启动交互会话，Cursor.exe 启动时打开目标工作区，提示词通过剪贴板交接。Debug 版的 AI 合并和 AI 解决冲突支持用「你好」测试全部已检测到的 Agent。修复见本条所在提交 `fix: 修复 Grok 和 Cursor 启动并添加 Debug 测试按钮`。回归见 `windows_grok_cmd_preserves_positional_prompts`、`windows_cursor_opens_the_repo_and_honors_explicit_prompt_args` 和 `e2e/agent-launch-test.spec.ts`。

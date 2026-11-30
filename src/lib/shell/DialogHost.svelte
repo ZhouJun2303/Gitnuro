@@ -11,7 +11,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { cloneTarget, cloneUrl } from "../clonePath";
   import { buildRebaseSteps, type RebaseStep } from "./dialogs.svelte";
-  import { recentWorkspaceId, type Account } from "../status";
+  import type { Account } from "../status";
   import { resolveRemoteAccount } from "./remoteAccount";
   import RepoInfoPanel from "./RepoInfoPanel.svelte";
   import AccountAvatar from "./AccountAvatar.svelte";
@@ -22,6 +22,7 @@
   import AgentPicker from "./AgentPicker.svelte";
   import AgentPromptEditor from "./AgentPromptEditor.svelte";
   import AgentLaunchTest from "./AgentLaunchTest.svelte";
+  import WorkspaceList from "./WorkspaceList.svelte";
   import type { AiMergePromptLanguage } from "./types";
 
   const shell = getShell();
@@ -900,22 +901,7 @@
           </div>
         {:else if shell.dialog === "workspace"}
           <h2>{shell.tr("chrome.workspace")}</h2>
-          <div class="workspace-list">
-            {#each shell.settings.workspaces as item (item.id)}
-              <div class="workspace-row" class:current={item.id === shell.settings.currentWorkspace}>
-                <span class="workspace-mark" aria-hidden="true"></span>
-                {#if item.id === recentWorkspaceId}
-                  <span class="workspace-name-fixed" title={shell.workspaceName(item)}>{shell.workspaceName(item)}</span>
-                {:else}
-                  <input value={item.name} aria-label={shell.tr("chrome.workspaceName")} onchange={(event) => shell.renameWorkspace(item.id, event.currentTarget.value)} />
-                {/if}
-                <span class="workspace-count" title={shell.tr("chrome.manager")}>{item.repositories.length}</span>
-                {#if item.id !== recentWorkspaceId}
-                  <button class="text-button workspace-delete" type="button" onclick={() => shell.ask(shell.tr("dialog.deleteWorkspace"), shell.tr("dialog.deleteWorkspaceBody"), () => void shell.deleteWorkspace(item.id), [], { subject: item.name, danger: true })}>{shell.tr("menu.delete")}</button>
-                {/if}
-              </div>
-            {/each}
-          </div>
+          <WorkspaceList />
           <div class="composer-row actions workspace-create">
             <label class="grow">{shell.tr("chrome.workspaceName")}<input bind:value={shell.draft} /></label>
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
