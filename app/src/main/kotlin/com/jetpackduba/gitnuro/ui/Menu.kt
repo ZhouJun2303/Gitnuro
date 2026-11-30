@@ -32,11 +32,16 @@ import com.jetpackduba.gitnuro.keybindings.Keybinding
 import com.jetpackduba.gitnuro.keybindings.KeybindingOption
 import com.jetpackduba.gitnuro.keybindings.keyBinding
 import com.jetpackduba.gitnuro.repositoryopen.RepositoryOpenViewModel
+import com.jetpackduba.gitnuro.tabViewModel
 import com.jetpackduba.gitnuro.theme.monoTypography
 import com.jetpackduba.gitnuro.theme.onBackgroundSecondary
 import com.jetpackduba.gitnuro.ui.components.PrimaryButton
 import com.jetpackduba.gitnuro.ui.components.tooltip.InstantTooltip
 import com.jetpackduba.gitnuro.ui.context_menu.*
+import com.jetpackduba.gitnuro.ui.dialogs.LfsDialog
+import com.jetpackduba.gitnuro.ui.dialogs.LfsDialogKey
+import com.jetpackduba.gitnuro.ui.dialogs.WorktreesDialog
+import com.jetpackduba.gitnuro.ui.dialogs.WorktreesDialogKey
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -62,6 +67,8 @@ fun Menu(
     val remotes by viewModel.remoteState.collectAsState()
     val hasRemotes = remotes.remotes.isNotEmpty()
     val (position, setPosition) = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var showWorktreesDialog by remember { mutableStateOf(false) }
+    var showLfsDialog by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier,
@@ -191,6 +198,26 @@ fun Menu(
             enabled = enablePopStash,
         ) { viewModel.popStash() }
 
+        Spacer(modifier = Modifier.width(32.dp))
+
+        MenuButton(
+            modifier = Modifier.padding(end = 4.dp),
+            title = "Worktrees",
+            icon = painterResource(Res.drawable.branch),
+            onClick = { showWorktreesDialog = true },
+            tooltip = "Manage worktrees",
+            keybinding = null,
+        )
+
+        MenuButton(
+            modifier = Modifier.padding(end = 4.dp),
+            title = "LFS",
+            icon = painterResource(Res.drawable.lfs),
+            onClick = { showLfsDialog = true },
+            tooltip = "Manage Git LFS",
+            keybinding = null,
+        )
+
         Spacer(modifier = Modifier.weight(1f))
 
         MenuButton(
@@ -283,6 +310,30 @@ fun Menu(
                 searchFocusRequester.requestFocus()
             }
         }
+    }
+
+    if (showWorktreesDialog) {
+        val worktreesViewModel = tabViewModel(WorktreesDialogKey) { component ->
+            component.worktreesViewModel()
+        }
+
+        WorktreesDialog(
+            viewModel = worktreesViewModel,
+            onPickDirectory = { viewModel.openDirectoryPicker() },
+            onOpenWorktree = { path -> viewModel.openRepositoryInNewTab(path) },
+            onDismiss = { showWorktreesDialog = false },
+        )
+    }
+
+    if (showLfsDialog) {
+        val lfsViewModel = tabViewModel(LfsDialogKey) { component ->
+            component.lfsLifecycleViewModel()
+        }
+
+        LfsDialog(
+            viewModel = lfsViewModel,
+            onDismiss = { showLfsDialog = false },
+        )
     }
 }
 

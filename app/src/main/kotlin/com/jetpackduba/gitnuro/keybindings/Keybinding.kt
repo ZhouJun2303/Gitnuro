@@ -117,6 +117,11 @@ enum class KeybindingOption {
      * Used to open the full repository commit search dialog
      */
     SEARCH_COMMITS,
+
+    /**
+     * Used to open the Quick Launch palette (commands, branches, tags and recent repositories)
+     */
+    QUICK_LAUNCH,
 }
 
 
@@ -188,6 +193,9 @@ private fun baseKeybindings() = mapOf(
     KeybindingOption.SEARCH_COMMITS to listOf(
         Keybinding(key = Key.F, control = true, shift = true),
     ),
+    KeybindingOption.QUICK_LAUNCH to listOf(
+        Keybinding(key = Key.P, control = true, shift = true),
+    ),
 )
 
 private fun linuxKeybindings(): Map<KeybindingOption, List<Keybinding>> = baseKeybindings()
@@ -210,6 +218,7 @@ private fun macKeybindings(): Map<KeybindingOption, List<Keybinding>> {
         KeybindingOption.SETTINGS,
         KeybindingOption.SEARCH,
         KeybindingOption.SEARCH_COMMITS,
+        KeybindingOption.QUICK_LAUNCH,
     )
 
     for (key in keysToReplaceControlWithCommand) {

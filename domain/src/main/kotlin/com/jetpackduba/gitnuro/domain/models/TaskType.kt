@@ -76,4 +76,13 @@ sealed interface TaskType {
     data object RefreshTags : TaskType
     data object RefreshStashes : TaskType
     data object GetWorktree : TaskType
+    data object ListWorktrees : TaskType
+    data object AddWorktree : TaskType
+    data object RemoveWorktree : TaskType
+    data object PruneWorktrees : TaskType
+    data object LfsFetch : TaskType
+    data object LfsPrune : TaskType
+    data object ListLfsLocks : TaskType
+    data object LockLfsFile : TaskType
+    data object UnlockLfsFile : TaskType
 }

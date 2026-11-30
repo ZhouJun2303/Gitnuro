@@ -138,5 +138,14 @@ fun getTitle(taskType: TaskType): String {
         TaskType.RefreshTags -> ""
         TaskType.GetWorktree -> ""
         TaskType.UpdateRemote -> ""
+        TaskType.ListWorktrees -> "Listing worktrees"
+        TaskType.AddWorktree -> "Adding worktree"
+        TaskType.RemoveWorktree -> "Removing worktree"
+        TaskType.PruneWorktrees -> "Pruning worktrees"
+        TaskType.LfsFetch -> "Fetching LFS files"
+        TaskType.LfsPrune -> "Pruning LFS files"
+        TaskType.ListLfsLocks -> "Listing LFS locks"
+        TaskType.LockLfsFile -> "Locking LFS file"
+        TaskType.UnlockLfsFile -> "Unlocking LFS file"
     }
 }

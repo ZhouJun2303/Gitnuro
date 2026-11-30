@@ -35,7 +35,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -108,6 +112,7 @@ private val NARROW_COMMIT_ROW_EXTRA_HEIGHT = 16.dp
 private val MAX_NARROW_AUTHOR_WIDTH = 140.dp
 
 private const val MIN_COMMITS_BEFORE_REQUESTING_MORE = 200
+private const val DEFAULT_LOG_PAGE_SIZE = 10
 
 private const val TAG = "LogView"
 
@@ -385,6 +390,18 @@ suspend fun scrollToUncommittedChanges(
         verticalScrollState.scrollToItem(0)
 }
 
+/**
+ * Scrolls the list so that [index] is visible. When the item is already on screen the position is
+ * left untouched, so stepping the selection with the keyboard doesn't recenter the list on every press.
+ */
+private suspend fun LazyListState.scrollToItemIfNotVisible(index: Int) {
+    val isVisible = layoutInfo.visibleItemsInfo.any { it.index == index }
+
+    if (!isVisible) {
+        animateScrollToItem(index)
+    }
+}
+
 @Composable
 fun SearchFilter(
     logViewModel: RepositoryOpenViewModel,
@@ -536,6 +553,43 @@ fun CommitsList(
     val clipboard = LocalClipboard.current
     var hasToScrollIfUncommittedChangesAppear by remember { mutableStateOf(false) }
 
+    val focusRequester = remember { FocusRequester() }
+    var keyboardNavigationIndex by remember { mutableStateOf<Int?>(null) }
+
+    val hasPendingChangesRow = hasUncommittedChanges ||
+            repositoryState.isMerging ||
+            repositoryState.isRebasing ||
+            repositoryState.isCherryPicking
+    val pendingChangesRowOffset = if (hasPendingChangesRow) 1 else 0
+
+    // Selection changes coming from clicks, search results or refs invalidate the cached index, so
+    // the next key press starts from the commit that is actually selected.
+    LaunchedEffect(selectedItem) {
+        keyboardNavigationIndex = null
+    }
+
+    fun selectCommitAt(commitIndex: Int) {
+        val commit = commitList.commits.values.elementAtOrNull(commitIndex) ?: return
+
+        keyboardNavigationIndex = commitIndex
+        onAction(LogAction.CommitSelected(commit.commit))
+        scope.launch {
+            scrollState.scrollToItemIfNotVisible(commitIndex + pendingChangesRowOffset)
+        }
+    }
+
+    fun selectUncommittedChangesRow() {
+        // -1 means the uncommitted changes row is already the current selection target, which covers
+        // repeated key presses that happen before the new selection is propagated back to this composable
+        if (keyboardNavigationIndex == -1) return
+
+        keyboardNavigationIndex = -1
+        onAction(LogAction.UncommittedChangesSelected)
+        scope.launch {
+            scrollState.scrollToItemIfNotVisible(0)
+        }
+    }
+
     LaunchedEffect(commitList.commits.keys.firstOrNull().orEmpty()) {
         if (commitList.commits.isNotEmpty() || hasToScrollIfUncommittedChangesAppear) {
             scrollState.scrollToItem(0)
@@ -568,6 +622,90 @@ fun CommitsList(
             state = scrollState,
             modifier = Modifier
                 .fillMaxSize()
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                    val isNavigationKey = when (keyEvent.key) {
+                        Key.DirectionUp,
+                        Key.DirectionDown,
+                        Key.MoveHome,
+                        Key.MoveEnd,
+                        Key.PageUp,
+                        Key.PageDown -> true
+
+                        else -> false
+                    }
+
+                    if (!isNavigationKey) {
+                        return@onPreviewKeyEvent false
+                    }
+
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        val commitCount = commitList.commits.size
+
+                        if (commitCount > 0) {
+                            val isUncommittedChangesSelected = selectedItem is SelectedItem.UncommittedChanges
+                            val selectedIndex = if (isUncommittedChangesSelected) {
+                                -1
+                            } else {
+                                // -1 if nothing is selected or the selected commit isn't loaded yet
+                                commitList.commits.values.indexOfFirst { it.hash == selectedCommit?.hash }
+                            }
+                            // keyboardNavigationIndex keeps key repeats working before the new selection
+                            // is propagated back to this composable through the view model state
+                            val currentIndex = (keyboardNavigationIndex ?: selectedIndex)
+                                .coerceIn(-1, commitCount - 1)
+                            val pageSize = scrollState.layoutInfo.visibleItemsInfo.size
+                                .takeIf { it > 0 } ?: DEFAULT_LOG_PAGE_SIZE
+
+                            when (keyEvent.key) {
+                                Key.DirectionDown -> when {
+                                    currentIndex < 0 -> selectCommitAt(0)
+                                    currentIndex < commitCount - 1 -> selectCommitAt(currentIndex + 1)
+                                    else -> Unit
+                                }
+
+                                Key.DirectionUp -> when {
+                                    currentIndex > 0 -> selectCommitAt(currentIndex - 1)
+                                    currentIndex == 0 && hasPendingChangesRow -> selectUncommittedChangesRow()
+                                    currentIndex < 0 && !isUncommittedChangesSelected -> {
+                                        if (hasPendingChangesRow) {
+                                            selectUncommittedChangesRow()
+                                        } else {
+                                            selectCommitAt(0)
+                                        }
+                                    }
+
+                                    else -> Unit
+                                }
+
+                                Key.MoveHome -> if (currentIndex != 0) {
+                                    selectCommitAt(0)
+                                }
+
+                                Key.MoveEnd -> if (currentIndex != commitCount - 1) {
+                                    selectCommitAt(commitCount - 1)
+                                }
+
+                                Key.PageDown -> {
+                                    val baseIndex = currentIndex.coerceAtLeast(0)
+                                    val targetIndex = (baseIndex + pageSize).coerceAtMost(commitCount - 1)
+
+                                    if (targetIndex != currentIndex) selectCommitAt(targetIndex)
+                                }
+
+                                Key.PageUp -> if (currentIndex > 0) {
+                                    val targetIndex = (currentIndex - pageSize).coerceAtLeast(0)
+
+                                    if (targetIndex != currentIndex) selectCommitAt(targetIndex)
+                                }
+                            }
+                        }
+                    }
+
+                    // Consumed even when the selection can't move, so the key never leaves the list
+                    true
+                }
                 // The underlying composable assigned to the horizontal scroll bar won't be receiving the scroll events
                 // because the commits list will consume the events, so this code tries to scroll manually when it detects
                 // horizontal scrolling
@@ -576,14 +714,15 @@ fun CommitsList(
                         val xScroll = pointerEvent.changes.map { it.scrollDelta.x }.sum()
                         horizontalScrollState.scrollBy(xScroll * HORIZONTAL_SCROLL_PIXELS_MULTIPLIER)
                     }
+                }
+                // Clicking the list (a commit, the graph or empty space) gives it the keyboard focus so
+                // the arrow keys can navigate commits. The press is not consumed, so clicks and the
+                // context menu keep working as before.
+                .onPointerEvent(PointerEventType.Press) {
+                    focusRequester.requestFocus()
                 },
         ) {
-            if (
-                hasUncommittedChanges ||
-                repositoryState.isMerging ||
-                repositoryState.isRebasing ||
-                repositoryState.isCherryPicking
-            ) {
+            if (hasPendingChangesRow) {
                 item {
                     Box(
                         modifier = Modifier.height(MaterialTheme.linesHeight.logCommitHeight)

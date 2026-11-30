@@ -91,6 +91,11 @@ fun RepositoryOpenPage(
                         true
                     }
 
+                    it.matchesBinding(KeybindingOption.QUICK_LAUNCH) -> {
+                        onNavigate(Screen.QuickActions)
+                        true
+                    }
+
                     it.matchesBinding(KeybindingOption.SEARCH) -> {
                         // The file history view can be shown instead of the log, leave its keys alone there
                         if (!showHistory) {

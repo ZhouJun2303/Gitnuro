@@ -35,6 +35,8 @@ interface TabComponent {
     fun stashWithMessageViewModel(): StashWithMessageViewModel
     fun quickActionsViewModel(): QuickActionsViewModel
     fun commitSearchViewModel(): CommitSearchViewModel
+    fun worktreesViewModel(): WorktreesViewModel
+    fun lfsLifecycleViewModel(): LfsLifecycleViewModel
     fun setUpstreamBranchDialogViewModelFactory(): SetUpstreamBranchDialogViewModel.Factory
     fun renameBranchDialogViewModelFactory(): RenameBranchDialogViewModel.Factory
     fun createBranchViewModelFactory(): CreateBranchViewModel.Factory

@@ -156,6 +156,54 @@ val Colors.diffComment: Color
     @Composable
     get() = theme.diffComment
 
+val Colors.refLocal: Color
+    @Composable
+    get() = theme.refLocal
+
+val Colors.refRemote: Color
+    @Composable
+    get() = theme.refRemote
+
+val Colors.refTag: Color
+    @Composable
+    get() = theme.refTag
+
+val Colors.refHead: Color
+    @Composable
+    get() = theme.refHead
+
+val Colors.commitGraphLine: Color
+    @Composable
+    get() = theme.commitGraphLine
+
+val Colors.diffLineNumber: Color
+    @Composable
+    get() = theme.diffLineNumber
+
+val Colors.diffHunkHeader: Color
+    @Composable
+    get() = theme.diffHunkHeader
+
+val Colors.statusAdded: Color
+    @Composable
+    get() = theme.statusAdded
+
+val Colors.statusModified: Color
+    @Composable
+    get() = theme.statusModified
+
+val Colors.statusDeleted: Color
+    @Composable
+    get() = theme.statusDeleted
+
+val Colors.statusConflicting: Color
+    @Composable
+    get() = theme.statusConflicting
+
+val Colors.searchHighlight: Color
+    @Composable
+    get() = theme.searchHighlight
+
 val Colors.isDark: Boolean
     get() = !this.isLight
 

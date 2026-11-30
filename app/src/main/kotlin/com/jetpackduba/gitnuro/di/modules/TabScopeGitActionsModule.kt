@@ -9,6 +9,7 @@ import com.jetpackduba.gitnuro.data.git.config.LoadSignOffConfigGitAction
 import com.jetpackduba.gitnuro.data.git.config.SaveLocalRepositoryConfigGitAction
 import com.jetpackduba.gitnuro.data.git.diff.*
 import com.jetpackduba.gitnuro.data.git.lfs.*
+import com.jetpackduba.gitnuro.data.git.lfs.lifecycle.*
 import com.jetpackduba.gitnuro.data.git.log.*
 import com.jetpackduba.gitnuro.data.git.rebase.*
 import com.jetpackduba.gitnuro.data.git.remote_operations.*
@@ -22,6 +23,7 @@ import com.jetpackduba.gitnuro.data.git.submodules.*
 import com.jetpackduba.gitnuro.data.git.tags.CreateTagGitAction
 import com.jetpackduba.gitnuro.data.git.tags.DeleteTagGitAction
 import com.jetpackduba.gitnuro.data.git.tags.GetTagsGitAction
+import com.jetpackduba.gitnuro.data.git.worktree.*
 import com.jetpackduba.gitnuro.data.git.workspace.*
 import com.jetpackduba.gitnuro.data.log.GetFileCommitsAction
 import com.jetpackduba.gitnuro.domain.GraphRevWalker
@@ -455,6 +457,42 @@ interface TabScopeGitActionsModule {
     @Binds
     @TabScope
     fun bindsVerifyUploadLfsObjectGitAction(action: VerifyUploadLfsObjectGitAction): IVerifyUploadLfsObjectGitAction
+
+    @Binds
+    @TabScope
+    fun bindsListWorktreesGitAction(action: ListWorktreesGitAction): IListWorktreesGitAction
+
+    @Binds
+    @TabScope
+    fun bindsAddWorktreeGitAction(action: AddWorktreeGitAction): IAddWorktreeGitAction
+
+    @Binds
+    @TabScope
+    fun bindsRemoveWorktreeGitAction(action: RemoveWorktreeGitAction): IRemoveWorktreeGitAction
+
+    @Binds
+    @TabScope
+    fun bindsPruneWorktreesGitAction(action: PruneWorktreesGitAction): IPruneWorktreesGitAction
+
+    @Binds
+    @TabScope
+    fun bindsFetchLfsGitAction(action: FetchLfsGitAction): IFetchLfsGitAction
+
+    @Binds
+    @TabScope
+    fun bindsPruneLfsGitAction(action: PruneLfsGitAction): IPruneLfsGitAction
+
+    @Binds
+    @TabScope
+    fun bindsGetLfsLocksGitAction(action: GetLfsLocksGitAction): IGetLfsLocksGitAction
+
+    @Binds
+    @TabScope
+    fun bindsLockLfsFileGitAction(action: LockLfsFileGitAction): ILockLfsFileGitAction
+
+    @Binds
+    @TabScope
+    fun bindsUnlockLfsFileGitAction(action: UnlockLfsFileGitAction): IUnlockLfsFileGitAction
 
     @Binds
     @TabScope

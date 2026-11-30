@@ -678,6 +678,16 @@ class RepositoryOpenViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Opens the repository located at [path] in a new tab and selects it. Used by dialogs that
+     * work with paths other than the one currently open (like the worktree manager).
+     */
+    fun openRepositoryInNewTab(path: String) {
+        viewModelScope.launch {
+            appViewModel.addNewTabFromPath(path, selectTab = true)
+        }
+    }
+
 
     private fun refreshRepositoryInfo() {
         refreshDataUseCase(DataToRefresh.ALL)

@@ -46,6 +46,19 @@ data class ColorsScheme(
     val diffAnnotation: Color,
     val diffComment: Color,
     val isLight: Boolean,
+    // Semantic tokens. Defaults map to the existing palette so old custom themes keep working.
+    val refLocal: Color = primary,
+    val refRemote: Color = primaryVariant,
+    val refTag: Color = modifiedFile,
+    val refHead: Color = onBackground,
+    val commitGraphLine: Color = onBackgroundSecondary,
+    val diffLineNumber: Color = onBackgroundSecondary,
+    val diffHunkHeader: Color = secondarySurface,
+    val statusAdded: Color = addFile,
+    val statusModified: Color = modifiedFile,
+    val statusDeleted: Color = deletedFile,
+    val statusConflicting: Color = conflictingFile,
+    val searchHighlight: Color = secondary,
 ) {
     fun toComposeColors(): Colors {
         return Colors(

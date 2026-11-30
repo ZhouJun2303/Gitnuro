@@ -238,5 +238,14 @@ fun TaskType.errorTitle(): String {
         TaskType.RefreshTags -> "Refresh tags failed"
         TaskType.GetWorktree -> "Get worktree failed"
         TaskType.UpdateRemote -> "Update remote failed"
+        TaskType.ListWorktrees -> "Could not list the worktrees"
+        TaskType.AddWorktree -> "Could not add the worktree"
+        TaskType.RemoveWorktree -> "Could not remove the worktree"
+        TaskType.PruneWorktrees -> "Could not prune the worktrees"
+        TaskType.LfsFetch -> "LFS fetch failed"
+        TaskType.LfsPrune -> "LFS prune failed"
+        TaskType.ListLfsLocks -> "Could not load the LFS locks"
+        TaskType.LockLfsFile -> "Could not lock the LFS file"
+        TaskType.UnlockLfsFile -> "Could not unlock the LFS file"
     }
 }

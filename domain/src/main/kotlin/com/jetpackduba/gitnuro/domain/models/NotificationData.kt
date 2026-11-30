@@ -62,6 +62,13 @@ fun TaskType.successTitle(): String? {
         TaskType.DeleteRemote -> "Remote deleted"
         TaskType.SaveAuthor -> "Author updated"
         TaskType.UpdateRemote -> "Remote updated"
+        TaskType.AddWorktree -> "Worktree created"
+        TaskType.RemoveWorktree -> "Worktree removed"
+        TaskType.PruneWorktrees -> "Worktrees pruned"
+        TaskType.LfsFetch -> "LFS files fetched"
+        TaskType.LfsPrune -> "LFS files pruned"
+        TaskType.LockLfsFile -> "LFS file locked"
+        TaskType.UnlockLfsFile -> "LFS file unlocked"
         else -> null
     }
 }
