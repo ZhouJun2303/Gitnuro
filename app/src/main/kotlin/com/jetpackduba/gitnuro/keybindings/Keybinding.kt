@@ -112,6 +112,11 @@ enum class KeybindingOption {
      * Used to go to the previous log search result
      */
     SEARCH_PREVIOUS,
+
+    /**
+     * Used to open the full repository commit search dialog
+     */
+    SEARCH_COMMITS,
 }
 
 
@@ -180,6 +185,9 @@ private fun baseKeybindings() = mapOf(
     KeybindingOption.SEARCH_PREVIOUS to listOf(
         Keybinding(key = Key.F3, shift = true),
     ),
+    KeybindingOption.SEARCH_COMMITS to listOf(
+        Keybinding(key = Key.F, control = true, shift = true),
+    ),
 )
 
 private fun linuxKeybindings(): Map<KeybindingOption, List<Keybinding>> = baseKeybindings()
@@ -201,6 +209,7 @@ private fun macKeybindings(): Map<KeybindingOption, List<Keybinding>> {
         KeybindingOption.CLOSE_CURRENT_TAB,
         KeybindingOption.SETTINGS,
         KeybindingOption.SEARCH,
+        KeybindingOption.SEARCH_COMMITS,
     )
 
     for (key in keysToReplaceControlWithCommand) {

@@ -515,60 +515,69 @@ fun HunkUnifiedTextDiff(
 ) {
     val hunks = diffResult.hunks
     var selectedText by remember { mutableStateOf(AnnotatedString("")) }
+    val scrollMapData = remember(hunks) { buildUnifiedScrollMapData(hunks) }
 
     CompositionLocalProvider(
         LocalTextContextMenu provides SelectionAwareTextContextMenu {
             selectedText = it
         }
     ) {
-        SelectionContainer {
-            ScrollableLazyColumn(
-                modifier = Modifier
-                    .fillMaxSize(),
-                state = scrollState
-            ) {
-                for (hunk in hunks) {
-                    item {
-                        DisableSelection {
-                            HunkHeader(
-                                header = hunk.header,
-                                diffType = diffType,
-                                canUseHunkActions = canUseHunkActions,
-                                onUnstageHunk = { onUnstageHunk(diffResult.diffEntry, hunk) },
-                                onStageHunk = { onStageHunk(diffResult.diffEntry, hunk) },
-                                onResetHunk = { onResetHunk(diffResult.diffEntry, hunk) },
-                            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            SelectionContainer {
+                ScrollableLazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize(),
+                    state = scrollState
+                ) {
+                    for (hunk in hunks) {
+                        item {
+                            DisableSelection {
+                                HunkHeader(
+                                    header = hunk.header,
+                                    diffType = diffType,
+                                    canUseHunkActions = canUseHunkActions,
+                                    onUnstageHunk = { onUnstageHunk(diffResult.diffEntry, hunk) },
+                                    onStageHunk = { onStageHunk(diffResult.diffEntry, hunk) },
+                                    onResetHunk = { onResetHunk(diffResult.diffEntry, hunk) },
+                                )
+                            }
                         }
-                    }
 
-                    val oldHighestLineNumber = hunk.lines.maxOf { it.displayOldLineNumber }
-                    val newHighestLineNumber = hunk.lines.maxOf { it.displayNewLineNumber }
-                    val highestLineNumber = max(oldHighestLineNumber, newHighestLineNumber)
-                    val highestLineNumberLength = highestLineNumber.toString().count()
+                        val oldHighestLineNumber = hunk.lines.maxOf { it.displayOldLineNumber }
+                        val newHighestLineNumber = hunk.lines.maxOf { it.displayNewLineNumber }
+                        val highestLineNumber = max(oldHighestLineNumber, newHighestLineNumber)
+                        val highestLineNumberLength = highestLineNumber.toString().count()
 
-                    items(hunk.lines) { line ->
-                        DiffContextMenu(
-                            selectedText = selectedText,
-                            diffType = diffType,
-                            onDiscardLine = { onDiscardLine(diffResult.diffEntry, hunk, line) },
-                            line = line,
-                        ) {
-                            DiffLine(
-                                highestLineNumberLength,
-                                line,
+                        items(hunk.lines) { line ->
+                            DiffContextMenu(
+                                selectedText = selectedText,
                                 diffType = diffType,
-                                onActionTriggered = {
-                                    onUnStageLine(
-                                        diffResult.diffEntry,
-                                        hunk,
-                                        line,
-                                    )
-                                },
-                            )
+                                onDiscardLine = { onDiscardLine(diffResult.diffEntry, hunk, line) },
+                                line = line,
+                            ) {
+                                DiffLine(
+                                    highestLineNumberLength,
+                                    line,
+                                    diffType = diffType,
+                                    onActionTriggered = {
+                                        onUnStageLine(
+                                            diffResult.diffEntry,
+                                            hunk,
+                                            line,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            DiffScrollMap(
+                data = scrollMapData,
+                scrollState = scrollState,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }
@@ -594,60 +603,69 @@ fun HunkSplitTextDiff(
     var selectableSide by remember { mutableStateOf(SelectableSide.BOTH) }
 
     var selectedText by remember { mutableStateOf(AnnotatedString("")) }
+    val scrollMapData = remember(hunks) { buildSplitScrollMapData(hunks) }
 
     CompositionLocalProvider(
         LocalTextContextMenu provides SelectionAwareTextContextMenu {
             selectedText = it
         }
     ) {
-        SelectionContainer {
-            ScrollableLazyColumn(
-                modifier = Modifier
-                    .fillMaxSize(),
-                state = scrollState
-            ) {
-                for (splitHunk in hunks) {
-                    item {
-                        DisableSelection {
-                            HunkHeader(
-                                header = splitHunk.sourceHunk.header,
+        Box(modifier = Modifier.fillMaxSize()) {
+            SelectionContainer {
+                ScrollableLazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize(),
+                    state = scrollState
+                ) {
+                    for (splitHunk in hunks) {
+                        item {
+                            DisableSelection {
+                                HunkHeader(
+                                    header = splitHunk.sourceHunk.header,
+                                    diffType = diffType,
+                                    canUseHunkActions = canUseHunkActions,
+                                    onUnstageHunk = { onUnstageHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
+                                    onStageHunk = { onStageHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
+                                    onResetHunk = { onResetHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
+                                )
+                            }
+                        }
+
+                        val oldHighestLineNumber = splitHunk.sourceHunk.lines.maxOf { it.displayOldLineNumber }
+                        val newHighestLineNumber = splitHunk.sourceHunk.lines.maxOf { it.displayNewLineNumber }
+                        val highestLineNumber = max(oldHighestLineNumber, newHighestLineNumber)
+                        val highestLineNumberLength = highestLineNumber.toString().count()
+
+                        items(splitHunk.lines) { linesPair ->
+                            SplitDiffLine(
+                                highestLineNumberLength = highestLineNumberLength,
+                                oldLine = linesPair.first,
+                                newLine = linesPair.second,
+                                selectableSide = selectableSide,
                                 diffType = diffType,
-                                canUseHunkActions = canUseHunkActions,
-                                onUnstageHunk = { onUnstageHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
-                                onStageHunk = { onStageHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
-                                onResetHunk = { onResetHunk(diffResult.diffEntry, splitHunk.sourceHunk) },
+                                selectedText = selectedText,
+                                onActionTriggered = { line ->
+                                    onUnStageLine(diffResult.diffEntry, splitHunk.sourceHunk, line)
+                                },
+                                onChangeSelectableSide = { newSelectableSide ->
+                                    if (newSelectableSide != selectableSide) {
+                                        selectableSide = newSelectableSide
+                                    }
+                                },
+                                onDiscardLine = { line ->
+                                    onDiscardLine(diffResult.diffEntry, splitHunk.sourceHunk, line)
+                                }
                             )
                         }
                     }
-
-                    val oldHighestLineNumber = splitHunk.sourceHunk.lines.maxOf { it.displayOldLineNumber }
-                    val newHighestLineNumber = splitHunk.sourceHunk.lines.maxOf { it.displayNewLineNumber }
-                    val highestLineNumber = max(oldHighestLineNumber, newHighestLineNumber)
-                    val highestLineNumberLength = highestLineNumber.toString().count()
-
-                    items(splitHunk.lines) { linesPair ->
-                        SplitDiffLine(
-                            highestLineNumberLength = highestLineNumberLength,
-                            oldLine = linesPair.first,
-                            newLine = linesPair.second,
-                            selectableSide = selectableSide,
-                            diffType = diffType,
-                            selectedText = selectedText,
-                            onActionTriggered = { line ->
-                                onUnStageLine(diffResult.diffEntry, splitHunk.sourceHunk, line)
-                            },
-                            onChangeSelectableSide = { newSelectableSide ->
-                                if (newSelectableSide != selectableSide) {
-                                    selectableSide = newSelectableSide
-                                }
-                            },
-                            onDiscardLine = { line ->
-                                onDiscardLine(diffResult.diffEntry, splitHunk.sourceHunk, line)
-                            }
-                        )
-                    }
                 }
             }
+
+            DiffScrollMap(
+                data = scrollMapData,
+                scrollState = scrollState,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }

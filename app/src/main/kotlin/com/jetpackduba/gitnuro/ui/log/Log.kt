@@ -99,6 +99,14 @@ private const val DIVIDER_WIDTH = 8
 
 private const val LOG_BOTTOM_PADDING = 80
 
+/**
+ * Below this available width, commit lines switch to a two-line layout (subject above, author/date
+ * and refs below) so the subject doesn't get squeezed by the graph and the metadata columns.
+ */
+private val NARROW_COMMIT_LIST_WIDTH = 720.dp
+private val NARROW_COMMIT_ROW_EXTRA_HEIGHT = 16.dp
+private val MAX_NARROW_AUTHOR_WIDTH = 140.dp
+
 private const val MIN_COMMITS_BEFORE_REQUESTING_MORE = 200
 
 private const val TAG = "LogView"
@@ -553,104 +561,109 @@ fun CommitsList(
         }
     }
 
-    ScrollableLazyColumn(
-        state = scrollState,
-        modifier = Modifier
-            .fillMaxSize()
-            // The underlying composable assigned to the horizontal scroll bar won't be receiving the scroll events
-            // because the commits list will consume the events, so this code tries to scroll manually when it detects
-            // horizontal scrolling
-            .onPointerEvent(PointerEventType.Scroll) { pointerEvent ->
-                scope.launch {
-                    val xScroll = pointerEvent.changes.map { it.scrollDelta.x }.sum()
-                    horizontalScrollState.scrollBy(xScroll * HORIZONTAL_SCROLL_PIXELS_MULTIPLIER)
-                }
-            },
-    ) {
-        if (
-            hasUncommittedChanges ||
-            repositoryState.isMerging ||
-            repositoryState.isRebasing ||
-            repositoryState.isCherryPicking
-        ) {
-            item {
-                Box(
-                    modifier = Modifier.height(MaterialTheme.linesHeight.logCommitHeight)
-                        .clipToBounds()
-                        .fillMaxWidth()
-                        .handMouseClickable { onAction(LogAction.UncommittedChangesSelected) }
-                ) {
-                    UncommittedChangesGraphNode(
-                        hasPreviousCommits = commitList.commits.isNotEmpty(),
-                        isSelected = selectedItem is SelectedItem.UncommittedChanges,
-                        modifier = Modifier.offset { IntOffset(-horizontalScrollState.value, 0) }
-                    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isNarrowCommitList = maxWidth < NARROW_COMMIT_LIST_WIDTH
 
-                    UncommittedChangesLine(
-                        graphWidth = graphWidth,
-                        isSelected = selectedItem == SelectedItem.UncommittedChanges,
-                        statusSummary = logState.statusSummary,
-                        repositoryState = repositoryState,
-                    )
-                }
-            }
-        }
-
-        // Setting a key makes the graph preserve the scroll position when a new line has been added on top (uncommitted changes)
-        // Therefore, after popping a stash, the uncommitted changes wouldn't be visible and requires the user scrolling.
-        // The key is only the commit hash, which is immutable: a lane, branch or tag change shouldn't recreate the item
-        // (that would re-run its composition and lose the scroll position anchor).
-        // TODO This should be improved in case it's a dangling branch, shouldn't happen often but could be a thing
-        items(
-            items = commitList.values.toList(),
-            key = { commit -> commit.hash },
-        )
-        { graphNode ->
-            CommitLine(
-                graphWidth = graphWidth,
-                graphNode = graphNode,
-                isSelected = selectedCommit?.hash == graphNode.hash,
-                showInAmend = logState.currentBranch?.hash == graphNode.hash && !hasUncommittedChanges,
-                isStash = stashes.contains(graphNode.hash),
-                branches = branches[graphNode.hash].orEmpty(),
-                tags = tags[graphNode.hash].orEmpty(),
-                currentBranch = logState.currentBranch,
-                matchesSearchFilter = searchFilter?.contains(graphNode),
-                horizontalScrollState = horizontalScrollState,
-                showCreateNewBranch = { onCreateBranch(graphNode.commit) },
-                showCreateNewTag = { onCreateTag(graphNode.commit) },
-                resetBranch = { onResetBranch(graphNode.commit) },
-                onMergeBranch = { onAction(LogAction.Merge(it)) },
-                onDeleteBranch = { onAction(LogAction.DeleteBranch(it)) },
-                onDeleteRemoteBranch = { onAction(LogAction.DeleteRemoteBranch(it)) },
-                onCheckoutTag = { onAction(LogAction.CheckoutTag(it)) },
-                onDeleteTag = { onAction(LogAction.DeleteTag(it)) },
-                onPushToRemoteBranch = { onAction(LogAction.PushToRemoteBranch(it)) },
-                onPullFromRemoteBranch = { onAction(LogAction.PullFromRemoteBranch(it)) },
-                onRebaseBranch = { onAction(LogAction.Rebase(it)) },
-                onRebaseInteractive = { onAction(LogAction.RebaseInteractive(graphNode.commit)) },
-                onRevCommitSelected = { onAction(LogAction.CommitSelected(graphNode.commit)) },
-                onChangeDefaultUpstreamBranch = { onChangeUpstreamBranch(it) },
-                onRenameBranch = { onRenameBranch(it) },
-                onDeleteStash = { onAction(LogAction.DeleteStash(graphNode.commit)) },
-                onApplyStash = { onAction(LogAction.ApplyStash(graphNode.commit)) },
-                onPopStash = { onAction(LogAction.PopStash(graphNode.commit)) },
-                onShowStatusAmending = { onAction(LogAction.ShowStatusAmending) },
-                onCheckoutCommit = { onAction(LogAction.CheckoutCommit(graphNode.commit)) },
-                onRevertCommit = { onAction(LogAction.RevertCommit(graphNode.commit)) },
-                onCherryPickCommit = { onAction(LogAction.CherryPickCommit(graphNode.commit)) },
-                onCheckoutRemoteBranch = { onAction(LogAction.CheckoutRemoteBranch(it)) },
-                onCheckoutBranch = { onAction(LogAction.CheckoutBranch(it)) },
-                onCopyBranchNameToClipboard = {
+        ScrollableLazyColumn(
+            state = scrollState,
+            modifier = Modifier
+                .fillMaxSize()
+                // The underlying composable assigned to the horizontal scroll bar won't be receiving the scroll events
+                // because the commits list will consume the events, so this code tries to scroll manually when it detects
+                // horizontal scrolling
+                .onPointerEvent(PointerEventType.Scroll) { pointerEvent ->
                     scope.launch {
-                        clipboard.setClipboardText(it.simpleName)
+                        val xScroll = pointerEvent.changes.map { it.scrollDelta.x }.sum()
+                        horizontalScrollState.scrollBy(xScroll * HORIZONTAL_SCROLL_PIXELS_MULTIPLIER)
                     }
                 },
-            )
-        }
+        ) {
+            if (
+                hasUncommittedChanges ||
+                repositoryState.isMerging ||
+                repositoryState.isRebasing ||
+                repositoryState.isCherryPicking
+            ) {
+                item {
+                    Box(
+                        modifier = Modifier.height(MaterialTheme.linesHeight.logCommitHeight)
+                            .clipToBounds()
+                            .fillMaxWidth()
+                            .handMouseClickable { onAction(LogAction.UncommittedChangesSelected) }
+                    ) {
+                        UncommittedChangesGraphNode(
+                            hasPreviousCommits = commitList.commits.isNotEmpty(),
+                            isSelected = selectedItem is SelectedItem.UncommittedChanges,
+                            modifier = Modifier.offset { IntOffset(-horizontalScrollState.value, 0) }
+                        )
 
-        item {
-            Box(modifier = Modifier.height(LOG_BOTTOM_PADDING.dp))
+                        UncommittedChangesLine(
+                            graphWidth = graphWidth,
+                            isSelected = selectedItem == SelectedItem.UncommittedChanges,
+                            statusSummary = logState.statusSummary,
+                            repositoryState = repositoryState,
+                        )
+                    }
+                }
+            }
+
+            // Setting a key makes the graph preserve the scroll position when a new line has been added on top (uncommitted changes)
+            // Therefore, after popping a stash, the uncommitted changes wouldn't be visible and requires the user scrolling.
+            // The key is only the commit hash, which is immutable: a lane, branch or tag change shouldn't recreate the item
+            // (that would re-run its composition and lose the scroll position anchor).
+            // TODO This should be improved in case it's a dangling branch, shouldn't happen often but could be a thing
+            items(
+                items = commitList.values.toList(),
+                key = { commit -> commit.hash },
+            )
+            { graphNode ->
+                CommitLine(
+                    graphWidth = graphWidth,
+                    graphNode = graphNode,
+                    isNarrow = isNarrowCommitList,
+                    isSelected = selectedCommit?.hash == graphNode.hash,
+                    showInAmend = logState.currentBranch?.hash == graphNode.hash && !hasUncommittedChanges,
+                    isStash = stashes.contains(graphNode.hash),
+                    branches = branches[graphNode.hash].orEmpty(),
+                    tags = tags[graphNode.hash].orEmpty(),
+                    currentBranch = logState.currentBranch,
+                    matchesSearchFilter = searchFilter?.contains(graphNode),
+                    horizontalScrollState = horizontalScrollState,
+                    showCreateNewBranch = { onCreateBranch(graphNode.commit) },
+                    showCreateNewTag = { onCreateTag(graphNode.commit) },
+                    resetBranch = { onResetBranch(graphNode.commit) },
+                    onMergeBranch = { onAction(LogAction.Merge(it)) },
+                    onDeleteBranch = { onAction(LogAction.DeleteBranch(it)) },
+                    onDeleteRemoteBranch = { onAction(LogAction.DeleteRemoteBranch(it)) },
+                    onCheckoutTag = { onAction(LogAction.CheckoutTag(it)) },
+                    onDeleteTag = { onAction(LogAction.DeleteTag(it)) },
+                    onPushToRemoteBranch = { onAction(LogAction.PushToRemoteBranch(it)) },
+                    onPullFromRemoteBranch = { onAction(LogAction.PullFromRemoteBranch(it)) },
+                    onRebaseBranch = { onAction(LogAction.Rebase(it)) },
+                    onRebaseInteractive = { onAction(LogAction.RebaseInteractive(graphNode.commit)) },
+                    onRevCommitSelected = { onAction(LogAction.CommitSelected(graphNode.commit)) },
+                    onChangeDefaultUpstreamBranch = { onChangeUpstreamBranch(it) },
+                    onRenameBranch = { onRenameBranch(it) },
+                    onDeleteStash = { onAction(LogAction.DeleteStash(graphNode.commit)) },
+                    onApplyStash = { onAction(LogAction.ApplyStash(graphNode.commit)) },
+                    onPopStash = { onAction(LogAction.PopStash(graphNode.commit)) },
+                    onShowStatusAmending = { onAction(LogAction.ShowStatusAmending) },
+                    onCheckoutCommit = { onAction(LogAction.CheckoutCommit(graphNode.commit)) },
+                    onRevertCommit = { onAction(LogAction.RevertCommit(graphNode.commit)) },
+                    onCherryPickCommit = { onAction(LogAction.CherryPickCommit(graphNode.commit)) },
+                    onCheckoutRemoteBranch = { onAction(LogAction.CheckoutRemoteBranch(it)) },
+                    onCheckoutBranch = { onAction(LogAction.CheckoutBranch(it)) },
+                    onCopyBranchNameToClipboard = {
+                        scope.launch {
+                            clipboard.setClipboardText(it.simpleName)
+                        }
+                    },
+                )
+            }
+
+            item {
+                Box(modifier = Modifier.height(LOG_BOTTOM_PADDING.dp))
+            }
         }
     }
 }
@@ -823,6 +836,7 @@ fun SummaryEntry(
 private fun CommitLine(
     graphWidth: Dp,
     graphNode: GraphCommit,
+    isNarrow: Boolean,
     isSelected: Boolean,
     currentBranch: Branch?,
     isStash: Boolean,
@@ -858,6 +872,11 @@ private fun CommitLine(
     tags: List<Tag>,
 ) {
     val isLastCommitOfCurrentBranch = currentBranch?.hash == graphNode.hash
+    val rowHeight = if (isNarrow) {
+        MaterialTheme.linesHeight.logCommitHeight + NARROW_COMMIT_ROW_EXTRA_HEIGHT
+    } else {
+        MaterialTheme.linesHeight.logCommitHeight
+    }
 
     ContextMenu(
         items = {
@@ -885,7 +904,7 @@ private fun CommitLine(
     ) {
         Box(
             modifier = Modifier
-                .height(MaterialTheme.linesHeight.logCommitHeight)
+                .height(rowHeight)
                 .handMouseClickable { onRevCommitSelected() }
         ) {
             val nodeColor = colors[graphNode.lane % colors.size]
@@ -934,6 +953,7 @@ private fun CommitLine(
                 ) {
                     CommitMessage(
                         graphCommit = graphNode,
+                        isNarrow = isNarrow,
                         nodeColor = nodeColor,
                         matchesSearchFilter = matchesSearchFilter,
                         currentBranch = currentBranch,
@@ -968,6 +988,7 @@ private fun CommitLine(
 @Composable
 fun CommitMessage(
     graphCommit: GraphCommit,
+    isNarrow: Boolean,
     currentBranch: Branch?,
     isStash: Boolean,
     tags: List<Tag>,
@@ -987,19 +1008,24 @@ fun CommitMessage(
     onRenameBranch: (ref: Branch) -> Unit,
     onCopyBranchNameToClipboard: (ref: Branch) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxSize()
-            .hoverable(
-                // This modifier is added just to prevent committer tooltip is shown then it is underneath this message
-                remember { MutableInteractionSource() },
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp)
-        ) {
-            if (!isStash) {
-                // TODO Enable this once commits list is migrated to new structure
+    val message = remember(graphCommit.hash) {
+        graphCommit.commit.shortMessage
+    }
+
+    // This modifier is added just to prevent committer tooltip is shown then it is underneath this message
+    val hoverInteraction = remember { MutableInteractionSource() }
+
+    // In narrow mode the refs row is clipped, so show the current branch first
+    val branchesInOrder = if (isNarrow) {
+        branches.sortedByDescending { it.isSameBranch(currentBranch) }
+    } else {
+        branches
+    }
+
+    val refsContent: @Composable () -> Unit = {
+        if (!isStash) {
+            // TODO Enable this once commits list is migrated to new structure
+            if (!isNarrow) {
                 for (tag in tags) {
                     TagChip(
                         tag = tag,
@@ -1008,87 +1034,132 @@ fun CommitMessage(
                         onDeleteTag = { onDeleteTag(tag) },
                     )
                 }
-                for (branch in branches) {
-                    BranchChip(
-                        ref = branch,
+            }
+            for (branch in branchesInOrder) {
+                BranchChip(
+                    ref = branch,
+                    color = nodeColor,
+                    currentBranch = currentBranch,
+                    isCurrentBranch = branch.isSameBranch(currentBranch),
+                    onCheckoutBranch = { onCheckoutBranch(branch) },
+                    onMergeBranch = { onMergeBranch(branch) },
+                    onDeleteBranch = { onDeleteBranch(branch) },
+                    onDeleteRemoteBranch = { onDeleteRemoteBranch(branch) },
+                    onRebaseBranch = { onRebaseBranch(branch) },
+                    onPullRemoteBranch = { onPullRemoteBranch(branch) },
+                    onPushRemoteBranch = { onPushRemoteBranch(branch) },
+                    onChangeDefaultUpstreamBranch = { onChangeDefaultUpstreamBranch(branch) },
+                    onRenameBranch = { onRenameBranch(branch) },
+                    onCopyBranchNameToClipboard = { onCopyBranchNameToClipboard(branch) },
+                )
+            }
+            if (isNarrow) {
+                for (tag in tags) {
+                    TagChip(
+                        tag = tag,
                         color = nodeColor,
-                        currentBranch = currentBranch,
-                        isCurrentBranch = branch.isSameBranch(currentBranch),
-                        onCheckoutBranch = { onCheckoutBranch(branch) },
-                        onMergeBranch = { onMergeBranch(branch) },
-                        onDeleteBranch = { onDeleteBranch(branch) },
-                        onDeleteRemoteBranch = { onDeleteRemoteBranch(branch) },
-                        onRebaseBranch = { onRebaseBranch(branch) },
-                        onPullRemoteBranch = { onPullRemoteBranch(branch) },
-                        onPushRemoteBranch = { onPushRemoteBranch(branch) },
-                        onChangeDefaultUpstreamBranch = { onChangeDefaultUpstreamBranch(branch) },
-                        onRenameBranch = { onRenameBranch(branch) },
-                        onCopyBranchNameToClipboard = { onCopyBranchNameToClipboard(branch) },
+                        onCheckoutTag = { onCheckoutTag(tag) },
+                        onDeleteTag = { onDeleteTag(tag) },
                     )
                 }
-                /*commit.refs.sortedWith { ref1, ref2 ->
-                    if (ref1.isSameBranch(currentBranch)) {
-                        -1
-                    } else {
-                        ref1.name.compareTo(ref2.name)
-                    }
-                }.forEach { ref ->
-                    if (ref.isTag) {
-                        TagChip(
-                            ref = ref,
-                            color = nodeColor,
-                            onCheckoutTag = { onCheckoutRef(ref) },
-                            onDeleteTag = { onDeleteTag(ref) },
-                        )
-                    } else if (ref.isBranch) {
-                        BranchChip(
-                            ref = ref,
-                            color = nodeColor,
-                            currentBranch = currentBranch,
-                            isCurrentBranch = ref.isSameBranch(currentBranch),
-                            onCheckoutBranch = { onCheckoutRef(ref) },
-                            onMergeBranch = { onMergeBranch(ref) },
-                            onDeleteBranch = { onDeleteBranch(ref) },
-                            onDeleteRemoteBranch = { onDeleteRemoteBranch(ref) },
-                            onRebaseBranch = { onRebaseBranch(ref) },
-                            onPullRemoteBranch = { onPullRemoteBranch(ref) },
-                            onPushRemoteBranch = { onPushRemoteBranch(ref) },
-                            onChangeDefaultUpstreamBranch = { onChangeDefaultUpstreamBranch(ref) },
-                            onRenameBranch = { onRenameBranch(ref) },
-                            onCopyBranchNameToClipboard = { onCopyBranchNameToClipboard(ref) },
-                        )
-                    }
-                }*/
             }
         }
+    }
 
-        val message = remember(graphCommit.hash) {
-            graphCommit.commit.shortMessage
-        }
-
-        Text(
-            text = message,
+    if (isNarrow) {
+        Column(
             modifier = Modifier
-                .padding(start = 8.dp)
-                .weight(1f),
-            style = MaterialTheme.typography.body2,
-            color = if (matchesSearchFilter == false) MaterialTheme.colors.onBackgroundSecondary else MaterialTheme.colors.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        InstantTooltip(
-            text = graphCommit.date.toSmartSystemString(allowRelative = false, showTime = true),
-            modifier = Modifier.padding(horizontal = 16.dp),
-            position = InstantTooltipPosition.RIGHT,
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 8.dp)
+                .hoverable(hoverInteraction),
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = graphCommit.date.toSmartSystemString(),
-                style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onBackgroundSecondary,
+                text = message,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.body2,
+                color = if (matchesSearchFilter == false) MaterialTheme.colors.onBackgroundSecondary else MaterialTheme.colors.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    refsContent()
+                }
+
+                Text(
+                    text = graphCommit.author.name.orEmpty(),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .widthIn(max = MAX_NARROW_AUTHOR_WIDTH),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onBackgroundSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                InstantTooltip(
+                    text = graphCommit.date.toSmartSystemString(allowRelative = false, showTime = true),
+                    modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+                    position = InstantTooltipPosition.RIGHT,
+                ) {
+                    Text(
+                        text = graphCommit.date.toSmartSystemString(),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onBackgroundSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxSize()
+                .hoverable(hoverInteraction),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 16.dp)
+            ) {
+                refsContent()
+            }
+
+            Text(
+                text = message,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .weight(1f),
+                style = MaterialTheme.typography.body2,
+                color = if (matchesSearchFilter == false) MaterialTheme.colors.onBackgroundSecondary else MaterialTheme.colors.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            InstantTooltip(
+                text = graphCommit.date.toSmartSystemString(allowRelative = false, showTime = true),
+                modifier = Modifier.padding(horizontal = 16.dp),
+                position = InstantTooltipPosition.RIGHT,
+            ) {
+                Text(
+                    text = graphCommit.date.toSmartSystemString(),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onBackgroundSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

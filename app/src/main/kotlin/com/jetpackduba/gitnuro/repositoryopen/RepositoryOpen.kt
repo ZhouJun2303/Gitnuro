@@ -27,9 +27,12 @@ import com.jetpackduba.gitnuro.domain.models.ui.SelectedItem
 import com.jetpackduba.gitnuro.extensions.handMouseClickable
 import com.jetpackduba.gitnuro.keybindings.KeybindingOption
 import com.jetpackduba.gitnuro.keybindings.matchesBinding
+import com.jetpackduba.gitnuro.tabViewModel
 import com.jetpackduba.gitnuro.ui.*
 import com.jetpackduba.gitnuro.ui.components.BottomInfoBar
 import com.jetpackduba.gitnuro.ui.components.TripleVerticalSplitPanel
+import com.jetpackduba.gitnuro.ui.dialogs.CommitSearchDialog
+import com.jetpackduba.gitnuro.ui.dialogs.CommitSearchDialogKey
 import com.jetpackduba.gitnuro.ui.diff.DiffPane
 import com.jetpackduba.gitnuro.ui.log.Log
 import com.jetpackduba.gitnuro.ui.status.StatusPane
@@ -50,6 +53,7 @@ fun RepositoryOpenPage(
 
     val focusRequester = remember { FocusRequester() }
     var showOpenPopup by remember { mutableStateOf(false) }
+    var showCommitSearchDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -79,6 +83,11 @@ fun RepositoryOpenPage(
 
                     it.matchesBinding(KeybindingOption.STASH_POP) -> {
                         repositoryOpenViewModel.popStash()
+                        true
+                    }
+
+                    it.matchesBinding(KeybindingOption.SEARCH_COMMITS) -> {
+                        showCommitSearchDialog = true
                         true
                     }
 
@@ -192,8 +201,26 @@ fun RepositoryOpenPage(
         )
     }
 
-    LaunchedEffect(repositoryOpenViewModel) {
-        focusRequester.requestFocus()
+    if (showCommitSearchDialog) {
+        val logState by repositoryOpenViewModel.logState.collectAsState()
+        val commitSearchViewModel = tabViewModel(CommitSearchDialogKey) { it.commitSearchViewModel() }
+
+        CommitSearchDialog(
+            viewModel = commitSearchViewModel,
+            currentBranchHash = logState.currentBranch?.hash,
+            onDismiss = { showCommitSearchDialog = false },
+            onCommitSelected = { commit ->
+                repositoryOpenViewModel.selectCommit(commit)
+                repositoryOpenViewModel.closeLastView()
+            },
+        )
+    }
+
+    LaunchedEffect(repositoryOpenViewModel, showCommitSearchDialog) {
+        // Return the keyboard focus to the repository view once the search dialog is dismissed
+        if (!showCommitSearchDialog) {
+            focusRequester.requestFocus()
+        }
     }
 }
 

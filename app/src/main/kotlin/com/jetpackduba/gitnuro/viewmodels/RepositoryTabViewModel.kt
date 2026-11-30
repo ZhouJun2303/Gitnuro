@@ -14,9 +14,12 @@ import com.jetpackduba.gitnuro.domain.UseCaseExecutor
 import com.jetpackduba.gitnuro.domain.credentials.CredentialsState
 import com.jetpackduba.gitnuro.domain.credentials.CredentialsStateManager
 import com.jetpackduba.gitnuro.domain.extensions.removeGitSuffix
+import com.jetpackduba.gitnuro.domain.errors.Either
+import com.jetpackduba.gitnuro.domain.errors.GenericError
 import com.jetpackduba.gitnuro.domain.interfaces.ICloseRepositoryGitAction
 import com.jetpackduba.gitnuro.domain.interfaces.IFileChangesWatcher
 import com.jetpackduba.gitnuro.domain.interfaces.IInitLocalRepositoryGitAction
+import com.jetpackduba.gitnuro.domain.models.RepositoryIndexEntry
 import com.jetpackduba.gitnuro.domain.models.RepositorySelectionState
 import com.jetpackduba.gitnuro.domain.repositories.CompletedTask
 import com.jetpackduba.gitnuro.domain.repositories.FailureSeverity
@@ -24,20 +27,24 @@ import com.jetpackduba.gitnuro.domain.repositories.RepositoryDataRepository
 import com.jetpackduba.gitnuro.domain.repositories.RepositoryStateRepository
 import com.jetpackduba.gitnuro.domain.usecases.FetchAllBranchUseCase
 import com.jetpackduba.gitnuro.domain.usecases.OpenRepositoryUseCase
+import com.jetpackduba.gitnuro.domain.usecases.ScanRepositoriesUseCase
 import com.jetpackduba.gitnuro.domain.usecases.SetRepositorySelectionStateToNoneUseCase
 import com.jetpackduba.gitnuro.extensions.stateIn
 import com.jetpackduba.gitnuro.domain.AppStateManager
 import com.jetpackduba.gitnuro.system.OpenFilePickerUseCase
 import com.jetpackduba.gitnuro.system.OpenUrlInBrowserUseCase
 import com.jetpackduba.gitnuro.system.PickerType
+import com.jetpackduba.gitnuro.ui.AppViewModel
 import com.jetpackduba.gitnuro.ui.IVerticalSplitPaneConfig
 import com.jetpackduba.gitnuro.ui.VerticalSplitPaneConfig
 import com.jetpackduba.gitnuro.ui.components.TabInformationProvider
+import com.jetpackduba.gitnuro.ui.dialogs.RepositoryIndexState
 import com.jetpackduba.gitnuro.updates.Update
 import com.jetpackduba.gitnuro.updates.UpdatesRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -64,6 +71,8 @@ class RepositoryTabViewModel @AssistedInject constructor(
     private val tabScope: TabCoroutineScope,
     private val verticalSplitPaneConfig: VerticalSplitPaneConfig,
     private val openRepositoryUseCase: OpenRepositoryUseCase,
+    private val scanRepositoriesUseCase: ScanRepositoriesUseCase,
+    private val appViewModel: AppViewModel,
     private val repositoryDataRepository: RepositoryDataRepository,
     private val repositoryStateRepository: RepositoryStateRepository,
     private val setRepositorySelectionStateToNoneUseCase: SetRepositorySelectionStateToNoneUseCase,
@@ -232,6 +241,53 @@ class RepositoryTabViewModel @AssistedInject constructor(
         val latestDirectoryOpened = appStateManager.latestOpenedRepositoryPath
 
         return openFilePickerUseCase(PickerType.DIRECTORIES, latestDirectoryOpened)
+    }
+
+    private val _repositoryIndexState = MutableStateFlow<RepositoryIndexState>(RepositoryIndexState.Idle)
+    val repositoryIndexState: StateFlow<RepositoryIndexState> = _repositoryIndexState.asStateFlow()
+
+    private var repositoryIndexJob: Job? = null
+
+    /**
+     * Asks the user for a folder and scans it for Git repositories. The result is exposed through
+     * [repositoryIndexState] and shown by the welcome page.
+     */
+    fun scanForRepositories() {
+        val root = openDirectoryPicker() ?: return
+
+        repositoryIndexJob?.cancel()
+        _repositoryIndexState.value = RepositoryIndexState.Scanning(root)
+
+        repositoryIndexJob = viewModelScope.launch {
+            when (val result = scanRepositoriesUseCase(File(root))) {
+                is Either.Ok -> {
+                    _repositoryIndexState.value = RepositoryIndexState.Found(root, result.value)
+                }
+
+                is Either.Err -> {
+                    val message = (result.error as? GenericError)?.message
+                        ?: "Could not scan $root"
+
+                    _repositoryIndexState.value = RepositoryIndexState.Failed(root, message)
+                }
+            }
+        }
+    }
+
+    fun dismissRepositoryIndex() {
+        repositoryIndexJob?.cancel()
+        repositoryIndexJob = null
+        _repositoryIndexState.value = RepositoryIndexState.Idle
+    }
+
+    /**
+     * Opens a repository found by [scanForRepositories] in a new tab and closes the results dialog.
+     */
+    fun openIndexedRepository(entry: RepositoryIndexEntry) {
+        dismissRepositoryIndex()
+        viewModelScope.launch {
+            appViewModel.addNewTabFromPath(entry.path, selectTab = true)
+        }
     }
 
     fun initLocalRepository(dir: String) = viewModelScope.launch {

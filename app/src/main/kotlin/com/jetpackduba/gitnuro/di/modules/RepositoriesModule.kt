@@ -1,11 +1,13 @@
 package com.jetpackduba.gitnuro.di.modules
 
 import com.jetpackduba.gitnuro.data.repositories.CredentialsCacheRepository
+import com.jetpackduba.gitnuro.data.repositories.FileSystemRepositoryScanner
 import com.jetpackduba.gitnuro.data.repositories.InMemoryNotificationsRepository
 import com.jetpackduba.gitnuro.data.repositories.JvmSystemProxyRepository
 import com.jetpackduba.gitnuro.data.repositories.NetworkLfsRepository
 import com.jetpackduba.gitnuro.domain.repositories.AppSettingsRepository
 import com.jetpackduba.gitnuro.data.repositories.configuration.DataStoreAppSettingsRepository
+import com.jetpackduba.gitnuro.domain.interfaces.IRepositoryScanner
 import com.jetpackduba.gitnuro.domain.repositories.CredentialsRepository
 import com.jetpackduba.gitnuro.domain.repositories.LfsRepository
 import com.jetpackduba.gitnuro.domain.repositories.NotificationsRepository
@@ -32,4 +34,7 @@ interface RepositoriesModule {
 
     @Binds
     fun lfsRepository(repository: NetworkLfsRepository): LfsRepository
+
+    @Binds
+    fun repositoryScanner(scanner: FileSystemRepositoryScanner): IRepositoryScanner
 }

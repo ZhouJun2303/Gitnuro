@@ -48,6 +48,7 @@ import com.jetpackduba.gitnuro.ui.components.BottomInfoBar
 import com.jetpackduba.gitnuro.ui.components.tooltip.DelayedTooltip
 import com.jetpackduba.gitnuro.ui.components.tooltip.InstantTooltip
 import com.jetpackduba.gitnuro.ui.dialogs.AppInfoDialog
+import com.jetpackduba.gitnuro.ui.dialogs.RepositoryIndexDialog
 import com.jetpackduba.gitnuro.updates.Update
 import com.jetpackduba.gitnuro.viewmodels.RepositoryTabViewModel
 import kotlinx.coroutines.launch
@@ -63,6 +64,7 @@ fun WelcomePage(
 ) {
     val recentlyOpenedRepositories by repositoryTabViewModel.appStateManager.latestOpenedRepositoriesPaths.collectAsState()
     val newUpdate by repositoryTabViewModel.update.collectAsState()
+    val repositoryIndexState by repositoryTabViewModel.repositoryIndexState.collectAsState()
 
     WelcomeView(
         recentlyOpenedRepositories,
@@ -83,10 +85,17 @@ fun WelcomePage(
                 repositoryTabViewModel.initLocalRepository(dir)
             }
         },
+        onScanForRepositories = { repositoryTabViewModel.scanForRepositories() },
         onOpenKnownRepository = { repositoryTabViewModel.openRepository(it) },
         onOpenUrlInBrowser = { repositoryTabViewModel.openUrlInBrowser(it) },
         onRemoveRepositoryFromRecent = { repositoryTabViewModel.removeRepositoryFromRecent(it) }
 
+    )
+
+    RepositoryIndexDialog(
+        state = repositoryIndexState,
+        onOpenRepository = { repositoryTabViewModel.openIndexedRepository(it) },
+        onDismiss = { repositoryTabViewModel.dismissRepositoryIndex() },
     )
 }
 
@@ -107,6 +116,7 @@ fun WelcomeViewPreview() {
             onOpenRepository = {},
             onOpenKnownRepository = {},
             onStartRepository = {},
+            onScanForRepositories = {},
             onOpenUrlInBrowser = {},
             onRemoveRepositoryFromRecent = {},
         )
@@ -122,6 +132,7 @@ fun WelcomeView(
     onOpenRepository: () -> Unit,
     onOpenKnownRepository: (String) -> Unit,
     onStartRepository: () -> Unit,
+    onScanForRepositories: () -> Unit,
     onOpenUrlInBrowser: (String) -> Unit,
     onRemoveRepositoryFromRecent: (String) -> Unit,
 ) {
@@ -172,6 +183,7 @@ fun WelcomeView(
                 HomeButtons(
                     onOpenRepository = onOpenRepository,
                     onStartRepository = onStartRepository,
+                    onScanForRepositories = onScanForRepositories,
                     onShowCloneView = onShowCloneDialog,
                     onShowAdditionalInfo = { showAdditionalInfo = true },
                     onShowSettings = onShowSettings,
@@ -221,6 +233,7 @@ fun WelcomeView(
 fun HomeButtons(
     onOpenRepository: () -> Unit,
     onStartRepository: () -> Unit,
+    onScanForRepositories: () -> Unit,
     onShowCloneView: () -> Unit,
     onShowAdditionalInfo: () -> Unit,
     onShowSettings: () -> Unit,
@@ -246,6 +259,12 @@ fun HomeButtons(
             title = stringResource(Res.string.home_button_start_repository),
             painter = painterResource(Res.drawable.open),
             onClick = onStartRepository
+        )
+
+        IconTextButton(
+            title = "Scan folder for repositories…",
+            painter = painterResource(Res.drawable.search),
+            onClick = onScanForRepositories
         )
 
         Text(

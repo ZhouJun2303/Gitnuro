@@ -370,6 +370,10 @@ interface TabScopeGitActionsModule {
 
     @Binds
     @TabScope
+    fun bindsSearchCommitsGitAction(action: SearchCommitsGitAction): ISearchCommitsGitAction
+
+    @Binds
+    @TabScope
     fun bindsSetTrackingBranchGitAction(action: SetTrackingBranchGitAction): ISetTrackingBranchGitAction
 
     @Binds
