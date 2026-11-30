@@ -857,7 +857,7 @@ fun HunkHeader(
 ) {
     Row(
         modifier = Modifier
-            .background(MaterialTheme.colors.secondarySurface)
+            .background(MaterialTheme.colors.diffHunkHeader)
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -1324,7 +1324,7 @@ fun LineNumber(text: String, remarked: Boolean) {
             .padding(start = 8.dp, end = 4.dp),
         fontFamily = monoTypography(),
         style = MaterialTheme.typography.body2,
-        color = if (remarked) MaterialTheme.colors.onBackground else MaterialTheme.colors.onBackgroundSecondary,
+        color = if (remarked) MaterialTheme.colors.onBackground else MaterialTheme.colors.diffLineNumber,
     )
 }
 

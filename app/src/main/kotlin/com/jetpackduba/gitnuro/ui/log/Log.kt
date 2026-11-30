@@ -921,7 +921,7 @@ fun LogStatusSummary(statusSummary: StatusSummary, modifier: Modifier) {
             SummaryEntry(
                 count = statusSummary.modifiedCount,
                 icon = Icons.Default.Edit,
-                color = MaterialTheme.colors.modifyFile,
+                color = MaterialTheme.colors.statusModified,
             )
         }
 
@@ -929,7 +929,7 @@ fun LogStatusSummary(statusSummary: StatusSummary, modifier: Modifier) {
             SummaryEntry(
                 count = statusSummary.addedCount,
                 icon = Icons.Default.Add,
-                color = MaterialTheme.colors.addFile,
+                color = MaterialTheme.colors.statusAdded,
             )
         }
 
@@ -937,7 +937,7 @@ fun LogStatusSummary(statusSummary: StatusSummary, modifier: Modifier) {
             SummaryEntry(
                 count = statusSummary.deletedCount,
                 icon = Icons.Default.Delete,
-                color = MaterialTheme.colors.deleteFile,
+                color = MaterialTheme.colors.statusDeleted,
             )
         }
 
@@ -945,7 +945,7 @@ fun LogStatusSummary(statusSummary: StatusSummary, modifier: Modifier) {
             SummaryEntry(
                 count = statusSummary.conflictingCount,
                 icon = Icons.Default.Warning,
-                color = MaterialTheme.colors.conflictFile,
+                color = MaterialTheme.colors.statusConflicting,
             )
         }
     }
@@ -1079,7 +1079,7 @@ private fun CommitLine(
                     Box(
                         modifier = Modifier
                             .padding(start = DIVIDER_WIDTH.dp)
-                            .background(MaterialTheme.colors.secondary)
+                            .background(MaterialTheme.colors.searchHighlight)
                             .fillMaxHeight()
                             .width(4.dp)
                     )
