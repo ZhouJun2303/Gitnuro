@@ -38,6 +38,41 @@ async function expectSyncBesideActions(row: Locator, buttonCount = 3) {
 }
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`${theme}: sidebar shows tracking status and the remote default branch`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("awegit.layout.settings", JSON.stringify({ sidebarWidth: 240 })));
+    await pinLabSettings(page, { fetchAutomatically: false, pinnedRefs: [] });
+    await openLabScene(page, "branch-sync", ".sidebar .remote-default", { theme, locale: "zh" });
+
+    const sidebar = page.locator(".sidebar");
+    const origin = sidebar.getByRole("button", { name: "origin", exact: true });
+    const branch = (ref: string) => sidebar.locator(`.file-select[title="${ref}"]`);
+    const status = (ref: string) => branch(ref).locator(".branch-status");
+    await expect(origin.locator(".remote-default")).toHaveText("默认 master");
+    await expect(sidebar.getByText("HEAD → master")).toHaveCount(0);
+    await expect(status("origin/master")).toHaveText("仅远程");
+    await expect(status("origin/topic")).toHaveText("未跟踪");
+    await expect(status("topic")).toHaveText("未跟踪");
+    await expect(status("origin/stable")).toHaveText("已同步");
+    await expect(status("stable")).toHaveText("已同步");
+    await expect(status("removed")).toHaveText("上游缺失");
+    await expect(branch("removed")).toHaveAccessibleDescription("本地缺少上游引用 origin/removed");
+    await expect(status("origin/develop")).toHaveText("待同步");
+    await expect(branch("origin/develop")).toHaveAccessibleDescription("待同步 · dev-local · 领先 1 个提交 · 落后 1 个提交");
+    await expect(branch("dev-local")).toHaveAccessibleDescription("已关联 origin/develop · 领先 1 个提交 · 落后 1 个提交");
+    await expect(branch("dev-local").locator(".ahead.up")).toHaveText("1");
+    await expect(branch("dev-local").locator(".ahead.down")).toHaveText("1");
+    await expect(status("origin/develop")).toBeInViewport();
+
+    await origin.click();
+    await expect(origin.locator(".remote-default")).toBeVisible();
+    await expect(branch("origin/master")).toHaveCount(0);
+    await origin.click();
+    await expect(branch("origin/master")).toBeVisible();
+    await sidebar.locator(".side-filter input").fill("master");
+    await expect(branch("origin/master")).toBeVisible();
+    await expect(branch("origin/develop")).toHaveCount(0);
+  });
+
   test(`${theme}: branch sync arrows stay visible beside hovered, focused and active filter actions`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("awegit.layout.settings", JSON.stringify({ sidebarWidth: 240 })));
     await pinLabSettings(page, { theme, pinnedRefs: [] });

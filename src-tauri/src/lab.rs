@@ -238,7 +238,7 @@ fn layout() -> Result<Value, String> {
         "duplicate": text(repos.join("copies").join("full")),
         "pushbox": text(repos.join("pushbox")),
     });
-    for name in ["refspecs-patches", "ai-merge-many", "ai-conflict-many"] {
+    for name in ["refspecs-patches", "ai-merge-many", "ai-conflict-many", "branch-sync"] {
         layout[name] = json!(text(repos.join(name)));
     }
     Ok(layout)

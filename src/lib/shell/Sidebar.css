@@ -140,6 +140,37 @@
     background: var(--added);
   }
 
+.track-dot.available {
+    border: 1px solid var(--modified);
+    background: color-mix(in srgb, var(--modified) 22%, transparent);
+  }
+
+.track-dot.gone {
+    background: var(--deleted);
+  }
+
+.branch-status,
+.remote-default {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: max(11px, calc(var(--sidebar-font-size, 20px) * 0.6));
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+.branch-status.out-of-sync,
+.branch-status.gone {
+    padding: 1px 4px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--modified) 15%, transparent);
+    color: var(--text);
+  }
+
 .branch-switches {
     position: relative;
     right: auto;

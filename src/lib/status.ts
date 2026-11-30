@@ -124,6 +124,8 @@ export type CommitRow = {
 export type BranchRow = {
   name: string;
   upstream: string | null;
+  /** Remote-tracking ref without the refs/remotes/ prefix. */
+  remoteUpstream?: string;
   ahead: number;
   behind: number;
   current: boolean;

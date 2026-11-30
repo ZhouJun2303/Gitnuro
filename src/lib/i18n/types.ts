@@ -239,6 +239,15 @@ export type Messages = {
     settingsResetCorrupt: string;
     localOnly: string;
     trackedRemote: string;
+    remoteTracked: string;
+    sameNameUntracked: string;
+    remoteGone: string;
+    remoteOnly: string;
+    remoteDefaultBranch: string;
+    branchInSync: string;
+    branchOutOfSync: string;
+    branchUntracked: string;
+    upstreamMissing: string;
     syncAhead: string;
     syncBehind: string;
     readingStatus: string;
