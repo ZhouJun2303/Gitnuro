@@ -1247,6 +1247,7 @@
             <p class="empty">{shell.tr("dialog.settingsFile")}</p>
             {#if shell.settingsPath}<p class="empty source-path" title={shell.settingsPath}>{shell.settingsPath}</p>{/if}
             <div class="pref-card-actions">
+              <button class="text-button copy-settings-path" type="button" disabled={!shell.settingsPath} onclick={() => void shell.copyText(shell.settingsPath)}>{shell.tr("menu.copyPath")}</button>
               <button class="text-button export-settings" type="button" onclick={() => void shell.exportSettingsBackup()}>{shell.tr("dialog.exportBackup")}</button>
               <button class="text-button" type="button" onclick={() => void shell.importFork()}>{shell.tr("dialog.importFork")}</button>
               <button class="text-button" type="button" onclick={() => void shell.importForkFile()}>{shell.tr("dialog.importForkFile")}</button>

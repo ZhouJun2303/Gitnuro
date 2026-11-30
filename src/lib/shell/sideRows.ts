@@ -37,15 +37,17 @@ export function sidebarBranchTracking(refs: RefSnapshot | null) {
   }
   const locals = new Set<string>();
   const trackers = new Map<string, BranchRow[]>();
+  let currentUpstream: string | undefined;
   for (const branch of refs?.branches ?? []) {
     locals.add(branch.name);
     if (!branch.remoteUpstream) continue;
     const upstream = defaultRefs.get(branch.remoteUpstream) ?? branch.remoteUpstream;
+    if (branch.current) currentUpstream = upstream;
     const localBranches = trackers.get(upstream);
     if (localBranches) localBranches.push(branch);
     else trackers.set(upstream, [branch]);
   }
-  return { remoteRefs, remoteNames, defaultRefs, locals, trackers };
+  return { remoteRefs, remoteNames, defaultRefs, locals, trackers, currentUpstream };
 }
 
 export function submoduleHealth(shell: ShellState, row: SubmoduleRow): SubmoduleHealth {

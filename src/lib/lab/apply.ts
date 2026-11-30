@@ -829,6 +829,7 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       };
       if (sceneId === "prefs-language") shell.settings.locale = "zh";
       shell.prefTab = prefTabs[sceneId] ?? "general";
+      if (shell.prefTab === "advanced") shell.settingsPath = await invoke<string>("settings_path");
       if (sceneId === "prefs-autostash") {
         shell.section = "changes";
         shell.collapsedSide = [];

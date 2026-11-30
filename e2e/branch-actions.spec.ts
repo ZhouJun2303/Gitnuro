@@ -48,6 +48,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
     const origin = sidebar.getByRole("button", { name: "origin", exact: true });
     const branch = (ref: string) => sidebar.locator(`.file-select[title="${ref}"]`);
     const status = (ref: string) => branch(ref).locator(".branch-status");
+    const checkmark = (ref: string) => branch(ref).locator(".side-glyph.check");
     const labels = sidebar.locator(".branch-status, .remote-default");
     const preferences = sidebar.getByRole("button", { name: "偏好设置", exact: true });
     const dialog = page.locator('[data-dialog="prefs"]');
@@ -56,6 +57,11 @@ for (const theme of ["apple", "light", "dark"] as const) {
     const done = dialog.getByRole("button", { name: "完成", exact: true });
 
     await expect(labels).toHaveCount(0);
+    await expect(checkmark("dev-local")).toBeVisible();
+    await expect(checkmark("origin/develop")).toBeVisible();
+    await expect(branch("origin/develop").locator(".name")).toHaveCSS("font-weight", "600");
+    await expect(checkmark("origin/master")).toHaveCount(0);
+    await expect(checkmark("origin/stable")).toHaveCount(0);
     await expect(branch("dev-local").locator(".ahead.up")).toHaveText("1");
     await preferences.click();
     await workspace.click();
@@ -101,6 +107,17 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await toggle.uncheck();
     await done.click();
     await expect(labels).toHaveCount(0);
+
+    try {
+      await branch("stable").dblclick();
+      await expect(checkmark("origin/stable")).toBeVisible();
+      await expect(branch("origin/stable").locator(".name")).toHaveCSS("font-weight", "600");
+      await expect(checkmark("origin/develop")).toHaveCount(0);
+      await expect(branch("origin/develop").locator(".name")).not.toHaveCSS("font-weight", "600");
+    } finally {
+      await branch("dev-local").dblclick();
+      await expect(checkmark("origin/develop")).toBeVisible();
+    }
   });
 
   test(`${theme}: branch sync arrows stay visible beside hovered, focused and active filter actions`, async ({ page }) => {

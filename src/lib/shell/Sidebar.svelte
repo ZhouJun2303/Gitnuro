@@ -380,18 +380,20 @@
         {:else if row.kind === "remoteBranch"}
           {@const checkedOut = occupiedWorktree(shell, row.name)}
           {@const remoteRef = `${row.remote}/${row.name}`}
+          {@const isCurrentUpstream = branchTracking.currentUpstream === remoteRef}
           {@const status = remoteBranchStatus(remoteRef, row.name)}
           {@const descriptionId = `sidebar-${row.key}-status`}
           <div
             class="side nested deep"
             class:deeper={row.deeper}
+            class:current={isCurrentUpstream}
             class:selected={shell.sideSelected === `remote:${row.remote}:${row.name}`}
             role="group"
             oncontextmenu={(event) => shell.openMenu(event, remoteBranchMenu(shell, row))}
           >
             <button class="file-select" type="button" title={remoteRef} aria-label={row.label} aria-describedby={descriptionId} onclick={(event) => { shell.sideSelected = `remote:${row.remote}:${row.name}`; locate(event, remoteRef); }} ondblclick={() => checkout(remoteRef, { remote: row.remote, branch: row.name })}>
               <span class="twist"></span>
-              {@render glyph(checkedOut ? "worktree" : "branch")}
+              {@render glyph(isCurrentUpstream ? "check" : checkedOut ? "worktree" : "branch")}
               <span class="name" title={`${remoteRef}\n${status.detail}`}>{row.label}</span>
               {#if shell.pendingReference(row.name) || shell.pendingReference(remoteRef)}<span class="reference-pending" role="status" aria-label={shell.tr("chrome.taskQueued")}></span>{/if}
               {#if shell.settings.showBranchStatusLabels}
@@ -554,6 +556,7 @@
         {#if shell.sideOpen("remote:origin")}
         <div
           class="side nested deep"
+          class:current={shell.mode === "sample"}
           class:selected={shell.sideSelected === "remote:origin:main"}
           role="group"
           oncontextmenu={(event) => shell.openMenu(event, [
@@ -566,7 +569,7 @@
         >
           <button class="file-select" type="button" onclick={() => (shell.sideSelected = "remote:origin:main")}>
             <span class="twist"></span>
-            {@render glyph("branch")}
+            {@render glyph(shell.mode === "sample" ? "check" : "branch")}
             <span class="name">main</span>
           </button>
           {@render branchSwitches("origin/main", false)}

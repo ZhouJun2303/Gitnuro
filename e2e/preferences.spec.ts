@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openLabScene } from "./helpers";
 
 async function openPreferences(page: Page) {
   await page.goto("/?scene=prefs-language");
@@ -79,6 +80,25 @@ test("preferences backdrop keeps the panel open and explicit controls close it",
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`settings file card copies the full path (${theme})`, async ({ page, context }) => {
+    const locale = theme === "dark" ? "en" : "zh";
+    if (theme === "dark") await page.setViewportSize({ width: 960, height: 640 });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const loaded = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
+      && response.request().postDataJSON()?.cmd === "settings_path");
+    await openLabScene(page, "prefs-advanced", ".copy-settings-path:enabled", { theme, locale });
+    const payload = await (await loaded).json();
+    expect(payload.ok).toBe(true);
+    expect(payload.value).toMatch(/[/\\]settings\.json$/);
+
+    const copy = page.getByRole("button", { name: locale === "zh" ? "复制路径" : "Copy path", exact: true });
+    const card = page.locator(".pref-card").filter({ has: copy });
+    await expect(card.locator(".source-path")).toHaveText(payload.value);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await copy.click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(payload.value);
+  });
+
   test(`settings file card exports a dated backup (${theme})`, async ({ page }) => {
     await page.goto(`/?scene=prefs-advanced&theme=${theme}`);
     await expect(page.locator('[data-lab-scene="prefs-advanced"]')).toBeVisible();

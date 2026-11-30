@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 「高级 → 配置文件」可复制完整路径。侧栏用对号和粗体标出当前本地分支的远程上游，切换分支时同步更新。实现见本条所在提交 `feat: 支持复制配置路径并突出当前上游分支`。回归见 `e2e/preferences.spec.ts` 的 `settings file card copies the full path` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
+
 - [x] 工作树侧栏和管理窗口的右键「终端」菜单列出默认终端及已启用且检测到的 CLI，从所选工作树目录启动。实现见本条所在提交 `feat: 为工作树右键补上终端二级菜单`。回归见 `e2e/worktrees.spec.ts` 的 `worktree terminal menu launches in the selected checkout`，覆盖三套主题。
 
 - [x] 侧栏的分支状态和远程默认分支标签可在「偏好设置 → 工作区 → 扫描与显示」中开启，默认关闭。实现见本条所在提交 `feat: 为侧栏分支标签添加显示开关`。回归见 `branch_status_labels_default_off_and_preserve_an_explicit_choice` 和 `e2e/branch-actions.spec.ts` 的 `sidebar branch status labels are opt-in and remember the preference`，覆盖三套主题。
