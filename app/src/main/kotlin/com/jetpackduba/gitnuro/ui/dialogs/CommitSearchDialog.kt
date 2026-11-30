@@ -29,6 +29,7 @@ import com.jetpackduba.gitnuro.TabViewModel
 import com.jetpackduba.gitnuro.app.generated.resources.Res
 import com.jetpackduba.gitnuro.app.generated.resources.close
 import com.jetpackduba.gitnuro.common.printError
+import com.jetpackduba.gitnuro.domain.interfaces.CommitSearchMode
 import com.jetpackduba.gitnuro.domain.models.Commit
 import com.jetpackduba.gitnuro.domain.usecases.SearchCommitsUseCase
 import com.jetpackduba.gitnuro.extensions.backgroundIf
@@ -70,8 +71,9 @@ class CommitSearchViewModel @Inject constructor(
         query: String,
         currentBranchOnly: Boolean,
         currentBranchHash: String?,
+        mode: CommitSearchMode = CommitSearchMode.TEXT,
         limit: Int = MAX_SEARCH_RESULTS,
-    ): Flow<Commit> = searchCommitsUseCase(query, currentBranchOnly, currentBranchHash, limit)
+    ): Flow<Commit> = searchCommitsUseCase(query, currentBranchOnly, currentBranchHash, mode, limit)
 }
 
 /**
@@ -130,14 +132,15 @@ private fun CommitSearchDialogContent(
     onCommitSelected: (Commit) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf(CommitSearchMode.TEXT) }
     var currentBranchOnly by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
     val results = remember { mutableStateListOf<Commit>() }
     val trimmedQuery = query.trim()
 
-    // A new query (or scope) cancels the previous LaunchedEffect coroutine, which in turn cancels
-    // the running RevWalk thanks to the ensureActive checks in SearchCommitsGitAction.
-    LaunchedEffect(trimmedQuery, currentBranchOnly, currentBranchHash) {
+    // A new query (or mode/scope) cancels the previous LaunchedEffect coroutine, which in turn
+    // cancels the running walk/diff scan thanks to the ensureActive checks in SearchCommitsGitAction.
+    LaunchedEffect(trimmedQuery, mode, currentBranchOnly, currentBranchHash) {
         results.clear()
 
         if (trimmedQuery.isEmpty()) {
@@ -155,6 +158,7 @@ private fun CommitSearchDialogContent(
                     query = trimmedQuery,
                     currentBranchOnly = currentBranchOnly,
                     currentBranchHash = currentBranchHash,
+                    mode = mode,
                     limit = MAX_SEARCH_RESULTS,
                 )
                 .collectLatest { commit -> results.add(commit) }
@@ -185,7 +189,7 @@ private fun CommitSearchDialogContent(
                 )
 
                 Text(
-                    "By message, author, committer or hash prefix",
+                    mode.subtitle(),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onBackgroundSecondary,
                 )
@@ -212,7 +216,7 @@ private fun CommitSearchDialogContent(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                hint = "Search messages, authors or commit hashes",
+                hint = mode.inputHint(),
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focusRequester),
@@ -230,8 +234,15 @@ private fun CommitSearchDialogContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(top = 8.dp, bottom = 4.dp),
         ) {
+            SearchModeSelector(
+                mode = mode,
+                onChange = { mode = it },
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
             if (isSearching) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(12.dp),
@@ -245,6 +256,7 @@ private fun CommitSearchDialogContent(
             Text(
                 text = when {
                     trimmedQuery.isEmpty() -> ""
+                    isSearching && results.isEmpty() -> "Searching…"
                     results.size >= MAX_SEARCH_RESULTS -> "$MAX_SEARCH_RESULTS+ results (limit reached)"
                     else -> "${results.size} results"
                 },
@@ -253,12 +265,23 @@ private fun CommitSearchDialogContent(
             )
         }
 
+        if (mode == CommitSearchMode.CONTENT) {
+            Text(
+                text = "Content search scans diffs and can be slow",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onBackgroundSecondary,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
         when {
-            trimmedQuery.isEmpty() -> CenteredSearchHint("Type to search all commits")
+            trimmedQuery.isEmpty() -> CenteredSearchHint(mode.emptyHint())
 
-            results.isEmpty() && !isSearching -> CenteredSearchHint("No commits found")
+            results.isEmpty() && isSearching -> CenteredSearchingHint()
 
-            results.isEmpty() -> Spacer(modifier = Modifier.fillMaxSize())
+            results.isEmpty() -> CenteredSearchHint("No commits found")
 
             else -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -287,13 +310,13 @@ private fun SearchScopeSelector(
             .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colors.background),
     ) {
-        SearchScopeOption(
+        SearchOptionChip(
             text = "All branches",
             selected = !currentBranchOnly,
             onClick = { onChange(false) },
         )
 
-        SearchScopeOption(
+        SearchOptionChip(
             text = "Current branch",
             selected = currentBranchOnly,
             onClick = { onChange(true) },
@@ -302,7 +325,37 @@ private fun SearchScopeSelector(
 }
 
 @Composable
-private fun SearchScopeOption(
+private fun SearchModeSelector(
+    mode: CommitSearchMode,
+    onChange: (CommitSearchMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colors.background),
+    ) {
+        SearchOptionChip(
+            text = "Text",
+            selected = mode == CommitSearchMode.TEXT,
+            onClick = { onChange(CommitSearchMode.TEXT) },
+        )
+
+        SearchOptionChip(
+            text = "Path",
+            selected = mode == CommitSearchMode.PATH,
+            onClick = { onChange(CommitSearchMode.PATH) },
+        )
+
+        SearchOptionChip(
+            text = "Content",
+            selected = mode == CommitSearchMode.CONTENT,
+            onClick = { onChange(CommitSearchMode.CONTENT) },
+        )
+    }
+}
+
+@Composable
+private fun SearchOptionChip(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -382,4 +435,47 @@ private fun CenteredSearchHint(text: String) {
             modifier = Modifier.padding(24.dp),
         )
     }
+}
+
+@Composable
+private fun CenteredSearchingHint() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colors.primaryVariant,
+                strokeWidth = 2.dp,
+            )
+
+            Text(
+                text = "Searching…",
+                style = MaterialTheme.typography.body1,
+                color = MaterialTheme.colors.onBackgroundSecondary,
+            )
+        }
+    }
+}
+
+private fun CommitSearchMode.inputHint(): String = when (this) {
+    CommitSearchMode.TEXT -> "Search message, author or hash"
+    CommitSearchMode.PATH -> "Path prefix (e.g. src/main)"
+    CommitSearchMode.CONTENT -> "Text in added/removed lines"
+}
+
+private fun CommitSearchMode.subtitle(): String = when (this) {
+    CommitSearchMode.TEXT -> "By message, author, committer or hash prefix"
+    CommitSearchMode.PATH -> "Commits that changed a path"
+    CommitSearchMode.CONTENT -> "Commits that added or removed matching text"
+}
+
+private fun CommitSearchMode.emptyHint(): String = when (this) {
+    CommitSearchMode.TEXT -> "Type to search all commits"
+    CommitSearchMode.PATH -> "Type a path prefix to find commits that changed it"
+    CommitSearchMode.CONTENT -> "Type text to find commits that added or removed it"
 }

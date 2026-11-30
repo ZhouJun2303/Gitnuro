@@ -64,7 +64,8 @@ fun WelcomePage(
 ) {
     val recentlyOpenedRepositories by repositoryTabViewModel.appStateManager.latestOpenedRepositoriesPaths.collectAsState()
     val newUpdate by repositoryTabViewModel.update.collectAsState()
-    val repositoryIndexState by repositoryTabViewModel.repositoryIndexState.collectAsState()
+    val workspaceRoots by repositoryTabViewModel.workspaceRoots.collectAsState()
+    val workspaceIndexState by repositoryTabViewModel.workspaceIndexState.collectAsState()
 
     WelcomeView(
         recentlyOpenedRepositories,
@@ -85,7 +86,7 @@ fun WelcomePage(
                 repositoryTabViewModel.initLocalRepository(dir)
             }
         },
-        onScanForRepositories = { repositoryTabViewModel.scanForRepositories() },
+        onShowRepositoryIndex = { repositoryTabViewModel.showRepositoryIndex() },
         onOpenKnownRepository = { repositoryTabViewModel.openRepository(it) },
         onOpenUrlInBrowser = { repositoryTabViewModel.openUrlInBrowser(it) },
         onRemoveRepositoryFromRecent = { repositoryTabViewModel.removeRepositoryFromRecent(it) }
@@ -93,8 +94,12 @@ fun WelcomePage(
     )
 
     RepositoryIndexDialog(
-        state = repositoryIndexState,
+        state = workspaceIndexState,
+        workspaceRoots = workspaceRoots,
         onOpenRepository = { repositoryTabViewModel.openIndexedRepository(it) },
+        onAddWorkspaceRoot = { repositoryTabViewModel.addWorkspaceRootFromPicker() },
+        onRemoveWorkspaceRoot = { repositoryTabViewModel.removeWorkspaceRoot(it) },
+        onRefresh = { repositoryTabViewModel.refreshWorkspaceIndex() },
         onDismiss = { repositoryTabViewModel.dismissRepositoryIndex() },
     )
 }
@@ -116,7 +121,7 @@ fun WelcomeViewPreview() {
             onOpenRepository = {},
             onOpenKnownRepository = {},
             onStartRepository = {},
-            onScanForRepositories = {},
+            onShowRepositoryIndex = {},
             onOpenUrlInBrowser = {},
             onRemoveRepositoryFromRecent = {},
         )
@@ -132,7 +137,7 @@ fun WelcomeView(
     onOpenRepository: () -> Unit,
     onOpenKnownRepository: (String) -> Unit,
     onStartRepository: () -> Unit,
-    onScanForRepositories: () -> Unit,
+    onShowRepositoryIndex: () -> Unit,
     onOpenUrlInBrowser: (String) -> Unit,
     onRemoveRepositoryFromRecent: (String) -> Unit,
 ) {
@@ -183,7 +188,7 @@ fun WelcomeView(
                 HomeButtons(
                     onOpenRepository = onOpenRepository,
                     onStartRepository = onStartRepository,
-                    onScanForRepositories = onScanForRepositories,
+                    onShowRepositoryIndex = onShowRepositoryIndex,
                     onShowCloneView = onShowCloneDialog,
                     onShowAdditionalInfo = { showAdditionalInfo = true },
                     onShowSettings = onShowSettings,
@@ -233,7 +238,7 @@ fun WelcomeView(
 fun HomeButtons(
     onOpenRepository: () -> Unit,
     onStartRepository: () -> Unit,
-    onScanForRepositories: () -> Unit,
+    onShowRepositoryIndex: () -> Unit,
     onShowCloneView: () -> Unit,
     onShowAdditionalInfo: () -> Unit,
     onShowSettings: () -> Unit,
@@ -262,9 +267,9 @@ fun HomeButtons(
         )
 
         IconTextButton(
-            title = "Scan folder for repositories…",
+            title = "Repositories & workspaces…",
             painter = painterResource(Res.drawable.search),
-            onClick = onScanForRepositories
+            onClick = onShowRepositoryIndex
         )
 
         Text(

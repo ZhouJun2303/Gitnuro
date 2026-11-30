@@ -4,7 +4,9 @@ import com.jetpackduba.gitnuro.domain.AppStateManager
 import com.jetpackduba.gitnuro.domain.errors.AppError
 import com.jetpackduba.gitnuro.domain.errors.Either
 import com.jetpackduba.gitnuro.domain.errors.okOrNull
+import com.jetpackduba.gitnuro.domain.interfaces.ICloseRepositoryGitAction
 import com.jetpackduba.gitnuro.domain.interfaces.IOpenRepositoryGitAction
+import com.jetpackduba.gitnuro.domain.interfaces.IRetainRepositoryGitAction
 import com.jetpackduba.gitnuro.domain.models.RepositorySelectionState
 import com.jetpackduba.gitnuro.domain.models.TaskType
 import com.jetpackduba.gitnuro.domain.repositories.FailureSeverity
@@ -20,12 +22,19 @@ class OpenRepositoryUseCase @Inject constructor(
     private val observeRepositoryToRefreshUseCase: ObserveRepositoryToRefreshUseCase,
     private val getWorktreeUseCase: GetWorktreeUseCase,
     private val appStateManager: AppStateManager,
+    private val retainRepositoryGitAction: IRetainRepositoryGitAction,
+    private val closeRepositoryGitAction: ICloseRepositoryGitAction,
 ) {
     suspend operator fun invoke(directory: String) {
+        val previousRepositoryPath = repositoryDataRepository.repositoryPath
         val repositoryPathResult = openRepositoryGitAction(directory)
 
         when (repositoryPathResult) {
             is Either.Err ->  {
+                if (previousRepositoryPath != null) {
+                    closeRepositoryGitAction(previousRepositoryPath)
+                }
+
                 repositoryDataRepository.setRepositorySelectionState(RepositorySelectionState.None)
                 repositoryStateRepository.addCompletedTaskFailed(
                     TaskType.RepositoryOpen,
@@ -34,7 +43,17 @@ class OpenRepositoryUseCase @Inject constructor(
                 )
             }
             is Either.Ok -> {
-                repositoryDataRepository.setRepositorySelectionState(RepositorySelectionState.Open(repositoryPathResult.value))
+                val newRepositoryPath = repositoryPathResult.value
+
+                if (previousRepositoryPath != null && previousRepositoryPath != newRepositoryPath) {
+                    closeRepositoryGitAction(previousRepositoryPath)
+                }
+
+                if (previousRepositoryPath != newRepositoryPath) {
+                    retainRepositoryGitAction(newRepositoryPath)
+                }
+
+                repositoryDataRepository.setRepositorySelectionState(RepositorySelectionState.Open(newRepositoryPath))
 
                 val worktree = getWorktreeUseCase().okOrNull()
                 if (worktree != null) {

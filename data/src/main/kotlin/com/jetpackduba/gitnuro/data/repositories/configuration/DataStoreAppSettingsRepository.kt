@@ -12,6 +12,8 @@ import com.jetpackduba.gitnuro.data.repositories.configuration.mappers.TextDiffV
 import com.jetpackduba.gitnuro.data.repositories.configuration.mappers.ThemeMapper
 import com.jetpackduba.gitnuro.domain.models.AppConfig
 import com.jetpackduba.gitnuro.domain.models.ProxyType
+import com.jetpackduba.gitnuro.domain.models.WorkspaceIndexing
+import com.jetpackduba.gitnuro.domain.models.WorkspaceRoot
 import com.jetpackduba.gitnuro.domain.models.ui.AppWindowPlacement
 import com.jetpackduba.gitnuro.domain.repositories.AppSettingsRepository
 import com.jetpackduba.gitnuro.domain.repositories.SessionState
@@ -38,8 +40,9 @@ private const val PREF_FIRST_PANE_WIDTH = "firstPaneWidth"
 private const val PREF_THIRD_PANE_WIDTH = "thirdPaneWidth"
 
 /** Current version of the session settings stored in DataStore. Bump it and add a branch in [runMigrations]. */
-private const val SETTINGS_SCHEMA_VERSION = 1
+private const val SETTINGS_SCHEMA_VERSION = 2
 private const val SETTINGS_SCHEMA_VERSION_LEGACY = 0
+private const val SETTINGS_SCHEMA_VERSION_SESSION_STATE = 1
 
 private val scaleUiPreference get() = floatPreferencesKey("scale_ui")
 private val themePreference get() = stringPreferencesKey("theme")
@@ -84,6 +87,9 @@ private val firstPaneWidthPreference get() = floatPreferencesKey("first_pane_wid
 private val thirdPaneWidthPreference get() = floatPreferencesKey("third_pane_width")
 private val windowPlacementPreference get() = intPreferencesKey("window_placement")
 private val settingsSchemaVersionPreference get() = intPreferencesKey("settings_schema_version")
+
+// Workspaces. Stored as a JSON array so that roots keep their order and identity between launches.
+private val workspaceRootsPreference get() = stringPreferencesKey("workspace_roots")
 
 operator fun <T> Flow<Preferences>.get(key: Preferences.Key<T>): Flow<T?> {
     return this.map { it[key] }
@@ -153,6 +159,14 @@ class DataStoreAppSettingsRepository @Inject constructor(
 
     // Tools
     override val terminalPath get() = preferences.data[terminalPathPreference]
+
+    // Workspaces
+    override val workspaceRoots: Flow<List<WorkspaceRoot>> =
+        preferences.data[workspaceRootsPreference].map { WorkspaceIndexing.decodeRoots(it) }
+
+    override suspend fun setWorkspaceRoots(roots: List<WorkspaceRoot>) {
+        preferences.setValue(workspaceRootsPreference, WorkspaceIndexing.encodeRoots(roots))
+    }
 
     override suspend fun setConfiguration(appConfig: AppConfig) {
         preferences.apply {
@@ -232,6 +246,7 @@ class DataStoreAppSettingsRepository @Inject constructor(
         while (currentVersion < SETTINGS_SCHEMA_VERSION) {
             currentPreferences = when (currentVersion) {
                 SETTINGS_SCHEMA_VERSION_LEGACY -> migrateFromLegacyPreferences()
+                SETTINGS_SCHEMA_VERSION_SESSION_STATE -> migrateToWorkspaces()
                 else -> return currentPreferences
             }
 
@@ -276,6 +291,25 @@ class DataStoreAppSettingsRepository @Inject constructor(
             }
             if (updated[windowPlacementPreference] == null) {
                 updated[windowPlacementPreference] = legacy.windowPlacement.value
+            }
+
+            updated[settingsSchemaVersionPreference] = SETTINGS_SCHEMA_VERSION_SESSION_STATE
+            updated
+        }
+    }
+
+    /**
+     * Version 1 -> 2: introduce the workspace roots key.
+     *
+     * The repository already treats an absent or malformed value as an empty list, so the only persisted change is
+     * the default value. Existing data (including roots written by newer builds) is never overwritten.
+     */
+    private suspend fun migrateToWorkspaces(): Preferences {
+        return preferences.updateData { data ->
+            val updated = data.toMutablePreferences()
+
+            if (updated[workspaceRootsPreference] == null) {
+                updated[workspaceRootsPreference] = WorkspaceIndexing.encodeRoots(emptyList())
             }
 
             updated[settingsSchemaVersionPreference] = SETTINGS_SCHEMA_VERSION

@@ -92,6 +92,10 @@ interface TabScopeGitActionsModule {
 
     @Binds
     @TabScope
+    fun bindsRetainRepositoryGitAction(action: RetainRepositoryGitAction): IRetainRepositoryGitAction
+
+    @Binds
+    @TabScope
     fun bindsContinueRebaseGitAction(action: ContinueRebaseGitAction): IContinueRebaseGitAction
 
     @Binds

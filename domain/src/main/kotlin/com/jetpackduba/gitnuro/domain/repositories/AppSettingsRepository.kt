@@ -4,6 +4,7 @@ import com.jetpackduba.gitnuro.domain.models.AppConfig
 import com.jetpackduba.gitnuro.domain.models.AvatarProviderType
 import com.jetpackduba.gitnuro.domain.models.DiffTextViewType
 import com.jetpackduba.gitnuro.domain.models.ProxyType
+import com.jetpackduba.gitnuro.domain.models.WorkspaceRoot
 import com.jetpackduba.gitnuro.domain.models.ui.AppWindowPlacement
 import com.jetpackduba.gitnuro.domain.models.ui.LinesHeightType
 import com.jetpackduba.gitnuro.domain.models.ui.Theme
@@ -67,6 +68,12 @@ interface AppSettingsRepository {
 
     // Tools
     val terminalPath: Flow<String?>
+
+    // Workspaces
+    /** Named folders scanned for Git repositories, in the order the user added them. Empty when never configured. */
+    val workspaceRoots: Flow<List<WorkspaceRoot>>
+
+    suspend fun setWorkspaceRoots(roots: List<WorkspaceRoot>)
 
     suspend fun setConfiguration(appConfig: AppConfig)
 

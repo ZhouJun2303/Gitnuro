@@ -8,6 +8,6 @@ class CloseRepositoryGitAction @Inject constructor(
     private val jGit: JGit,
 ) : ICloseRepositoryGitAction {
     override fun invoke(repositoryPath: String) {
-        jGit.cleanup(repositoryPath)
+        jGit.release(repositoryPath)
     }
 }

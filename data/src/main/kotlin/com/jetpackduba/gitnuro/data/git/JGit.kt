@@ -28,6 +28,29 @@ class JGit @Inject constructor(
     private val windowsFs: Provider<WindowsFs>,
 ) {
     private val repositories: MutableMap<String, Git> = ConcurrentHashMap()
+    private val tabRefs: MutableMap<String, Int> = ConcurrentHashMap()
+
+    /**
+     * Registers one tab as a user of [repositoryPath]. The cached [Git] handle stays open until the
+     * last tab that retained it releases it.
+     */
+    fun retain(repositoryPath: String) {
+        tabRefs.merge(repositoryPath, 1, Int::plus)
+    }
+
+    /**
+     * Releases the reference held by one tab. The handle is closed only when no other tab keeps the
+     * same repository open, so closing one of several tabs on the same repository is safe.
+     */
+    fun release(repositoryPath: String) {
+        val remaining = tabRefs.compute(repositoryPath) { _, count ->
+            if (count == null || count <= 1) null else count - 1
+        }
+
+        if (remaining == null) {
+            cleanup(repositoryPath)
+        }
+    }
 
     suspend fun <T> provide(
         repositoryPath: String,
@@ -137,6 +160,12 @@ class JGit @Inject constructor(
      * reopen the repository on their next operation.
      */
     fun cleanup(repositoryPath: String) {
+        try {
+            tabRefs.remove(repositoryPath)
+        } catch (e: Exception) {
+            printError(TAG, "Could not remove the references for $repositoryPath", e)
+        }
+
         val git = try {
             repositories.remove(repositoryPath)
         } catch (e: Exception) {
