@@ -4419,9 +4419,12 @@ export class ShellState {
           } catch {
             /* keep the action error */
           }
-          if (report?.staleLock) {
+          const staleLock = report?.staleLock ?? (text.toLowerCase().includes("index.lock")
+            ? await invoke<{ path: string; ageSecs: number } | null>("stale_index_lock", { path, error: text }).catch(() => null)
+            : null);
+          if (staleLock) {
             // A killed Git process left index.lock; offer to remove it and retry.
-            this.confirmStaleLock(path, report.staleLock, request, source, retryStash);
+            this.confirmStaleLock(path, staleLock, request, source, retryStash);
           } else if (this.shouldShowMergeConflict(action, text)) {
             this.mergeConflictRestore = false;
             this.commandOutput = text.trim();
