@@ -4,6 +4,7 @@ import { commits, diffs, sampleImages, sampleNotices, samplePulls, sampleReflog,
 import type { Token } from "../highlight";
 import { comparePixels, PixelDiffLimitError } from "../pixel-diff";
 import { branchGroup, changedRanges, formatWhen, gravatarUrl, markTokens, numberedDiff, splitDiff, windowSlice, type SplitRow } from "../view";
+import { isExcelPreviewPath } from "../excel";
 import {
     badge,
     type BlameLine,
@@ -313,19 +314,26 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
         if (!shell.same(shell.diff, value)) shell.diff = value;
         shell.diffError = null;
         if (value.binary) {
-          // Match the exact sides used by file_diff: HEAD → index, or index → work tree.
-          const read = (bytes: number | null | undefined, old: boolean) => {
-            if (bytes == null || bytes > 8_000_000) return Promise.resolve(null);
-            return (old && stagedSide
-              ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file })
-              : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide }))
-              .catch(() => null);
-          };
-          const [older, preview] = await Promise.all([read(value.oldBytes, true), read(value.newBytes, false)]);
-          if (token !== shell.diffToken || !shell.viewing(path) || shell.selectedPath !== file) return;
-          shell.preview = preview;
-          shell.imageNew = preview?.mime.startsWith("image/") ? preview.dataUrl : null;
-          shell.imageOld = older?.mime.startsWith("image/") ? older.dataUrl : null;
+          if (isExcelPreviewPath(file)) {
+            // The spreadsheet view reads both revisions itself; skip the image probe.
+            shell.preview = null;
+            shell.imageNew = null;
+            shell.imageOld = null;
+          } else {
+            // Match the exact sides used by file_diff: HEAD → index, or index → work tree.
+            const read = (bytes: number | null | undefined, old: boolean) => {
+              if (bytes == null || bytes > 8_000_000) return Promise.resolve(null);
+              return (old && stagedSide
+                ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file })
+                : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide }))
+                .catch(() => null);
+            };
+            const [older, preview] = await Promise.all([read(value.oldBytes, true), read(value.newBytes, false)]);
+            if (token !== shell.diffToken || !shell.viewing(path) || shell.selectedPath !== file) return;
+            shell.preview = preview;
+            shell.imageNew = preview?.mime.startsWith("image/") ? preview.dataUrl : null;
+            shell.imageOld = older?.mime.startsWith("image/") ? older.dataUrl : null;
+          }
         } else {
           shell.preview = null;
           shell.imageNew = null;
