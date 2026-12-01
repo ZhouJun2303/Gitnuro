@@ -34,6 +34,7 @@ const pages: PanelPage[] = [
   { name: "history", scene: "history", history: true, panels: [".history-stage", ".history", ".commit-row"] },
   { name: "history remote", scene: "history-remote", remote: true, panels: [".history", ".commit-row.remote-only"] },
   { name: "commit detail", scene: "commit", panels: [".detail", ".detail-tabs", ".detail-message"] },
+  { name: "commit changes", scene: "commit-changes-long", panels: [".detail", ".detail-tree", ".detail-pane .diff-body"] },
   { name: "file tree", scene: "tree", panels: [".detail", ".detail-tree", ".tree-row"] },
   { name: "conflict", scene: "conflict", panels: [".conflict-pane", ".conflict-title", ".conflict-file"] },
   { name: "merge text", scene: "text-merge-window", merge: true, panels: [".merge-panel.standalone", ".merge-panel-title", ".merge-parties", ".merge-top", ".merge-result-pane", ".merge-panel-foot"] },

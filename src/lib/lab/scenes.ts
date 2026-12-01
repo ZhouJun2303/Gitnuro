@@ -137,6 +137,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "commit-binary", group: "主界面", title: "提交中的二进制差异", repo: "full", ready: ".binary-summary" }),
   scene({ id: "commit-excel", group: "主界面", title: "提交中的 Excel 差异", repo: "full", ready: ".excel-diff" }),
   scene({ id: "commit-excel-inline", group: "主界面", title: "提交列表中的 Excel 差异", repo: "full", ready: ".commit-patch.spreadsheet .excel-diff" }),
+  scene({ id: "commit-changes-long", group: "主界面", title: "提交详情 · 变更中的长差异", repo: "full", ready: ".detail-pane .diff-body" }),
   scene({ id: "tree", group: "主界面", title: "文件树", repo: "full", ready: ".tree-row" }),
   scene({ id: "sidebar", group: "主界面", title: "侧栏", repo: "full", ready: ".sidebar" }),
   scene({ id: "stage-many", group: "仓库状态", title: "大量修改与新文件 · 双击暂存", repo: "stage-many", ready: ".unstaged-pane .file" }),

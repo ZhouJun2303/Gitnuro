@@ -1018,6 +1018,18 @@ test("commit patch renders each hunk header once", async ({ page }) => {
   expect(await page.locator(".detail .split-row").count()).toBeGreaterThan(0);
 });
 
+test("commit changes diff renders every row while scrolling", async ({ page }) => {
+  await openLabScene(page, "commit-changes-long", ".detail-pane .diff-body", { diffStyle: "split" });
+  const body = page.locator(".detail-pane .diff-body");
+  const right = body.locator(".split-code[data-side='right']");
+  await expect(right.last()).not.toContainText("wrap90");
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(right.last()).toContainText("wrap90");
+  await expect(right.last()).toBeInViewport();
+});
+
 test("diff panes do not draw the ---/+++ file header", async ({ page }) => {
   await openLabScene(page, "diff-text", "section.diff .split-meta", { diffStyle: "split" });
   const changes = await page.locator("section.diff .split-meta").allTextContents();

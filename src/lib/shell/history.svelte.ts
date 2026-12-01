@@ -1431,7 +1431,8 @@ export function trackPatch(shell: ShellState, node: HTMLElement, spec: { file: s
     const rowHeight = current.rowHeight || 18;
     const count = current.count;
     const prefix = current.prefix;
-    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    // A node that scrolls itself starts its content at 0; only a nested node has an offset inside the scroller.
+    const top = scroller === node ? 0 : node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const viewTop = scroller.scrollTop;
     const viewBottom = viewTop + (scroller.clientHeight || 600);
     let start: number;

@@ -317,6 +317,14 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.openHistoryTab("changes");
     return;
   }
+  if (id === "commit-changes-long") {
+    const commit = await showCommitBySummary(shell, "wrap note");
+    if (commit) {
+      await shell.openHistoryTab("changes");
+      shell.selectChangeFile("notes/wrap.txt");
+    }
+    return;
+  }
   if (id === "history-branches") {
     shell.section = "history";
     shell.collapsedSide = [];
