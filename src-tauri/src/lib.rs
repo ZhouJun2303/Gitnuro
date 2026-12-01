@@ -914,8 +914,14 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         });
         let flow = flow.map(|flow| { let _phase = perf::phase("flow-finish"); flow.finish(result.as_ref().map(|_| ()).map_err(ToString::to_string), action_name) });
         let status_paths = if result.is_ok() { stage_paths } else { None };
+        // A failed write keeps its own error: a failed clone leaves no repository
+        // to read, and the status error would hide the Git error that caused it.
         let status = if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
-            Some(awegit_git::without_cancellation(|| read_status_paths(&next, status_paths.as_deref()))?)
+            match awegit_git::without_cancellation(|| read_status_paths(&next, status_paths.as_deref())) {
+                Ok(status) => Some(status),
+                Err(_) if result.is_err() => None,
+                Err(error) => return Err(error),
+            }
         } else { None };
         let refresh_scope = if result.is_ok() && before_refs.is_some() {
             let _phase = perf::phase("refs-after-write");
@@ -4169,5 +4175,32 @@ mod watch_plan_tests {
                 assert_ne!(permission.as_str(), Some("allow-request-history-action"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod clone_failure_tests {
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn a_failed_clone_keeps_the_git_error() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+            .join(".lab/clone-tests").join(format!("{nanos}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let destination = root.join("autodrill_proto");
+        let source = root.join("missing.git").display().to_string().replace('\\', "/");
+        let request = awegit_git::Mutation::Clone {
+            url: format!("file:///{source}"),
+            destination: destination.display().to_string(),
+        };
+        let report = super::mutate(Some(root.display().to_string()), request, None)
+            .expect("a failed clone reports instead of erroring out");
+        assert_eq!(report.outcome, "failed");
+        assert!(report.error.contains("does not appear to be a git repository"), "{}", report.error);
+        assert!(!report.error.contains("could not open repository"), "{}", report.error);
+        assert!(report.status.is_none(), "a failed clone must not read status from the missing destination");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

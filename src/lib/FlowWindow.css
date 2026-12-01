@@ -105,3 +105,14 @@
   .flow-commits { gap: 10px; } .flow-commit-meta { display: none; } .flow-caption { display: none; }
   .flow-footer { flex-direction: column; gap: 4px; }
 }
+@media (max-height: 560px) {
+  .flow-header { padding: 10px 16px 8px; gap: 8px; }
+  .flow-heading h1 { font-size: 16px; }
+  .flow-heading p { margin-top: 4px; }
+  .flow-history { max-width: 180px; }
+  .flow-meta { padding: 0 16px 8px; }
+  .flow-overview { display: none; }
+  .flow-legend { padding: 8px 16px; gap: 6px 12px; }
+  .flow-footer { padding: 6px 16px; }
+  .flow-scroll { min-height: 80px; }
+}

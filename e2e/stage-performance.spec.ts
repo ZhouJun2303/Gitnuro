@@ -84,8 +84,10 @@ for (const theme of ["apple", "light", "dark"]) {
         await unstaged.locator('.file-select[title="loose"]').dblclick();
         await expect(staged.locator('.file-select[title="loose"]')).toBeVisible();
         const list = unstaged.locator(".file-list");
-        await list.evaluate((element) => { element.scrollTop = 3000; });
-        await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(1000);
+        await expect.poll(async () => {
+          await list.evaluate((element) => { element.scrollTop = 3000; });
+          return list.evaluate((element) => element.scrollTop);
+        }).toBeGreaterThan(1000);
         await expect(list.locator(".file").first()).toBeVisible();
         expect(await list.locator(".file").count()).toBeLessThan(200);
       } finally { release(); }

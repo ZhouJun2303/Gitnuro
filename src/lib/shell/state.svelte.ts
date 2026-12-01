@@ -325,7 +325,7 @@ export class ShellState {
     detailTabFontSize: 13,
     detailMetaFontSize: 12,
     sidebarFontSize: 20,
-    sidebarSectionFontSize: 22,
+    sidebarSectionFontSize: 16,
     dateRelative: true,
     dateFormat: "dd MMM yyyy",
     date24h: true,
@@ -1187,7 +1187,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.0.21");
+  appVersion = $state("2.1.0");
 
   appInfo = $state<AppInfo | null>(null);
 
@@ -1424,10 +1424,10 @@ export class ShellState {
   diffPicked = $derived(new Set(this.diffSelected));
 
 
-  menu = $state<{ x: number; y: number; items: MenuItems; anchorTop?: number } | null>(null);
+  menu = $state<{ x: number; y: number; items: MenuItems; anchorTop?: number; anchorLeft?: number } | null>(null);
 
 
-  submenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  submenu = $state<{ x: number; y: number; items: MenuItem[]; anchorTop?: number; anchorLeft?: number } | null>(null);
 
 
   menuOpener: HTMLElement | null = null;
@@ -3507,6 +3507,7 @@ export class ShellState {
       const sentence = known ? this.tr(`error.${code}`) : raw;
       return detail && known ? `${sentence} ${detail}` : sentence;
     }
+    if (/unable to update url base from redirection|could not read (?:username|password) for '/i.test(raw)) return this.tr("error.signIn");
     if (/^could not start git/i.test(raw)) return this.tr("chrome.gitMissing");
     const open = /^could not open repository at (.+)$/i.exec(raw);
     if (open) {
@@ -4895,7 +4896,7 @@ export class ShellState {
       detailTabFontSize: boundedSetting(this.settings.detailTabFontSize, 13, 8, 32),
       detailMetaFontSize: boundedSetting(this.settings.detailMetaFontSize, 12, 8, 24),
       sidebarFontSize: boundedSetting(this.settings.sidebarFontSize, 20, 8, 32),
-      sidebarSectionFontSize: boundedSetting(this.settings.sidebarSectionFontSize, 22, 8, 24),
+      sidebarSectionFontSize: boundedSetting(this.settings.sidebarSectionFontSize, 16, 8, 24),
     };
     this.pruneErrorLog();
     if (!this.snapshot && isCommitType(this.settings.commitType)) this.commitType = this.settings.commitType;
@@ -5796,13 +5797,16 @@ export class ShellState {
 
 
 
-  fitMenu(node: HTMLElement, spot: { x: number; y: number; anchorTop?: number }) {
-    const place = (next: { x: number; y: number; anchorTop?: number }) => {
+  fitMenu(node: HTMLElement, spot: { x: number; y: number; anchorTop?: number; anchorLeft?: number }) {
+    const place = (next: { x: number; y: number; anchorTop?: number; anchorLeft?: number }) => {
       const margin = 8;
       const { width, height } = node.getBoundingClientRect();
       let left = next.x;
       let top = next.y;
-      if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
+      if (left + width > window.innerWidth - margin) {
+        const flipped = next.anchorLeft !== undefined ? next.anchorLeft - width + 4 : Number.NaN;
+        left = Number.isFinite(flipped) && flipped >= margin ? flipped : window.innerWidth - width - margin;
+      }
       if (top + height > window.innerHeight - margin) {
         top = next.anchorTop !== undefined && next.anchorTop - height - 2 >= margin ? next.anchorTop - height - 2 : window.innerHeight - height - margin;
       }
@@ -8612,7 +8616,7 @@ export class ShellState {
     root.style.setProperty("--detail-tab-font-size", `${boundedSetting(this.settings.detailTabFontSize, 13, 8, 32)}px`);
     root.style.setProperty("--detail-meta-font-size", `${boundedSetting(this.settings.detailMetaFontSize, 12, 8, 24)}px`);
     root.style.setProperty("--sidebar-font-size", `${boundedSetting(this.settings.sidebarFontSize, 20, 8, 32)}px`);
-    root.style.setProperty("--sidebar-section-font-size", `${boundedSetting(this.settings.sidebarSectionFontSize, 22, 8, 24)}px`);
+    root.style.setProperty("--sidebar-section-font-size", `${boundedSetting(this.settings.sidebarSectionFontSize, 16, 8, 24)}px`);
     root.style.setProperty("--diff-row", `${this.diffRowHeight}px`);
     return () => media?.removeEventListener("change", paint);
     });

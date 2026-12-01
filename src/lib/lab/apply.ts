@@ -537,6 +537,9 @@ async function fillSurface(shell: ShellState, id: string) {
     }
     if (id === "worktree-prune") beginWorktree(shell, { kind: "prune" });
     if (id === "worktree-history" && detached) viewWorktreeHistory(shell, detached);
+    if (id === "worktree-status") {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-worktree-path$="/topic"]')?.scrollIntoView({ block: "nearest" }));
+    }
     return;
   }
   if (id === "blame") {
@@ -582,6 +585,10 @@ async function fillSurface(shell: ShellState, id: string) {
   }
   if (id === "action-error-coded") {
     shell.actionError = shell.message("awegit:update:sha256 mismatch");
+    return;
+  }
+  if (id === "action-error-signin") {
+    shell.actionError = shell.message("fatal: unable to update url base from redirection:\nasked for: https://codeup.aliyun.com/lab/repo/info/refs?service=git-upload-pack\nredirect: https://account.aliyun.com/login/login.htm");
     return;
   }
   if (id === "action-error-retry") {

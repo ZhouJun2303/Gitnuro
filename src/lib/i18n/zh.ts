@@ -111,6 +111,7 @@ export const zh: Messages = {
   },
   chrome: {
     open: "打开",
+    search: "搜索分支或标签",
     workspace: "工作区",
     recentWorkspace: "最近工作区",
     pinnedInRecent: "已固定到最近工作区",
@@ -1492,6 +1493,7 @@ export const zh: Messages = {
     font: "无法加载字体。",
     network: "连不上网络。",
     auth: "服务器拒绝了凭据。",
+    signIn: "远程仓库要求登录。请确认仓库地址是否正确，并在偏好设置 → 账号中填写该主机的访问令牌后重试。",
     update: "更新包没有通过校验。",
     git: "Git 没能完成这个操作。",
     cancelled: "操作已取消。",

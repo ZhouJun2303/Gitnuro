@@ -12,3 +12,11 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# publish.bat 第 9 项的本机试用构建。保留 release 的优化级别，去掉整棵依赖树的
+# fat LTO，并开启增量编译，改界面或少量 Rust 后重编只需几十秒。正式发布仍用 release。
+[profile.local]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

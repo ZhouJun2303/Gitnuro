@@ -315,6 +315,87 @@ function Install-LocalApp([string]$Version) {
     }
 }
 
+# Item 9 builds target\local\awegit.exe with the fast local profile and copies
+# only the exe over the installed one, keeping the install directory and
+# uninstall entry. The installer and bundling steps are skipped.
+function Install-FastLocalApp([string]$Version) {
+    $built = Join-Path $root "target\local\awegit.exe"
+    if (-not (Test-Path -LiteralPath $built)) { throw "没找到本地构建 $built" }
+
+    $app = Get-InstalledApp
+    if (-not $app) {
+        Write-Host "本机没有安装 AweGit，跳过替换。构建好的程序在 $built"
+        return
+    }
+    if ($app.Uninstall -notmatch 'uninstall\.exe') {
+        Write-Host "本机的 AweGit 不是 NSIS 安装包装的，跳过替换。构建好的程序在 $built"
+        return
+    }
+    $installDir = if ($app.Location) { $app.Location } else { Join-Path $env:LOCALAPPDATA "AweGit" }
+    $installedExe = Join-Path $installDir "awegit.exe"
+    if (-not (Test-Path -LiteralPath $installedExe)) {
+        Write-Host "本机安装目录里没找到 $installedExe，跳过替换。构建好的程序在 $built"
+        return
+    }
+
+    $running = Get-InstallProcess $installedExe
+    if ($running.Count -gt 0) {
+        Write-Host "AweGit 正在运行，替换前要先关闭它。"
+        $answer = Read-Host "直接回车关闭并继续，输入 n 取消替换"
+        if ($answer -and $answer -ne "y" -and $answer -ne "Y") {
+            Write-Host "没有替换本机版本。构建好的程序在 $built"
+            return
+        }
+        foreach ($item in $running) { Stop-Process -Id $item.Id -Force -ErrorAction SilentlyContinue }
+        for ($i = 0; $i -lt 20; $i++) {
+            if ((Get-InstallProcess $installedExe).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+
+    # The installer normally lays MinGit beside the exe. An install that
+    # predates it, or was made without MinGit, gets the bundled copy.
+    $installGit = Join-Path $installDir "git"
+    if (-not (Test-Path (Join-Path $installGit "cmd\git.exe"))) {
+        $sourceGit = Join-Path $root "src-tauri\resources\git"
+        if (Test-Path (Join-Path $sourceGit "cmd\git.exe")) {
+            Write-Host "本机安装缺少 MinGit，正在复制 $installGit"
+            New-Item -ItemType Directory -Force -Path $installGit | Out-Null
+            Copy-Item -Path (Join-Path $sourceGit "*") -Destination $installGit -Recurse -Force
+        }
+    }
+
+    $copied = $false
+    for ($i = 0; $i -lt 20 -and -not $copied; $i++) {
+        try {
+            Copy-Item -LiteralPath $built -Destination $installedExe -Force -ErrorAction Stop
+            $copied = $true
+        } catch {
+            # The app can keep the exe locked for a moment after it exits.
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if (-not $copied) { throw "没能替换 $installedExe" }
+
+    $marker = Get-BuildMarker $built
+    if (-not $marker) {
+        Write-Host "刚构建的 $built 里没有构建标记，无法核对本机是否替换成功。"
+        return
+    }
+    Write-Host "本次构建标记：$marker"
+    $installedMarker = Get-BuildMarker $installedExe
+    for ($i = 0; $i -lt 10 -and $installedMarker -ne $marker; $i++) {
+        Start-Sleep -Milliseconds 300
+        $installedMarker = Get-BuildMarker $installedExe
+    }
+    if ($installedMarker -ne $marker) {
+        $found = if ($installedMarker) { $installedMarker } else { "没有构建标记" }
+        Write-Host "本机 $installedExe 是 $found，和刚构建的 $marker 不一致，替换没有生效，请确认。"
+    } else {
+        Write-Host "已替换本机安装：$installedExe（$marker，版本 $Version，本地快速构建，没有改版本号，也没有上传）"
+    }
+}
+
 # Everything on this branch that the last publish did not ship yet.
 # origin/release is the boundary, not the v* tags: tags made before the
 # publish scripts tagged the manifest commit sit on the previous release.
@@ -493,18 +574,19 @@ function Invoke-ReleaseFlow {
         [string]$SetVersion = "",
         [switch]$Publish,
         [switch]$InstallLocal,
+        [switch]$FastInstall,
         [string]$ReleaseNotes = "",
         [switch]$Confirm
     )
 
-    if (-not $InstallLocal) { Assert-Clean }
+    if (-not $InstallLocal -and -not $FastInstall) { Assert-Clean }
     $notesMarkdown = ""
     $current = Get-ProjectVersion
     $target = $current
     if ($Bump) { $target = Get-BumpedVersion $current $Bump }
     if ($SetVersion) { $target = $SetVersion }
     ConvertTo-Parts $target | Out-Null
-    if ($InstallLocal -and $target -ne $current) {
+    if (($InstallLocal -or $FastInstall) -and $target -ne $current) {
         throw "本地替换模式不改版本号，当前版本保持 $current"
     }
     if ($target -ne $current -and -not (Test-VersionGreater $target $current)) {
@@ -555,15 +637,27 @@ function Invoke-ReleaseFlow {
     } elseif ($InstallLocal) {
         Write-Host "只打包，不上传，版本号保持 $current"
         Write-Host "打包后替换本机已安装的 AweGit（如果有）"
+    } elseif ($FastInstall) {
+        Write-Host "本地快速构建，不打包安装器，版本号保持 $current"
+        Write-Host "构建后直接替换本机已安装的 exe（如果有）"
     } else {
         Write-Host "只打包，不上传"
     }
 
     if (-not $Confirm) {
-        $answer = Read-Host "输入 y 开始"
-        if ($answer -ne "y" -and $answer -ne "Y") {
-            Write-Host "已取消"
-            return $false
+        if ($FastInstall) {
+            # Item 9 is the quick local loop: Enter starts, n cancels.
+            $answer = Read-Host "直接回车开始，输入 n 取消"
+            if ($answer -and $answer -ne "y" -and $answer -ne "Y") {
+                Write-Host "已取消"
+                return $false
+            }
+        } else {
+            $answer = Read-Host "输入 y 开始"
+            if ($answer -ne "y" -and $answer -ne "Y") {
+                Write-Host "已取消"
+                return $false
+            }
         }
     }
 
@@ -646,9 +740,15 @@ function Invoke-ReleaseFlow {
                 if (Test-Path $stagePath) { Remove-Item $stagePath -Force }
             }
         } else {
-            & (Join-Path $root "scripts\package-windows.ps1")
-            if ($LASTEXITCODE -ne 0) { throw "打包失败" }
-            if ($InstallLocal) { Install-LocalApp $target }
+            if ($FastInstall) {
+                & (Join-Path $root "scripts\package-windows.ps1") -Local
+                if ($LASTEXITCODE -ne 0) { throw "打包失败" }
+                Install-FastLocalApp $target
+            } else {
+                & (Join-Path $root "scripts\package-windows.ps1")
+                if ($LASTEXITCODE -ne 0) { throw "打包失败" }
+                if ($InstallLocal) { Install-LocalApp $target }
+            }
         }
     } finally {
         if ($switched) {
@@ -683,6 +783,7 @@ function Show-Menu {
     Write-Host "6  修订号 +1，只打包不上传"
     Write-Host "7  不改版本，只打包不上传"
     Write-Host "8  不改版本，打包并替换本机安装"
+    Write-Host "9  不改版本，快速构建并替换本机安装"
     Write-Host "0  退出"
     Write-Host ""
 }
@@ -698,6 +799,7 @@ switch ($Action) {
     "6" { $Action = "package-patch" }
     "7" { $Action = "package" }
     "8" { $Action = "install" }
+    "9" { $Action = "install-fast" }
 }
 
 if (-not $Action -or $Action -eq "menu") {
@@ -717,6 +819,7 @@ if (-not $Action -or $Action -eq "menu") {
             "6" { $done = Invoke-ReleaseFlow -Bump patch }
             "7" { $done = Invoke-ReleaseFlow }
             "8" { $done = Invoke-ReleaseFlow -InstallLocal }
+            "9" { $done = Invoke-ReleaseFlow -FastInstall }
             "0" { exit 0 }
             default { Write-Host "没有这个选项" }
         }
@@ -733,10 +836,11 @@ switch ($Action) {
     "package-patch" { Invoke-ReleaseFlow -Bump patch -Confirm:$Yes | Out-Null }
     "package" { Invoke-ReleaseFlow -Confirm:$Yes | Out-Null }
     "install" { Invoke-ReleaseFlow -InstallLocal -Confirm:$Yes | Out-Null }
+    "install-fast" { Invoke-ReleaseFlow -FastInstall -Confirm:$Yes | Out-Null }
     "status" {
         $current = Get-ProjectVersion
         Write-Host "$current  $(Get-BumpedVersion $current 'patch')  $(Get-CurrentBranch)"
     }
     "notes" { Get-ChangelogNotes }
-    default { throw "未知选项 $Action。可用 patch、minor、major、set、current、package-patch、package、install、status、notes。" }
+    default { throw "未知选项 $Action。可用 patch、minor、major、set、current、package-patch、package、install、install-fast、status、notes。" }
 }

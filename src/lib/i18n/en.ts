@@ -110,6 +110,7 @@ export const en: Messages = {
   },
   chrome: {
     open: "Open",
+    search: "Search branches or tags",
     workspace: "Workspace",
     recentWorkspace: "Recent workspace",
     pinnedInRecent: "Pinned in Recent workspace",
@@ -1491,6 +1492,7 @@ Do the merge in that working directory. Follow these rules:
     font: "Could not load the font.",
     network: "Could not reach the network.",
     auth: "The server rejected the credentials.",
+    signIn: "The remote requires sign-in. Check the repository URL, and add an access token for this host in Preferences → Accounts, then retry.",
     update: "The update could not be verified.",
     git: "Git could not complete the request.",
     cancelled: "The operation was cancelled.",

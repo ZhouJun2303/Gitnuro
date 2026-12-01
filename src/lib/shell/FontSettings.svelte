@@ -95,7 +95,7 @@
     shell.settings.detailTabFontSize = 13;
     shell.settings.detailMetaFontSize = 12;
     shell.settings.sidebarFontSize = 20;
-    shell.settings.sidebarSectionFontSize = 22;
+    shell.settings.sidebarSectionFontSize = 16;
     shell.fontError = "";
     void shell.savePrefs(false);
   }
