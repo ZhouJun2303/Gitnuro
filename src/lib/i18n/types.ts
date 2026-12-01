@@ -684,6 +684,7 @@ export type Messages = {
     staleLockBlockedBody: string;
     staleLockAge: string;
     removeLockAndRetry: string;
+    commitChangedBeforeRetry: string;
     softReset: string;
     softResetBody: string;
     mixedReset: string;

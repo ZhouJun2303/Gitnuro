@@ -4419,12 +4419,9 @@ export class ShellState {
           } catch {
             /* keep the action error */
           }
-          const staleLock = report?.staleLock ?? (text.toLowerCase().includes("index.lock")
-            ? await invoke<{ path: string; ageSecs: number } | null>("stale_index_lock", { path, error: text }).catch(() => null)
-            : null);
-          if (staleLock) {
+          if (report?.staleLock) {
             // A killed Git process left index.lock; offer to remove it and retry.
-            this.confirmStaleLock(path, staleLock, request, source, retryStash);
+            this.confirmStaleLock(path, report.staleLock, () => this.mutate(request, source, retryStash));
           } else if (this.shouldShowMergeConflict(action, text)) {
             this.mergeConflictRestore = false;
             this.commandOutput = text.trim();
@@ -4493,11 +4490,11 @@ export class ShellState {
 
 
 
-  confirmStaleLock(path: string, lock: { path: string; ageSecs: number }, request: Record<string, unknown>, source: "user" | "background", retryStash = false) {
+  confirmStaleLock(path: string, lock: { path: string; ageSecs: number }, retry: () => unknown) {
     this.actionError = null;
     this.stashRetry = null;
     this.ask(this.tr("dialog.staleLockBlocked"), this.tr("dialog.staleLockBlockedBody"),
-      () => void this.removeStaleLock(path, lock.path, request, source, retryStash), [], {
+      () => void this.removeStaleLock(path, lock.path, retry), [], {
         subject: lock.path,
         detail: this.tr("dialog.staleLockAge", { seconds: String(lock.ageSecs) }),
         danger: true,
@@ -4506,14 +4503,14 @@ export class ShellState {
   }
 
   /** Remove the index.lock a killed Git command left, then run the blocked write again. */
-  async removeStaleLock(path: string, lock: string, request: Record<string, unknown>, source: "user" | "background", retryStash: boolean) {
+  async removeStaleLock(path: string, lock: string, retry: () => unknown) {
     try {
       await invoke("remove_stale_lock", { path, lock });
     } catch (error) {
       this.actionError = this.message(error);
       return;
     }
-    await this.mutate(request, source, retryStash);
+    await retry();
   }
 
 

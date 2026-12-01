@@ -787,6 +787,7 @@ export const zh: Messages = {
     staleLockBlockedBody: "上次 Git 操作被中断，留下了 index.lock，后续操作会被它挡住。确认没有其他 Git 程序正在运行后再移除；移除后会自动重试刚才的操作。",
     staleLockAge: "锁文件已存在 {seconds} 秒",
     removeLockAndRetry: "移除并重试",
+    commitChangedBeforeRetry: "提交内容或设置已变化，请核对后重新提交。",
     softReset: "软重置",
     softResetBody: "改动会保留在暂存区。",
     mixedReset: "混合重置",

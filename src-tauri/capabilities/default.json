@@ -93,6 +93,7 @@
     "allow-cancel-reads",
     "allow-remove-index-lock",
     "allow-remove-stale-lock",
+    "allow-stale-index-lock",
     "allow-save-hidden-refs",
     "allow-save-expanded-groups",
     "allow-save-sign-off",

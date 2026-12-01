@@ -162,7 +162,7 @@ export async function enqueueStage(shell: ShellState, command: string, extra: Re
       if (current()) {
         if (report?.path && report.staged && report.unstaged) shell.applySnapshot(report);
         else shell.scheduleStageRefresh();
-        if (report?.staleLock && request) shell.confirmStaleLock(path, report.staleLock, { ...request, files }, source);
+        if (report?.staleLock && request) shell.confirmStaleLock(path, report.staleLock, () => shell.mutate({ ...request, files }, source));
         else shell.actionError = shell.message(error);
       } else if (shell.viewing(path)) {
         shell.scheduleStageRefresh();
