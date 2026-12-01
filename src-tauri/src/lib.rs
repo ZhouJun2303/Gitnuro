@@ -118,11 +118,14 @@ struct RepoTicket {
 struct RepoTurn {
     gate: Arc<RepoGate>,
     repo: PathBuf,
+    notify: bool,
 }
 
 impl Drop for RepoTurn {
     fn drop(&mut self) {
-        changes::changed(&self.repo);
+        if self.notify {
+            changes::changed(&self.repo);
+        }
         let mut guard = self.gate.inner.lock().unwrap_or_else(|err| err.into_inner());
         guard.serving = guard.serving.saturating_add(1);
         self.gate.cv.notify_all();
@@ -130,6 +133,17 @@ impl Drop for RepoTurn {
 }
 
 fn repo_turn(repo: &Path) -> RepoTurn {
+    repo_turn_with(repo, true)
+}
+
+/// Serialize a repository read with index-writing operations without emitting a
+/// file-change event when the read completes. Git status can refresh index data,
+/// so it must use the same gate as commit and staging.
+fn repo_read_turn(repo: &Path) -> RepoTurn {
+    repo_turn_with(repo, false)
+}
+
+fn repo_turn_with(repo: &Path, notify: bool) -> RepoTurn {
     let _phase = perf::phase("write-queue");
     let key = awegit_git::common_repo_key(repo);
     let gate = {
@@ -161,8 +175,7 @@ fn repo_turn(repo: &Path) -> RepoTurn {
         guard = gate.cv.wait(guard).unwrap_or_else(|err| err.into_inner());
     }
     drop(guard);
-    changes::changed(repo);
-    RepoTurn { gate, repo: repo.to_path_buf() }
+    RepoTurn { gate, repo: repo.to_path_buf(), notify }
 }
 
 fn report_path(given: Option<String>, repo: &Path) -> PathBuf {
@@ -366,6 +379,7 @@ fn watcher_alive(state: &RepoWatch, repo: &Path) -> bool {
 fn workspace_status(path: Option<String>) -> Result<awegit_git::StatusSnapshot, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
+    let _turn = repo_read_turn(&repo);
     let revision = changes::revision(&repo);
     let status = reads::shared(format!("status:{}:{revision}:{}", awegit_git::repo_key(&repo), use_fakeignore()), || read_status(&repo))?;
     flows::reconcile(&repo);
@@ -376,6 +390,7 @@ fn workspace_status(path: Option<String>) -> Result<awegit_git::StatusSnapshot, 
 fn workspace_status_paths(path: Option<String>, files: Vec<String>) -> Result<ChangeReport, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
+    let _turn = repo_read_turn(&repo);
     if files.is_empty() || files.len() > STATUS_PATH_LIMIT || files.iter().any(|file| awegit_git::check_path(file).is_err()) {
         let status = read_status(&repo)?;
         flows::reconcile(&repo);
@@ -2506,6 +2521,15 @@ fn remove_stale_lock(path: Option<String>, lock: String) -> Result<(), String> {
     awegit_git::remove_stale_index_lock(&repo, &lock).map_err(|error| error.to_string())
 }
 
+/// Return a stale index lock reported by a direct stage or commit command.
+/// Those commands use the task queue directly, so the lock information cannot
+/// travel in a mutation report.
+#[tauri::command]
+fn stale_index_lock(path: Option<String>, error: String) -> Result<Option<awegit_git::StaleIndexLock>, String> {
+    let repo = repo_from(path)?;
+    Ok(awegit_git::stale_index_lock_for_error(&repo, &error))
+}
+
 /// Stop history/diff/blame reads without touching a queued write.
 #[tauri::command]
 fn cancel_reads(path: Option<String>) -> Result<(), String> {
@@ -3663,6 +3687,7 @@ pub fn run() {
             cancel_reads,
             remove_index_lock,
             remove_stale_lock,
+            stale_index_lock,
             save_hidden_refs,
             save_expanded_groups,
             save_sign_off,

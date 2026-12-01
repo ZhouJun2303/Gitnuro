@@ -69,7 +69,7 @@ fn viewer_reads_do_not_grant_task_cancellation_or_lock_removal() {
         }
         assert!(acl.resolve_access(command, "flow-test", "flow-test", &Origin::Local).is_none(), "{command} in observer");
     }
-    for command in ["cancel_task", "remove_index_lock", "remove_stale_lock"] {
+    for command in ["cancel_task", "remove_index_lock", "remove_stale_lock", "stale_index_lock"] {
         for window in ["main", "desk", "merge"] {
             assert!(acl.resolve_access(command, window, window, &Origin::Local).is_some(), "{command} in {window}");
         }
