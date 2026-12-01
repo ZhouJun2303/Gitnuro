@@ -165,6 +165,9 @@
 /* The virtual list sets a measured height; clip a stale one-pixel overshoot. */
 .commit-patch { overflow: hidden; }
 
+/* The inline commit list has no height to fill; give a workbook room to scroll. */
+.commit-patch.spreadsheet { height: clamp(260px, 46vh, 380px); }
+
 .patch-note { margin: 4px 12px 8px; }
 
 .detail-split { flex: 1; min-height: 0; min-width: 0; display: flex; }

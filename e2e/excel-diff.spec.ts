@@ -64,6 +64,18 @@ test("excel diff in a commit compares the parent and shows added rows", async ({
   await expect(panes.nth(1).getByText("yes", { exact: true })).toBeVisible();
 });
 
+test("an expanded workbook in the commit list keeps room for its grid", async ({ page }) => {
+  await openLabScene(page, "commit-excel-inline", ".commit-patch.spreadsheet .excel-diff", { locale: "en" });
+  const patch = page.locator(".commit-patch.spreadsheet").first();
+  const patchBox = await patch.boundingBox();
+  expect(patchBox?.height ?? 0).toBeGreaterThanOrEqual(260);
+  const pane = page.locator(".commit-patch.spreadsheet .excel-pane").first();
+  const paneBox = await pane.boundingBox();
+  expect(paneBox?.height ?? 0).toBeGreaterThanOrEqual(160);
+  await expect(pane.getByText("980", { exact: true })).toBeVisible();
+  await expect(page.locator(".commit-patch.spreadsheet .excel-pane").nth(1).getByText("1030", { exact: true })).toBeVisible();
+});
+
 test("an added spreadsheet opens as a single file view", async ({ page }) => {
   await openLabScene(page, "diff-excel-added", ".excel-diff", { locale: "en" });
   await expect(page.locator(".excel-single .excel-pane")).toBeVisible();

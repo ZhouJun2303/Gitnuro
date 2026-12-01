@@ -263,6 +263,11 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.openHistoryTab("changes");
     return;
   }
+  if (id === "commit-excel-inline") {
+    await showCommitBySummary(shell, "update the report");
+    shell.togglePatch("data/report.xlsx");
+    return;
+  }
   if (id === "commit-long-ref") {
     await showCommitBySummary(shell, "record the graph branch");
     return;

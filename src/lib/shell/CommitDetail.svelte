@@ -127,10 +127,12 @@
                       </div>
                     {:else}
                       {@const path = entry.path}
+                      {@const spreadsheet = isExcelPreviewPath(path)}
                       <!-- Image rows grow after their previews load. -->
-                      {@const fixedHeight = shell.settings.diffWordWrap || fileMarkKind(path) === "image" ? undefined : shell.patchHeights[path]}
+                      {@const fixedHeight = shell.settings.diffWordWrap || fileMarkKind(path) === "image" || spreadsheet ? undefined : shell.patchHeights[path]}
                       <div
                         class="commit-patch"
+                        class:spreadsheet
                         style:height={fixedHeight ? `${fixedHeight}px` : undefined}
                         use:measureCommitPatch={path}
                         use:loadCommitPatch={path}
