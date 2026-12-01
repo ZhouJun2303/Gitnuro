@@ -21,11 +21,16 @@ mod status_fallback;
 mod submodule;
 mod timing;
 pub mod worktree;
+pub mod excel;
 
 use std::path::{Path, PathBuf};
 
 pub use timing::{enter_timing, set_timing_trace, timing_context, timing_phase, timing_repository, TimingContext, TimingPhase, TimingScope};
 pub use pull::{current_head, refresh_state as pull_refresh_state, RefreshState as PullRefreshState};
+pub use excel::{
+    excel_diff, ExcelCellChange, ExcelDiff, ExcelSheetDiff, ExcelSheetGrid, ExcelSheetStatus, ExcelSource,
+    ExcelWorkbook, MAX_EXCEL_BYTES,
+};
 
 pub use change::{
     blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,

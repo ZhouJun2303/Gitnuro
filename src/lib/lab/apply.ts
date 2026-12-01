@@ -222,6 +222,9 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "diff-image-staged") return showChange(shell, "art/mark.png", "staged");
   if (id === "diff-binary") return showChange(shell, "data/sheet.xlsx", "unstaged");
   if (id === "diff-binary-large") return showChange(shell, "data/large.pak", "unstaged");
+  if (id === "diff-excel") return showChange(shell, "data/report.xlsx", "unstaged");
+  if (id === "diff-excel-added") return showChange(shell, "data/new-report.xlsx", "unstaged");
+  if (id === "diff-excel-large") return showChange(shell, "data/large-report.xlsx", "unstaged");
   if (id === "diff-rename") return showChange(shell, "src/renamed.txt", "staged");
   if (id === "diff-long") return showChange(shell, "notes/long.txt", "unstaged");
   if (id === "diff-wrap") {
@@ -253,6 +256,16 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "commit-binary") {
     await showCommitBySummary(shell, "add the large pak");
     await shell.openHistoryTab("changes");
+    return;
+  }
+  if (id === "commit-excel") {
+    await showCommitBySummary(shell, "update the report");
+    await shell.openHistoryTab("changes");
+    return;
+  }
+  if (id === "commit-excel-inline") {
+    await showCommitBySummary(shell, "update the report");
+    shell.togglePatch("data/report.xlsx");
     return;
   }
   if (id === "commit-long-ref") {
@@ -287,6 +300,10 @@ async function fillSurface(shell: ShellState, id: string) {
   }
   if (id === "file-history-excel") {
     await shell.showFileHistory("data/sheet.xlsx");
+    return;
+  }
+  if (id === "file-history-excel-diff") {
+    await shell.showFileHistory("data/report.xlsx");
     return;
   }
   if (id === "file-history-image") {

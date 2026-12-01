@@ -9,12 +9,15 @@
   import type { MergePiece, MergePick, Row, Side } from "./types";
   import { applyConflictChoice, clearPixel, loadBlameRange, mergeToolLabel, mergeToolMissing, openConflictTool } from "./diff.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import ExcelDiff from "./ExcelDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
+  import { changesExcelSides, isExcelPreviewPath } from "../excel";
   import { formatBytes } from "../format";
   import type { CommitRow, ConflictParty, ConflictSides, DiffLine, SubmoduleRow } from "../status";
   import { submoduleHealth } from "./sideRows";
 
   const shell = getShell();
+  const excelSides = $derived(changesExcelSides(shell.selectedSide === "staged"));
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onDiffScroll = onVirtualScroll((top) => {
     shell.diffTop = top;
@@ -692,7 +695,9 @@
             {:else if shell.preview?.mime === "application/pdf"}
               <embed class="pdf-view" title={shell.selectedPath} src={shell.preview.dataUrl} type="application/pdf" />
             {:else if shell.diff.binary}
-              {#if shell.imageOld || shell.imageNew}
+              {#if isExcelPreviewPath(shell.selectedPath ?? "")}
+                <ExcelDiff file={shell.selectedPath ?? ""} before={excelSides.before} after={excelSides.after} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} />
+              {:else if shell.imageOld || shell.imageNew}
                 {@render imageCompare(shell.imageOld, shell.imageNew, shell.diff.oldBytes, shell.diff.newBytes)}
               {:else}
                 <BinaryDiff path={shell.selectedPath ?? ""} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} />

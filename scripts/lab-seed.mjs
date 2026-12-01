@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { deflateSync, crc32 } from "node:zlib";
 
 if (process.argv.includes("--performance")) {
   await import("./perf-seed.mjs");
@@ -41,6 +41,121 @@ const xlsx = (mark) => {
   const size = mark.endsWith("b") ? 1_087_487 : 939_456;
   return Buffer.concat([body, Buffer.alloc(size - body.length)]);
 };
+
+// A real workbook for the spreadsheet diff. The fake `xlsx` above stays as a
+// large binary so the binary-diff scenes keep their file sizes.
+function xlsxZip(files) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, body] of files) {
+    const nameBytes = Buffer.from(name, "utf8");
+    const data = Buffer.isBuffer(body) ? body : Buffer.from(body, "utf8");
+    const crc = crc32(data) >>> 0;
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(nameBytes.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    entry.writeUInt32LE(crc, 16);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(data.length, 24);
+    entry.writeUInt16LE(nameBytes.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    local.push(header, nameBytes, data);
+    central.push(entry, nameBytes);
+    offset += header.length + nameBytes.length + data.length;
+  }
+  const centralSize = central.reduce((sum, part) => sum + part.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, ...central, end]);
+}
+
+function xlsxColumn(index) {
+  let name = "";
+  let value = index + 1;
+  while (value > 0) {
+    const rest = (value - 1) % 26;
+    name = String.fromCharCode(65 + rest) + name;
+    value = (value - 1 - rest) / 26;
+  }
+  return name;
+}
+
+function xlsxEscape(text) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function xlsxBook(sheets) {
+  const overrides = sheets.map((_, index) =>
+    `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
+  const sheetEntries = sheets.map((sheet, index) =>
+    `<sheet name="${xlsxEscape(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join("");
+  const rels = sheets.map((_, index) =>
+    `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join("");
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${overrides}</Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetEntries}</sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`],
+  ];
+  sheets.forEach((sheet, index) => {
+    const rows = sheet.rows.map((row, rowIndex) => {
+      const cells = row.map((value, columnIndex) => {
+        if (value === "") return "";
+        const reference = `${xlsxColumn(columnIndex)}${rowIndex + 1}`;
+        return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${xlsxEscape(String(value))}</t></is></c>`;
+      }).join("");
+      return `<row r="${rowIndex + 1}">${cells}</row>`;
+    }).join("");
+    files.push([`xl/worksheets/sheet${index + 1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`]);
+  });
+  return xlsxZip(files);
+}
+
+function xlsxReport(mark) {
+  const summary = [
+    ["name", "region", "amount", "status"],
+    ["Alpha", "North", mark === "working" ? "1250" : "1200", "open"],
+    ["Beta", "South", mark === "base" ? "980" : "1030", mark === "working" ? "closed" : "open"],
+    ["Gamma", "East", "1540", "closed"],
+  ];
+  if (mark !== "base") summary.push(["Delta", "West", "700", "new"]);
+  const notes = [
+    ["key", "value"],
+    ["owner", "lab"],
+    ["reviewed", mark === "base" ? "no" : "yes"],
+  ];
+  const sheets = [
+    { name: "Summary", rows: summary },
+    { name: "Notes", rows: notes },
+  ];
+  if (mark === "working") sheets.push({ name: "Plan", rows: [["step", "state"], ["review", "todo"]] });
+  return xlsxBook(sheets);
+}
+
+function xlsxLargeReport(mark) {
+  const rows = [["id", "name", "region", "owner", "amount", "status", "note"]];
+  for (let index = 1; index <= 1200; index++) {
+    rows.push([String(index), `item ${index}`, index % 2 ? "North" : "South", `owner ${index % 7}`, String(index * 10), index % 3 ? "open" : "closed", `note ${index}`]);
+  }
+  if (mark === "working") rows[900][4] = "9999";
+  return xlsxBook([
+    { name: "Ledger", rows },
+    { name: "Meta", rows: [["key", "value"], ["rows", "1200"]] },
+  ]);
+}
 const largePak = (mark) => Buffer.concat([Buffer.from(`lab-large-${mark}\n`), Buffer.alloc(3 * 1024 * 1024 + (mark === "b" ? 120_000 : 0))]);
 
 const textExts = [
@@ -913,7 +1028,14 @@ if (only.length > 0) {
 }
 
 console.log("seeding", lab);
-wipe(lab);
+mkdirSync(lab, { recursive: true });
+// A running AweGit or lab keeps its debug log open on Windows. Wiping the log
+// folder then fails and aborts the whole seed, so leave logs and test scratch
+// alone; every fixture directory is rebuilt below.
+for (const name of readdirSync(lab)) {
+  if (name === "logs" || name === "submodule-tests") continue;
+  wipe(join(lab, name));
+}
 mkdirSync(repos, { recursive: true });
 mkdirSync(shelf, { recursive: true });
 writeFileSync(join(lab, "gitconfig"), "");
@@ -1052,6 +1174,12 @@ commit(full, "art/mark.png", pngA, "add the mark");
 write(full, "art/mark.png", pngB);
 commit(full, "data/sheet.xlsx", xlsx("sheet-a"), "add the sheet");
 write(full, "data/sheet.xlsx", xlsx("sheet-b"));
+commit(full, "data/report.xlsx", xlsxReport("base"), "add the report");
+commit(full, "data/report.xlsx", xlsxReport("updated"), "update the report");
+write(full, "data/report.xlsx", xlsxReport("working"));
+write(full, "data/new-report.xlsx", xlsxReport("base"));
+commit(full, "data/large-report.xlsx", xlsxLargeReport("base"), "add the large report");
+write(full, "data/large-report.xlsx", xlsxLargeReport("working"));
 commit(full, "data/large.pak", largePak("a"), "add the large pak");
 write(full, "data/large.pak", largePak("b"));
 commit(full, "src/old-name.txt", "name me\n", "name a file");

@@ -30,6 +30,7 @@ const pages: PanelPage[] = [
   { name: "diff text", scene: "diff-text", panels: ["section.diff", ".diff-body"] },
   { name: "diff image", scene: "diff-image", panels: [".image-stage"] },
   { name: "diff binary", scene: "diff-binary", panels: [".binary-diff"] },
+  { name: "diff excel", scene: "diff-excel", panels: [".excel-diff", ".excel-toolbar", ".excel-tabs", ".excel-cell.modified"] },
   { name: "history", scene: "history", history: true, panels: [".history-stage", ".history", ".commit-row"] },
   { name: "history remote", scene: "history-remote", remote: true, panels: [".history", ".commit-row.remote-only"] },
   { name: "commit detail", scene: "commit", panels: [".detail", ".detail-tabs", ".detail-message"] },
