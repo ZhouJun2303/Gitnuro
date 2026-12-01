@@ -166,7 +166,7 @@
 .commit-patch { overflow: hidden; }
 
 /* The inline commit list has no height to fill; give a workbook room to scroll. */
-.commit-patch.spreadsheet { height: clamp(260px, 46vh, 380px); }
+.commit-patch.spreadsheet { height: clamp(320px, 50vh, 480px); }
 
 .patch-note { margin: 4px 12px 8px; }
 
