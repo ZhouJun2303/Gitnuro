@@ -175,6 +175,9 @@ fn repo_turn_with(repo: &Path, notify: bool) -> RepoTurn {
         guard = gate.cv.wait(guard).unwrap_or_else(|err| err.into_inner());
     }
     drop(guard);
+    if notify {
+        changes::changed(repo);
+    }
     RepoTurn { gate, repo: repo.to_path_buf(), notify }
 }
 
@@ -379,9 +382,11 @@ fn watcher_alive(state: &RepoWatch, repo: &Path) -> bool {
 fn workspace_status(path: Option<String>) -> Result<awegit_git::StatusSnapshot, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
-    let _turn = repo_read_turn(&repo);
     let revision = changes::revision(&repo);
-    let status = reads::shared(format!("status:{}:{revision}:{}", awegit_git::repo_key(&repo), use_fakeignore()), || read_status(&repo))?;
+    let status = reads::shared(format!("status:{}:{revision}:{}", awegit_git::repo_key(&repo), use_fakeignore()), || {
+        let _turn = repo_read_turn(&repo);
+        read_status(&repo)
+    })?;
     flows::reconcile(&repo);
     Ok(status)
 }
@@ -390,12 +395,15 @@ fn workspace_status(path: Option<String>) -> Result<awegit_git::StatusSnapshot, 
 fn workspace_status_paths(path: Option<String>, files: Vec<String>) -> Result<ChangeReport, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
-    let _turn = repo_read_turn(&repo);
     if files.is_empty() || files.len() > STATUS_PATH_LIMIT || files.iter().any(|file| awegit_git::check_path(file).is_err()) {
-        let status = read_status(&repo)?;
+        let status = {
+            let _turn = repo_read_turn(&repo);
+            read_status(&repo)?
+        };
         flows::reconcile(&repo);
         return Ok(ChangeReport { status, log: String::new(), status_paths: None });
     }
+    let _turn = repo_read_turn(&repo);
     let status = read_status_paths(&repo, Some(&files))?;
     Ok(ChangeReport { status, log: String::new(), status_paths: Some(files) })
 }
@@ -2521,12 +2529,13 @@ fn remove_stale_lock(path: Option<String>, lock: String) -> Result<(), String> {
     awegit_git::remove_stale_index_lock(&repo, &lock).map_err(|error| error.to_string())
 }
 
-/// Return a stale index lock reported by a direct stage or commit command.
-/// Those commands use the task queue directly, so the lock information cannot
-/// travel in a mutation report.
+/// Look up an index lock named by a failed commit.
 #[tauri::command]
 fn stale_index_lock(path: Option<String>, error: String) -> Result<Option<awegit_git::StaleIndexLock>, String> {
     let repo = repo_from(path)?;
+    if !error.to_ascii_lowercase().contains("index.lock") {
+        return Ok(None);
+    }
     Ok(awegit_git::stale_index_lock_for_error(&repo, &error))
 }
 

@@ -852,10 +852,13 @@ export async function submitCommit(shell: ShellState, pushAfter = false) {
     const openGen = shell.openGen;
     const shouldPush = pushAfter || shell.settings.pushOnCommit;
     const commitId = traceOperation();
+    const branch = shell.snapshot?.branch;
+    const intent = shell.snapshot?.commitIntent;
+    const current = () => shell.viewing(path) && shell.openGen === openGen;
     // The backend can resolve sign-off before the repository refs finish loading.
     const signOff = shell.refs ? shell.signOff : undefined;
     const commit = shell.runChange("commit_changes", { summary: messageText, description, amend: shell.amend, signOff,
-      skipHooks: shell.skipHooks, __task: commitId, __branch: shell.snapshot?.branch, __expectedCommit: shell.snapshot?.commitIntent });
+      skipHooks: shell.skipHooks, __task: commitId, __branch: branch, __expectedCommit: intent });
     const pushing = shouldPush ? invoke<import("../operation-flow").MutationResult & { pushTarget?: { remote: string; branch: string; remoteBranch: string } }>("mutate", {
       path, request: { action: "push", forceWithLease: shell.settings.forceWithLease, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }, __pushCommit: commitId, __dependsOn: [commitId], __taskLabel: shell.tr("chrome.push"),
     }).then((value) => ({ value, error: "" }), (error) => ({ value: null, error: shell.message(error) })) : null;
@@ -863,6 +866,23 @@ export async function submitCommit(shell: ShellState, pushAfter = false) {
     if (value === undefined) return;
     const failed = value ? "" : (shell.actionError ?? "");
     shell.recordCommand("commit", { title: shell.tr("chrome.commandCommit", { name: messageText || "HEAD" }), command: shell.gitLine(["commit", "-m", messageText]) }, (value?.log ?? failed).trim(), !!value, "user");
+    if (!value && path && current() && failed.toLowerCase().includes("index.lock")) {
+      const lock = await invoke<{ path: string; ageSecs: number } | null>("stale_index_lock", { path, error: failed }).catch(() => null);
+      if (lock && current() && shell.actionError === failed) {
+        shell.confirmStaleLock(path, lock, () => {
+          if (!current()) return;
+          if (shell.snapshot?.branch !== branch || shell.snapshot?.commitIntent?.head !== intent?.head
+              || shell.snapshot?.commitIntent?.index !== intent?.index || shell.summary !== draft.summary
+              || shell.description !== draft.description || shell.commitType !== draft.commitType
+              || shell.amend !== draft.amend || shell.skipHooks !== draft.skipHooks
+              || (shell.refs ? shell.signOff : undefined) !== signOff) {
+            shell.actionError = shell.tr("dialog.commitChangedBeforeRetry");
+            return;
+          }
+          return submitCommit(shell, shouldPush);
+        });
+      }
+    }
     if (value && shell.viewing(path) && shell.openGen === openGen) {
       const ownsDraft = shell.summary === draft.summary && shell.description === draft.description && shell.commitType === draft.commitType;
       if (ownsDraft) {

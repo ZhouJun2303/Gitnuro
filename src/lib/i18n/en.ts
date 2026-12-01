@@ -786,6 +786,7 @@ export const en: Messages = {
     staleLockBlockedBody: "An interrupted Git operation left index.lock, and it now blocks this one. Remove it only when no other Git program is running; the blocked action retries automatically.",
     staleLockAge: "The lock has been there for {seconds} seconds",
     removeLockAndRetry: "Remove and retry",
+    commitChangedBeforeRetry: "The commit contents or settings changed. Review them before submitting again.",
     softReset: "Soft reset",
     softResetBody: "The changes stay staged.",
     mixedReset: "Mixed reset",
