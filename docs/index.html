@@ -378,13 +378,18 @@ bonus = 1</pre>
       <p class="kicker" data-zh>历史与差异</p><p class="kicker" data-en>History and diffs</p>
       <h2 data-zh>图、文件和每一行从哪来</h2>
       <h2 data-en>The graph, the file, and the line</h2>
-      <p class="sub" data-zh>提交图可以只看当前分支、所有分支，也可以勾选多个分支自定义筛选，一键清除。领先和落后记在分支上。远程还没有的本地分支会在历史和侧栏标出来。文件历史、追溯、某一次的文件内容、引用日志都能打开。提交可以按说明或内容搜索，搜索保留整张提交表，匹配项用光标出，上一个和下一个显示总数并滚到对应提交。文件历史和提交详情直接展示图片前后版本；工作区图片差异有并排、滑动、洋葱皮和像素差分。历史里的任意版本可以按格式生成临时副本，交给 Excel、Unity 等程序打开，支持的格式清单在偏好设置 → 历史预览。</p>
-      <p class="sub" data-en>The graph can follow the current branch, all branches, or a custom set of branches with one-click clearing. Ahead and behind sit on the branch. A local branch the remote does not have is marked in history and in the sidebar. File history, blame, a file at one revision, and the reflog each open. Commits can be searched by message or by content; search keeps the whole commit table, marks matches with a caret, and steps through them with a total count, scrolling to the commit. File history and commit details display before/after images directly; working-tree image diffs include side by side, swipe, onion skin, and pixel difference. Any revision can be turned into a temporary file copy for Excel, Unity, and similar programs; the supported formats are listed under Preferences → History previews.</p>
+      <p class="sub" data-zh>提交图可以只看当前分支、所有分支，也可以勾选多个分支自定义筛选，一键清除。领先和落后记在分支上。远程还没有的本地分支会在历史和侧栏标出来。文件历史、追溯、某一次的文件内容、引用日志都能打开。提交可以按说明或内容搜索，搜索保留整张提交表，匹配项用光标出，上一个和下一个显示总数并滚到对应提交。文件历史和提交详情直接展示图片前后版本；工作区图片差异有并排、滑动、洋葱皮和像素差分。`.xlsx`、`.xls`、`.xlsb`、`.ods` 表格按单元格比较，并排标出新增、删除和修改的单元格，可在工作表之间切换、跳到上一处或下一处变更。历史里的任意版本可以按格式生成临时副本，交给 Excel、Unity 等程序打开，支持的格式清单在偏好设置 → 历史预览。</p>
+      <p class="sub" data-en>The graph can follow the current branch, all branches, or a custom set of branches with one-click clearing. Ahead and behind sit on the branch. A local branch the remote does not have is marked in history and in the sidebar. File history, blame, a file at one revision, and the reflog each open. Commits can be searched by message or by content; search keeps the whole commit table, marks matches with a caret, and steps through them with a total count, scrolling to the commit. File history and commit details display before/after images directly; working-tree image diffs include side by side, swipe, onion skin, and pixel difference. `.xlsx`, `.xls`, `.xlsb`, and `.ods` workbooks are compared cell by cell, with added, removed, and changed cells marked side by side; switch sheets and jump between changes. Any revision can be turned into a temporary file copy for Excel, Unity, and similar programs; the supported formats are listed under Preferences → History previews.</p>
       <div class="grid">
         <article>
           <h3 data-zh>文本差异</h3><h3 data-en>Text diff</h3>
           <p data-zh>分栏查看，语法高亮，行内标出改动的词。可以显示空白、忽略空白、调节上下文行数，也可以自动换行。按块暂存、丢弃或复制。很大的文本先不加载，点了再读。</p>
           <p data-en>Split view, syntax color, and the changed words marked inside the line. Whitespace can be shown or ignored, context can be shortened, and lines can wrap. Stage, discard, or copy a hunk. A large text file waits until you ask for the diff.</p>
+        </article>
+        <article>
+          <h3 data-zh>表格差异</h3><h3 data-en>Spreadsheet diff</h3>
+          <p data-zh>Excel 和 OpenDocument 表格按单元格比较，并排标出新增、删除和修改的单元格。可以在工作表之间切换，也可以跳到上一处或下一处变更；大表格只渲染窗口里的行。</p>
+          <p data-en>Excel and OpenDocument workbooks are compared cell by cell, with added, removed, and changed cells marked side by side. Switch sheets and jump between changes; a large sheet only renders the rows in view.</p>
         </article>
         <article>
           <h3 data-zh>提交详情</h3><h3 data-en>Commit detail</h3>

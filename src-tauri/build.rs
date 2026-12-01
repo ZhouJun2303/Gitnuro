@@ -58,6 +58,7 @@ fn main() {
             "unstage_path",
             "commit_changes",
             "file_diff",
+            "excel_diff",
             "commit_log",
             "commit_remote_marks",
             "commit_detail",

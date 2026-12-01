@@ -1,0 +1,313 @@
+mod common;
+
+use std::fs;
+use std::io::{Cursor, Write};
+
+use awegit_git::excel::{
+    diff_workbooks, parse_workbook, ExcelSource, ExcelSheetGrid, ExcelSheetStatus, ExcelWorkbook,
+};
+use awegit_git::{excel_diff, ExcelDiff};
+
+const CELL_MODIFIED: u8 = 3;
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn column_name(mut column: usize) -> String {
+    let mut name = String::new();
+    column += 1;
+    while column > 0 {
+        let rest = (column - 1) % 26;
+        name.insert(0, (b'A' + rest as u8) as char);
+        column = (column - 1) / 26;
+    }
+    name
+}
+
+/// `#n:` marks a numeric cell; everything else is an inline string.
+fn cell_xml(row: usize, column: usize, value: &str) -> String {
+    let reference = format!("{}{}", column_name(column), row + 1);
+    if let Some(number) = value.strip_prefix("#n:") {
+        format!(r#"<c r="{reference}"><v>{number}</v></c>"#)
+    } else {
+        format!(
+            r#"<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
+            escape(value)
+        )
+    }
+}
+
+fn xlsx(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
+    let mut content_types = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
+    );
+    let mut workbook = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+    );
+    let mut relationships = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    let mut files = Vec::new();
+    for (index, (name, rows)) in sheets.iter().enumerate() {
+        let sheet_number = index + 1;
+        content_types.push_str(&format!(
+            r#"<Override PartName="/xl/worksheets/sheet{sheet_number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+        ));
+        workbook.push_str(&format!(
+            r#"<sheet name="{}" sheetId="{sheet_number}" r:id="rId{sheet_number}"/>"#,
+            escape(name)
+        ));
+        relationships.push_str(&format!(
+            r#"<Relationship Id="rId{sheet_number}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{sheet_number}.xml"/>"#
+        ));
+        let mut data = String::new();
+        for (row_index, row) in rows.iter().enumerate() {
+            data.push_str(&format!(r#"<row r="{}">"#, row_index + 1));
+            for (column_index, value) in row.iter().enumerate() {
+                if value.is_empty() {
+                    continue;
+                }
+                data.push_str(&cell_xml(row_index, column_index, value));
+            }
+            data.push_str("</row>");
+        }
+        files.push((
+            format!("xl/worksheets/sheet{sheet_number}.xml"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{data}</sheetData></worksheet>"#
+            ),
+        ));
+    }
+    content_types.push_str("</Types>");
+    workbook.push_str("</sheets></workbook>");
+    relationships.push_str("</Relationships>");
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let mut add = |name: &str, body: String| {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(body.as_bytes()).unwrap();
+    };
+    add("[Content_Types].xml", content_types);
+    add(
+        "_rels/.rels",
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into(),
+    );
+    add("xl/workbook.xml", workbook);
+    add("xl/_rels/workbook.xml.rels", relationships);
+    for (name, body) in files {
+        add(&name, body);
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn sheet(name: &str, rows: &[&[&str]]) -> ExcelSheetGrid {
+    let cols = rows.iter().map(|row| row.len()).max().unwrap_or(0);
+    ExcelSheetGrid {
+        name: name.into(),
+        start_row: 0,
+        start_col: 0,
+        cols,
+        rows: rows
+            .iter()
+            .map(|row| {
+                let mut values: Vec<String> = row.iter().map(|value| value.to_string()).collect();
+                values.resize(cols, String::new());
+                values
+            })
+            .collect(),
+    }
+}
+
+fn workbook(sheets: Vec<ExcelSheetGrid>) -> ExcelWorkbook {
+    ExcelWorkbook { sheets, truncated: false }
+}
+
+fn repo() -> common::TempRepo {
+    let repo = common::TempRepo::new();
+    repo.git(&["init", "-b", "main"]);
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.git(&["config", "commit.gpgsign", "false"]);
+    repo.git(&["config", "core.hooksPath", ".git/no-hooks"]);
+    repo.git(&["config", "user.name", "Test"]);
+    repo.git(&["config", "user.email", "test@example.com"]);
+    repo
+}
+
+fn write_book(repo: &common::TempRepo, path: &str, bytes: &[u8]) {
+    let full = repo.path.join(path);
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(full, bytes).unwrap();
+}
+
+fn status_of(diff: &ExcelDiff, name: &str) -> ExcelSheetStatus {
+    diff.sheets
+        .iter()
+        .find(|sheet| sheet.name == name)
+        .unwrap_or_else(|| panic!("sheet {name} missing"))
+        .status
+}
+
+#[test]
+fn parsed_workbook_keeps_displayed_numbers_and_text() {
+    let bytes = xlsx(&[(
+        "Data",
+        &[
+            &["name", "count", "price", "done"],
+            &["alpha", "#n:42", "#n:3.5", "TRUE"],
+        ],
+    )]);
+    let book = parse_workbook("xlsx", &bytes).unwrap();
+    assert_eq!(book.sheets.len(), 1);
+    let sheet = &book.sheets[0];
+    assert_eq!(sheet.name, "Data");
+    assert_eq!(sheet.cols, 4);
+    assert_eq!(sheet.rows[0], vec!["name", "count", "price", "done"]);
+    assert_eq!(sheet.rows[1], vec!["alpha", "42", "3.5", "TRUE"]);
+}
+
+#[test]
+fn excel_diff_pairs_rows_around_an_inserted_column() {
+    let old = workbook(vec![sheet(
+        "Data",
+        &[
+            &["name", "value"],
+            &["a", "1"],
+            &["b", "2"],
+        ],
+    )]);
+    let new = workbook(vec![sheet(
+        "Data",
+        &[
+            &["name", "value", "note"],
+            &["a", "1", "kept"],
+            &["b", "changed", "kept"],
+            &["c", "3", "new"],
+        ],
+    )]);
+    let diff = diff_workbooks(Some(old), Some(new), false);
+    assert_eq!(diff.changed_sheets, 1);
+    let sheet = diff.sheets.iter().find(|sheet| sheet.name == "Data").unwrap();
+    assert_eq!(sheet.status, ExcelSheetStatus::Modified);
+    assert_eq!(sheet.modified_rows, 1);
+    assert_eq!(sheet.added_rows, 1);
+    assert_eq!(sheet.removed_rows, 0);
+    // Every value in the inserted note column is new, and only the value cell in row b changed.
+    assert_eq!(sheet.changes.len(), 7);
+    let modified = sheet
+        .changes
+        .iter()
+        .find(|change| change.status == CELL_MODIFIED)
+        .expect("modified cell");
+    assert_eq!(modified.old_row, Some(2));
+    assert_eq!(modified.old_col, Some(1));
+    assert_eq!(modified.new_row, Some(2));
+    assert_eq!(modified.new_col, Some(1));
+    assert_eq!(
+        sheet
+            .changes
+            .iter()
+            .filter(|change| change.new_col == Some(2))
+            .count(),
+        4
+    );
+    assert!(sheet.changes.iter().any(|change| change.new_row == Some(3)));
+}
+
+#[test]
+fn excel_diff_reports_inserted_and_deleted_sheets() {
+    let old = workbook(vec![
+        sheet("Removed", &[&["a"]]),
+        sheet("Shared", &[&["same"]]),
+    ]);
+    let new = workbook(vec![
+        sheet("Shared", &[&["same"]]),
+        sheet("Added", &[&["b"]]),
+    ]);
+    let diff = diff_workbooks(Some(old), Some(new), false);
+    assert_eq!(status_of(&diff, "Removed"), ExcelSheetStatus::Deleted);
+    assert_eq!(status_of(&diff, "Shared"), ExcelSheetStatus::Equal);
+    assert_eq!(status_of(&diff, "Added"), ExcelSheetStatus::Inserted);
+    assert_eq!(diff.changed_sheets, 2);
+}
+
+#[test]
+fn excel_diff_reads_index_and_worktree_sides() {
+    let repo = repo();
+    write_book(
+        &repo,
+        "data/book.xlsx",
+        &xlsx(&[("Data", &[&["name", "value"], &["a", "1"]])]),
+    );
+    repo.git(&["add", "--", "data/book.xlsx"]);
+    repo.git(&["commit", "-m", "book"]);
+    write_book(
+        &repo,
+        "data/book.xlsx",
+        &xlsx(&[("Data", &[&["name", "value"], &["a", "2"], &["b", "3"]])]),
+    );
+
+    let diff = excel_diff(
+        &repo.path,
+        "data/book.xlsx",
+        None,
+        Some(&ExcelSource::Index),
+        Some(&ExcelSource::Worktree),
+    )
+    .unwrap();
+    assert!(diff.old.is_some());
+    assert!(diff.new.is_some());
+    assert!(!diff.truncated);
+    assert_eq!(status_of(&diff, "Data"), ExcelSheetStatus::Modified);
+    let sheet = &diff.sheets[0];
+    assert_eq!(sheet.changes.len(), 3);
+    assert_eq!(sheet.changes[0].status, CELL_MODIFIED);
+    assert_eq!(sheet.changes[0].old_row, Some(1));
+    assert_eq!(sheet.changes[1].old_row, None);
+    assert_eq!(sheet.changes[1].new_row, Some(2));
+}
+
+#[test]
+fn excel_diff_reads_two_revisions_and_a_missing_side() {
+    let repo = repo();
+    write_book(
+        &repo,
+        "book.xlsx",
+        &xlsx(&[("Data", &[&["name"], &["one"]])]),
+    );
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "one"]);
+    write_book(
+        &repo,
+        "book.xlsx",
+        &xlsx(&[("Data", &[&["name"], &["two"]])]),
+    );
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "two"]);
+
+    let diff = excel_diff(
+        &repo.path,
+        "book.xlsx",
+        None,
+        Some(&ExcelSource::Rev { rev: "HEAD^".into() }),
+        Some(&ExcelSource::Rev { rev: "HEAD".into() }),
+    )
+    .unwrap();
+    assert_eq!(status_of(&diff, "Data"), ExcelSheetStatus::Modified);
+
+    let added = excel_diff(
+        &repo.path,
+        "book.xlsx",
+        None,
+        None,
+        Some(&ExcelSource::Rev { rev: "HEAD".into() }),
+    )
+    .unwrap();
+    assert!(added.old.is_none());
+    assert_eq!(status_of(&added, "Data"), ExcelSheetStatus::Inserted);
+}

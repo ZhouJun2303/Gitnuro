@@ -4,6 +4,9 @@
   import RefChip from "./RefChip.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
   import RevisionImages from "./RevisionImages.svelte";
+  import RevisionExcel from "./RevisionExcel.svelte";
+  import ExcelDiff from "./ExcelDiff.svelte";
+  import { isExcelPreviewPath } from "../excel";
   import { fileMarkKind } from "../fileType";
   import "./CommitDetail.css";
   import SplitHandle from "../SplitHandle.svelte";
@@ -177,7 +180,11 @@
                     {:else if shell.preview?.mime === "application/pdf"}
                       <embed class="pdf-view" title={shell.historyFile} src={shell.preview.dataUrl} type="application/pdf" />
                     {:else if shell.treeBinary}
-                      <p class="diff-empty">{shell.tr("chrome.binary")}</p>
+                      {#if isExcelPreviewPath(shell.historyFile ?? "")}
+                        <ExcelDiff file={shell.historyFile ?? ""} before={null} after={{ kind: "rev", rev: shell.selectedCommit ?? "HEAD" }} />
+                      {:else}
+                        <p class="diff-empty">{shell.tr("chrome.binary")}</p>
+                      {/if}
                     {:else if shell.treeTruncated && shell.blobLines.length === 0}
                       <p class="diff-empty">{shell.tr("chrome.truncated")}</p>
                     {:else if shell.blobLines.length > 0}
@@ -358,7 +365,9 @@
       {#if !live}
         <p class="diff-empty slim">{shell.tr("chrome.reading")}</p>
       {:else if live.binary}
-        {#if fileMarkKind(file) === "image"}
+        {#if isExcelPreviewPath(file)}
+          <RevisionExcel {file} diff={live} />
+        {:else if fileMarkKind(file) === "image"}
           <RevisionImages {file} diff={live} compact />
         {:else}
           <BinaryDiff path={file} oldBytes={live.oldBytes} newBytes={live.newBytes} compact />

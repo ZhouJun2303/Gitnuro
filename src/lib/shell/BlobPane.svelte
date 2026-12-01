@@ -2,6 +2,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { getShell } from "./context";
   import { onVirtualScroll, windowSlice } from "../view";
+  import ExcelDiff from "./ExcelDiff.svelte";
+  import { isExcelPreviewPath } from "../excel";
 
   const shell = getShell();
   let top = $state(0);
@@ -30,6 +32,8 @@
     <p class="empty">{shell.tr("chrome.reading")}</p>
   {:else if shell.blobPreview}
     <img alt={shell.blobFile} src={shell.blobPreview.dataUrl} />
+  {:else if shell.blobBinary && isExcelPreviewPath(shell.blobFile)}
+    <ExcelDiff file={shell.blobFile} before={null} after={{ kind: "rev", rev: shell.blobRev || "HEAD" }} />
   {:else if shell.blobBinary}
     <p class="empty">{shell.tr("chrome.binary")}</p>
   {:else if shell.blobTruncated && lines.length === 0}

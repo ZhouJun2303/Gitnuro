@@ -6,6 +6,8 @@
   import { getShell } from "./context";
   import BinaryDiff from "./BinaryDiff.svelte";
   import RevisionImages from "./RevisionImages.svelte";
+  import RevisionExcel from "./RevisionExcel.svelte";
+  import { isExcelPreviewPath } from "../excel";
   import { fileMarkKind } from "../fileType";
   import WrappedRows from "../WrappedRows.svelte";
   import type { DiffLine } from "../status";
@@ -306,7 +308,9 @@
       {#if !shell.historyDiff}
         <p class="diff-empty">{shell.selectedCommit ? shell.tr("chrome.reading") : shell.tr("chrome.noCommits")}</p>
       {:else if shell.historyDiff.binary}
-        {#if fileMarkKind(shell.historyFile ?? "") === "image"}
+        {#if isExcelPreviewPath(shell.historyFile ?? "")}
+          <RevisionExcel file={shell.historyFile ?? ""} diff={shell.historyDiff} />
+        {:else if fileMarkKind(shell.historyFile ?? "") === "image"}
           <RevisionImages file={shell.historyFile ?? ""} diff={shell.historyDiff} />
         {:else}
           <BinaryDiff path={shell.historyFile ?? ""} oldBytes={shell.historyDiff.oldBytes} newBytes={shell.historyDiff.newBytes} compact />

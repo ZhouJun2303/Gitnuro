@@ -2440,6 +2440,20 @@ fn file_preview(path: Option<String>, file: String, staged: Option<bool>) -> Res
 }
 
 #[tauri::command]
+fn excel_diff(
+    path: Option<String>,
+    file: String,
+    old_file: Option<String>,
+    old: Option<awegit_git::ExcelSource>,
+    new: Option<awegit_git::ExcelSource>,
+) -> Result<awegit_git::ExcelDiff, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_file_writes(&repo);
+    awegit_git::excel_diff(&repo, &file, old_file.as_deref(), old.as_ref(), new.as_ref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn cancel_operation(path: Option<String>) -> Result<Option<String>, String> {
     let requested = path.filter(|path| !path.trim().is_empty());
     if let Some(path) = &requested { tasks::cancel_path(Path::new(path)); }
@@ -3644,6 +3658,7 @@ pub fn run() {
             test_ai_endpoint,
             list_ai_models,
             file_preview,
+            excel_diff,
             cancel_operation,
             cancel_reads,
             remove_index_lock,

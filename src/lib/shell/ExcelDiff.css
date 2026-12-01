@@ -1,0 +1,420 @@
+.excel-diff {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--text);
+}
+
+.excel-toolbar {
+  flex: none;
+  min-height: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  font-size: 11.5px;
+}
+
+.excel-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 3px);
+  overflow: hidden;
+  background: var(--elevated);
+}
+
+.excel-group button {
+  height: 22px;
+  min-width: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.excel-group button:first-child {
+  border-left: 0;
+}
+
+.excel-group button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.excel-group button.active {
+  background: var(--selection);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.excel-group button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.excel-nav .excel-count {
+  min-width: 34px;
+  padding: 0 6px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.excel-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.excel-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.excel-side {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+
+.excel-side:last-child {
+  border-right: 0;
+}
+
+.excel-side-head {
+  flex: none;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-head);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.excel-side-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.excel-single {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.excel-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  background: var(--elevated);
+}
+
+.excel-canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.excel-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 24px;
+  background: var(--panel-head);
+  border-bottom: 1px solid var(--line);
+}
+
+.excel-corner {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  height: 24px;
+  background: var(--panel-head);
+  border-right: 1px solid var(--line);
+}
+
+.excel-col-head {
+  position: absolute;
+  top: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--line);
+  box-sizing: border-box;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.excel-row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.excel-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: var(--panel-head);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.excel-cell {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  line-height: 23px;
+  font-size: 12px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: cell;
+}
+
+.excel-cell.added {
+  background: var(--diff-add);
+  color: var(--text);
+}
+
+.excel-cell.removed {
+  background: var(--diff-del);
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.excel-cell.modified {
+  background: color-mix(in srgb, var(--modified) 16%, var(--elevated));
+  color: var(--text);
+}
+
+.excel-cell.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.excel-missing,
+.excel-empty {
+  margin: 0;
+  padding: 28px 20px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.excel-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.excel-empty p {
+  margin: 0;
+}
+
+.excel-error-detail {
+  max-width: 560px;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.excel-error-binary {
+  width: min(520px, 100%);
+  text-align: left;
+}
+
+.excel-retry {
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-sm, 3px);
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.excel-note {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.excel-tabs {
+  flex: none;
+  height: 28px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.excel-tab {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.excel-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.excel-tab.active {
+  background: var(--elevated);
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.excel-tab.inserted {
+  color: var(--added);
+}
+
+.excel-tab.deleted {
+  color: var(--deleted);
+  text-decoration: line-through;
+}
+
+.excel-tab.modified {
+  color: var(--modified);
+}
+
+.excel-details {
+  position: absolute;
+  top: 36px;
+  right: 12px;
+  z-index: 12;
+  width: min(340px, calc(100% - 24px));
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 4px);
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm, 0 8px 24px rgba(0, 0, 0, 0.12));
+  font-size: 11.5px;
+}
+
+.excel-details header {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.excel-details header button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm, 3px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.excel-details header button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.excel-detail-row {
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.excel-detail-row:first-of-type {
+  border-top: 0;
+}
+
+.excel-detail-row > span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+.excel-detail-row pre {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .excel-summary {
+    display: none;
+  }
+}
