@@ -70,7 +70,16 @@ export function readErrorLog(): StoredError[] {
 
 export function writeErrorLog(items: StoredError[]) {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(ERROR_KEY, JSON.stringify(items.slice(0, 200)));
+    // A full quota must not surface as an unhandled rejection or break the banner
+    // that just recorded the error. Keep fewer entries until one write fits.
+    for (const limit of [200, 50, 10, 1]) {
+      try {
+        localStorage.setItem(ERROR_KEY, JSON.stringify(items.slice(0, limit)));
+        return;
+      } catch {
+        /* try a smaller history */
+      }
+    }
   }
 
 /** A configured upstream survives on a local branch after the remote branch is pruned. */

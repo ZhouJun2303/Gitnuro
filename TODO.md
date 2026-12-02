@@ -2,9 +2,13 @@
 
 ## 待处理
 
+- [ ] 用户反馈 2.0.21 界面卡死。Issue 日志显示主线程和 WebView 事件循环最长阻塞 13.5 秒（本次日志内 WebView 约 12 秒、主线程 7.5 秒），阻塞时没有 Git 命令在跑，Killer 推送未开启；同一日志还有 `staged_sizes` 长路径失败、未跟踪图片 `cat-file -s` 失败和 `awegit-errors` 超出 localStorage 配额。需要完整 `awegit-release.log` 或复现操作确认卡死时正在渲染的内容。
+
 - [ ] 在混合 DPI 的双屏环境复测原生窗口跨屏恢复，采集带身份验证的远端和在线 LFS 长尾。本轮通过了双屏均为 100% 时的窗口恢复，以及 Windows MSI 提取版的匿名 Fetch。 [本轮桌面和网络测量](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 ## 最近完成
+
+- [x] 暂存文件超过 40 个或路径总长超过 4000 字节时，提交大小统计会给 `git ls-files` 传 `--pathspec-from-file`，但该命令不支持这个选项，每次暂存都会失败。改为按参数长度分批传入路径。错误日志写入超出 localStorage 配额时不再抛出未处理异常，按 200/50/10/1 条逐级回退。修复见本条所在提交。回归见 `staged_sizes_cover_selections_past_the_command_line_batch`。
 
 - [x] 切换项目再切回原项目时，提交详情「变更」页一直显示「正在读取…」，所选提交的文件差异不再加载；同时清掉上一个项目遗留的补丁和文件树缓存。修复见本条所在提交 `fix: 切换项目后重新加载提交文件差异`。回归见 `e2e/lab.spec.ts` 的 `switching back to a repository reloads its selected commit file`。
 

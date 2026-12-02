@@ -42,15 +42,42 @@ pub struct StagedFileSize {
     pub bytes: u64,
 }
 
+/// `git ls-files` has no `--pathspec-from-file`, so long selections stay on the
+/// command line in batches that fit Windows' limit.
+fn ls_files_batches(repo: &Path, paths: &[String]) -> Result<Vec<u8>, Error> {
+    let mut stdout = Vec::new();
+    let mut start = 0;
+    while start < paths.len() {
+        let mut end = start;
+        let mut bytes = 0;
+        while end < paths.len() && end - start < 40 {
+            let next = paths[end].len() + 1;
+            if end > start && bytes + next > 4_000 {
+                break;
+            }
+            bytes += next;
+            end += 1;
+        }
+        let mut args: Vec<&str> = vec!["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
+        args.extend(paths[start..end].iter().map(String::as_str));
+        stdout.extend_from_slice(&run(repo, &args)?.stdout);
+        start = end;
+    }
+    Ok(stdout)
+}
+
 /// Index blob sizes for the given staged paths. A staged deletion and a gitlink
 /// have no blob, so they are omitted; the caller treats a missing path as zero.
 pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>, Error> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let list = run_paths(repo, &["ls-files", "-s", "-z"], paths)?;
+    for path in paths {
+        check_path(path)?;
+    }
+    let listing = ls_files_batches(repo, paths)?;
     let mut entries: Vec<(String, String)> = Vec::new();
-    for record in list.stdout.split(|byte| *byte == 0) {
+    for record in listing.split(|byte| *byte == 0) {
         if record.is_empty() {
             continue;
         }
