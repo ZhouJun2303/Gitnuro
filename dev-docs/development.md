@@ -334,7 +334,7 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 本地分支、远程分支和工作树的右键菜单可以 AI 合并。对话框的「提示词语言」可以切换中文和英文，模板及 `.fakeignore` 说明会随之切换。已配置的自定义模板仍为默认选项，当前对话框会保留各选项的编辑草稿。AI 合并与 AI 解决冲突都允许分段编辑长提示词，启动时把各段按顺序合成完整任务。约 4 KB 的内联参数预算包含提示词和启动参数。Windows 批处理包装器也可以通过文件接收多行提示词。AI 合并任务文件保存在系统临时目录，每次解决冲突的任务文件单独保存在当前工作树的 Git 目录。桌面 EXE 可通过启动参数或 `AWEGIT_PROMPT_FILE` 取得路径，剪贴板会复制短提示词或长文件的路径。三套主题回归使用 `pnpm test:ui -- --reuse e2e/ai-merge.spec.ts e2e/conflict-agent.spec.ts e2e/ai-agent-volume.spec.ts`。
 
-Windows 下 Grok CLI 通过 `cmd.exe /K` 启动交互会话，短单行提示词和任务文件的读取指令都作为一个位置参数。AI 合并和 AI 解决冲突可以在 Codex 桌面端打开目标仓库的新会话并预填提示词，或在 Cursor 的 IDE 工作区打开原生提示词预览。点击 Cursor 的「Create Chat」会创建带提示词的草稿。长提示词通过 Markdown 任务文件交接。用 Cursor 打开单个文件时会另开 IDE 窗口，默认采用临时编辑器配置。Debug 版「测试全部 Agent」用「你好」逐个测试已启用且检测到的工具，每次使用独立临时目录。界面回归用例在 `e2e/agent-launch-test.spec.ts`。
+Windows 下 Grok CLI 通过 `cmd.exe /K` 启动交互会话，短单行提示词和任务文件的读取指令都作为一个位置参数。AI 合并和 AI 解决冲突可以在 Codex 桌面端打开目标仓库的新会话并预填提示词，或在 Cursor 的 IDE 工作区打开原生提示词预览。点击 Cursor 的「Create Chat」会创建带提示词的草稿。长提示词通过 Markdown 任务文件交接。用 Cursor 打开单个文件时会带上所在项目目录并定位到文件和行：项目已在 Cursor 打开时复用该窗口，否则打开包含该文件的项目窗口。Debug 版「测试全部 Agent」用「你好」逐个测试已启用且检测到的工具，每次使用独立临时目录。界面回归用例在 `e2e/agent-launch-test.spec.ts`。
 
 点击生成提交说明时，若 AI 未启用、接口地址未填写，或后端报告未配置密钥，会打开偏好设置的 AI 页签并滚动、聚焦到对应配置项；已通过环境变量配置密钥时仍可正常生成。试验台场景：`suggest-unconfigured`、`suggest-no-url`、`suggest-disabled`；验证：`pnpm test:ui -- --reuse e2e/preferences.spec.ts --grep "generation button"`。
 

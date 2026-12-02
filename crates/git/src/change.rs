@@ -2471,7 +2471,7 @@ fn launch_template(
     }
     let cursor_args;
     let rest = if open_file && is_cursor_editor(program) {
-        cursor_args = cursor_file_arguments(rest);
+        cursor_args = cursor_file_arguments(cwd, rest);
         cursor_args.as_slice()
     } else {
         rest
@@ -2506,17 +2506,19 @@ fn is_cursor_editor(program: &str) -> bool {
     })
 }
 
-fn cursor_file_arguments(args: &[String]) -> Vec<String> {
-    // Open a separate IDE window so its editor state is independent of Agent sessions.
-    let mut isolated = vec!["--classic".to_string(), "--new-window".to_string()];
-    if !args.iter().any(|arg| arg == "--profile" || arg.starts_with("--profile=") || arg == "--profile-temp") {
-        isolated.push("--profile-temp".into());
-    }
-    isolated.extend(args.iter().filter(|arg| {
-        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
-        !matches!(flag, "-r" | "--reuse-window" | "-n" | "--new-window" | "--classic" | "--no-classic" | "--glass" | "--no-glass")
-    }).cloned());
-    isolated
+fn cursor_file_arguments(folder: &Path, args: &[String]) -> Vec<String> {
+    // Passing the project folder lets Cursor focus the window already open on it
+    // instead of opening the file on its own; a forced window would skip that match.
+    let mut rooted = vec![folder.display().to_string()];
+    rooted.extend(
+        args.iter()
+            .filter(|arg| {
+                let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+                !matches!(flag, "-r" | "--reuse-window" | "-n" | "--new-window")
+            })
+            .cloned(),
+    );
+    rooted
 }
 
 enum ToolLaunch {
@@ -2817,18 +2819,18 @@ mod porcelain_tests {
     };
 
     #[test]
-    fn cursor_file_open_uses_a_fresh_window_and_temporary_profile() {
+    fn cursor_file_open_targets_the_project_window() {
         let args = ["--reuse-window=true", "--glass", "-g", "D:/My Git/src/lib.rs:23"].map(str::to_string);
         assert!(super::is_cursor_editor("D:/My Cursor/Cursor.exe"));
         assert!(super::is_cursor_editor("D:/My Cursor/resources/app/bin/cursor.cmd"));
         assert!(!super::is_cursor_editor("D:/My Cursor/Code.exe"));
         assert_eq!(
-            super::cursor_file_arguments(&args),
-            ["--classic", "--new-window", "--profile-temp", "-g", "D:/My Git/src/lib.rs:23"]
+            super::cursor_file_arguments(std::path::Path::new("D:/My Git"), &args),
+            ["D:/My Git", "--glass", "-g", "D:/My Git/src/lib.rs:23"]
         );
         assert_eq!(
-            super::cursor_file_arguments(&["--profile=Custom".into()]),
-            ["--classic", "--new-window", "--profile=Custom"]
+            super::cursor_file_arguments(std::path::Path::new("D:/My Git"), &["--profile=Custom".into()]),
+            ["D:/My Git", "--profile=Custom"]
         );
     }
 

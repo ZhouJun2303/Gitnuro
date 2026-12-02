@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 在 Cursor 中打开文件时带上所在项目目录并定位到文件和行：项目已在 Cursor 打开时复用该窗口，未打开时打开项目窗口，不再另开只含单个文件的临时配置窗口。修复见本条所在提交 `fix: 在 Cursor 中按项目打开文件并复用窗口`。回归见 `cursor_file_open_targets_the_project_window`。
+
 - [x] 历史页的侧栏、提交列表和提交详情各加一个最大化按钮，再次点击或 `Ctrl+M` 恢复；提交详情记住上次选择的「提交 / 变更 / 文件树」页签，重新打开程序后保持；外观菜单新增「重置布局」，一键恢复各面板默认大小。实现见本条所在提交 `feat: 支持区域最大化、布局重置和记住详情页签`。回归见 `e2e/pane-layout.spec.ts`，以及 `e2e/scenes.spec.ts`、`e2e/theme-panels.spec.ts` 中的 `pane-max-*`、`commit-tab-sticky`、`appearance-menu` 场景，覆盖三套主题。
 
 - [x] 提交详情「变更」页签的 diff 在滚动后只渲染到初始视口附近的行，新增长文件的下半部分显示为空白。修复见本条所在提交 `fix: 修复提交变更页 diff 滚动后不再渲染后续行`。回归见 `e2e/lab.spec.ts` 的 `commit changes diff renders every row while scrolling` 和 `e2e/theme-panels.spec.ts` 的 `theme panel commit changes`，覆盖三套主题。
@@ -32,7 +34,7 @@
 
 - [x] 补齐桌面工作树状态命令的权限，侧栏显示主检出和关联工作树的「干净」或「未提交改动」。修复见本条所在提交 `fix: 修复桌面侧栏工作树状态未显示`。回归见 `command_acl::main_window_can_invoke_registered_commands`、`command_acl::worktree_statuses_is_only_allowed_in_local_workspace_windows` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`。
 
-- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口，普通文件用独立 IDE 窗口打开。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft`、`cursor_file_open_uses_a_fresh_window_and_temporary_profile` 和 `e2e/conflict-agent.spec.ts`。
+- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft` 和 `e2e/conflict-agent.spec.ts`。
 
 - [x] 集成设置为每个 Agent 桌面端和 CLI 保存独立启用状态。右键菜单及 AI 工具选择仅显示已启用且检测到的条目。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `agent_profile_switches_round_trip_without_losing_detection` 和 `e2e/tool-detection.spec.ts` 的 `Agent switches persist and hide only disabled profiles`，覆盖三套主题。
 
