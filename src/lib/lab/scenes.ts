@@ -54,6 +54,7 @@ export const dialogScenes = {
   patch: dialog("patch", "应用补丁", "full", "叠层"),
   exportPatch: dialog("exportPatch", "导出提交补丁", "refspecs-patches"),
   about: dialog("about", "关于"),
+  feedback: dialog("feedback", "反馈"),
   features: dialog("features", "功能介绍"),
   submodule: dialog("submodule", "添加子模块"),
   worktree: dialog("worktree", "新增工作树", "worktree"),

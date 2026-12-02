@@ -1232,6 +1232,29 @@ test("dialogs focus the first field and fall back to the dialog", async ({ page 
   await expect(page.locator('[data-dialog="about"]')).toBeFocused();
 });
 
+test("feedback dialog opens the issue list and a prefilled report", async ({ page }) => {
+  await page.addInitScript(() => {
+    const opened: string[] = [];
+    (window as Window & { __awegitOpened?: string[] }).__awegitOpened = opened;
+    window.open = (url?: string | URL) => {
+      opened.push(String(url));
+      return null;
+    };
+  });
+  await openLabScene(page, "dialog-feedback", '[data-dialog="feedback"]', { locale: "en" });
+  await page.locator('[data-feedback-action="issues"]').click();
+  await page.locator('[data-feedback-action="new"]').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __awegitOpened?: string[] }).__awegitOpened?.length ?? 0)).toBe(2);
+  const opened = await page.evaluate(() => (window as Window & { __awegitOpened?: string[] }).__awegitOpened ?? []);
+  expect(opened[0]).toBe("https://github.com/ZhouJun2303/Gitnuro/issues");
+  expect(opened[1]).toContain("https://github.com/ZhouJun2303/Gitnuro/issues/new?title=");
+  const report = decodeURIComponent(opened[1] ?? "");
+  expect(report).toContain("AweGit");
+  expect(report).toContain("### Environment");
+  expect(report).toContain("### Steps to reproduce");
+  expect(report).toMatch(/System: \w+ \w+/);
+});
+
 test("a coded error keeps the translated sentence and the detail", async ({ page }) => {
   await openLabScene(page, "action-error-coded", "text=sha256 mismatch");
   const floor = page.locator('.identity-floor[data-layer="error"]');

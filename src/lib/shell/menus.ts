@@ -312,6 +312,7 @@ function openPage(shell: ShellState, url: string) {
 
 export function helpItems(shell: ShellState) {
     return [
+      { label: shell.tr("chrome.feedback"), run: () => (shell.dialog = "feedback") },
       { label: shell.tr("chrome.discussions"), run: () => openPage(shell, "https://github.com/ZhouJun2303/Gitnuro/discussions") },
       { label: shell.tr("chrome.about"), run: () => (shell.dialog = "about") },
       { label: shell.tr("chrome.checkUpdate"), run: () => shell.openUpdatePanel(true) },

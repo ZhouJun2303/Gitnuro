@@ -49,6 +49,7 @@ const pages: PanelPage[] = [
   { name: "search", scene: "search", panels: ["[data-layer=\"search\"]"] },
   { name: "menu", scene: "menu", panels: ["[data-layer=\"menu\"]"] },
   { name: "confirm", scene: "confirm", panels: ["[data-layer=\"confirm\"]"] },
+  { name: "feedback", scene: "dialog-feedback", panels: ["[data-dialog=\"feedback\"]", "[data-feedback-action=\"new\"]"] },
   { name: "command log", scene: "commands", panels: ["[data-layer=\"commands\"]"] },
   { name: "repository picker", scene: "picker", panels: ["[data-layer=\"repos\"]"] },
   { name: "launcher files", scene: "launch-files", panels: [".palette", ".palette-list.files", ".palette-list button"] },

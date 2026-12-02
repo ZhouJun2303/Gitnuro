@@ -13,6 +13,7 @@
   import { buildRebaseSteps, type RebaseStep } from "./dialogs.svelte";
   import type { Account } from "../status";
   import { resolveRemoteAccount } from "./remoteAccount";
+  import { issuesUrl, openFeedbackIssue, openIssuesPage } from "./feedback";
   import RepoInfoPanel from "./RepoInfoPanel.svelte";
   import AccountAvatar from "./AccountAvatar.svelte";
   import WrappedRows from "../WrappedRows.svelte";
@@ -107,7 +108,7 @@
   let primedDialog = "";
   let lastFocus: HTMLElement | null = null;
   const largeDialogs = new Set(["prefs", "stats", "rebase", "output", "mergeConflict", "conflictAgent", "aiMerge"]);
-  const smallDialogs = new Set(["reset", "branch", "tag", "rename", "upstream", "reword", "remote", "submodule", "worktree", "continue", "about", "features", "checkoutNotice", "stashRename", "stashBranch", "renameTab", "colorTab", "groupRename", "askInput", "workspace", "credential"]);
+  const smallDialogs = new Set(["reset", "branch", "tag", "rename", "upstream", "reword", "remote", "submodule", "worktree", "continue", "about", "features", "feedback", "checkoutNotice", "stashRename", "stashBranch", "renameTab", "colorTab", "groupRename", "askInput", "workspace", "credential"]);
   function dialogSize(kind: string) {
     if (kind === "worktree" && shell.worktreeDialog.kind === "manage") return "lg";
     if (largeDialogs.has(kind)) return "lg";
@@ -1028,6 +1029,16 @@
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("dialog.featuresLater")}</button>
             <button class="commit" type="button" onclick={() => { shell.openFeaturesPage(); shell.dialog = null; }}>{shell.tr("dialog.featuresOpen")}</button>
+          </div>
+        {:else if shell.dialog === "feedback"}
+          <h2>{shell.tr("dialog.feedback")}</h2>
+          <p class="empty">{shell.tr("dialog.feedbackBody")}</p>
+          <p class="empty">{issuesUrl}</p>
+          <div class="composer-row actions">
+            <button class="text-button" type="button" data-feedback-action="issues" onclick={() => void openIssuesPage(shell)}>{shell.tr("dialog.feedbackIssues")}</button>
+            <button class="text-button" type="button" data-feedback-action="new" onclick={() => void openFeedbackIssue(shell)}>{shell.tr("dialog.feedbackNew")}</button>
+            <button class="text-button" type="button" onclick={() => void copyDiagnostics()}>{diagnosticsCopied ? shell.tr("chrome.copied") : shell.tr("dialog.copyDiagnostics")}</button>
+            <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
           </div>
         {:else if shell.dialog === "about"}
           <h2>{shell.tr("dialog.about")} {shell.appVersion}</h2>

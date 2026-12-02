@@ -36,6 +36,7 @@ export type Dialog =
     | "exportPatch"
     | "about"
     | "features"
+    | "feedback"
     | "submodule"
     | "worktree"
     | "output"

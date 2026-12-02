@@ -60,6 +60,7 @@ export type Messages = {
     preferences: string;
     switchLanguage: string;
     about: string;
+    feedback: string;
     discussions: string;
     performance: string;
     quickLaunch: string;
@@ -792,6 +793,12 @@ export type Messages = {
     featuresOpen: string;
     featuresLater: string;
     copyDiagnostics: string;
+    feedback: string;
+    feedbackBody: string;
+    feedbackIssues: string;
+    feedbackNew: string;
+    feedbackTitle: string;
+    feedbackTemplate: string;
     resetTo: string;
     imageSide: string;
     imageSwipe: string;
