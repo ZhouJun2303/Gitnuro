@@ -489,15 +489,32 @@ export function externalItems(shell: ShellState, kind: "diff" | "merge", file: s
     return items;
   }
 
+function isCursorEditor(tool: { name: string; path: string }) {
+    const named = tool.name.trim().toLowerCase();
+    if (named === "cursor") return true;
+    const leaf = tool.path.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+    return leaf === "cursor" || leaf === "cursor.exe" || leaf === "cursor.cmd";
+  }
+
 /** Editors for one file: exact suffix matches first, then the fallback editor. */
 export function editorItems(shell: ShellState, file: string, line = 0): MenuItem[] {
     const tools = shell.applicableTools("editor", file);
-    const items: MenuItem[] = tools.map((tool, index) => ({
-      label: `${index === 0 ? "✓ " : ""}${shell.toolLabel(tool)}`,
-      shortcut: shell.toolExtensionLabel(tool),
-      disabled: !tool.path.trim(),
-      run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args)),
-    }));
+    const items: MenuItem[] = tools.flatMap((tool, index) => {
+      const rows: MenuItem[] = [{
+        label: `${index === 0 ? "✓ " : ""}${shell.toolLabel(tool)}`,
+        shortcut: shell.toolExtensionLabel(tool),
+        disabled: !tool.path.trim(),
+        run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args)),
+      }];
+      if (isCursorEditor(tool)) {
+        rows.push({
+          label: shell.tr("menu.openInEditorSeparate", { name: shell.toolLabel(tool) }),
+          disabled: !tool.path.trim(),
+          run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args), true),
+        });
+      }
+      return rows;
+    });
     if (items.length === 0) items.push({ label: shell.tr("menu.noEditorTools"), disabled: true });
     if (!tools.some((tool) => tool.path.trim())) {
       items.push({ sep: true, label: "" });

@@ -520,6 +520,7 @@ export type Messages = {
     configureTools: string;
     openInEditor: string;
     openInEditorAtLine: string;
+    openInEditorSeparate: string;
     noEditorTools: string;
     autoEditor: string;
     configureEditors: string;

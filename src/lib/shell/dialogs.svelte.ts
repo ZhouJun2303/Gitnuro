@@ -1422,10 +1422,10 @@ export async function openLocal(shell: ShellState, path: string, openDirectory =
   }
 
 /** Open a work-tree file in a configured editor; without a template the backend picks one. */
-export async function openInEditor(shell: ShellState, file: string, line = 0, template?: string) {
+export async function openInEditor(shell: ShellState, file: string, line = 0, template?: string, separate = false) {
     if (!file) return;
     try {
-      await invoke("open_editor", { path: shell.repoPath(), file, line, tool: template ?? null });
+      await invoke("open_editor", { path: shell.repoPath(), file, line, tool: template ?? null, separate });
     } catch (error) {
       shell.actionError = shell.message(error);
     }

@@ -3197,14 +3197,19 @@ fn ssh_config_path() -> Result<std::path::PathBuf, String> {
 }
 
 #[tauri::command]
-fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<String>) -> Result<(), String> {
+fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<String>, separate: Option<bool>) -> Result<(), String> {
     let repo = repo_from(path)?;
+    let window = if separate.unwrap_or(false) {
+        awegit_git::EditorWindow::Separate
+    } else {
+        awegit_git::EditorWindow::Project
+    };
     if let Some(tool) = tool.filter(|item| !item.trim().is_empty()) {
-        return awegit_git::launch_editor(&repo, &tool, &file, line).map_err(|error| error.to_string());
+        return awegit_git::launch_editor(&repo, &tool, &file, line, window).map_err(|error| error.to_string());
     }
     let full = repo.join(&file);
     for editor in [r#"cursor -g "{file}:{line}""#, r#"code -g "{file}:{line}""#] {
-        if awegit_git::launch_editor(&repo, editor, &file, line).is_ok() {
+        if awegit_git::launch_editor(&repo, editor, &file, line, window).is_ok() {
             return Ok(());
         }
     }

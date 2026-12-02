@@ -794,6 +794,18 @@ async function fillSurface(shell: ShellState, id: string) {
     }
     return;
   }
+  if (id === "editor-menu") {
+    shell.settings = { ...shell.settings, editorTools: editorFixtures() };
+    await showChange(shell, "src/staged.ts", "staged");
+    const file = shell.shownStaged.find((item) => item.path === "src/staged.ts") ?? shell.shownStaged[0];
+    if (file) {
+      const items = shell.fileMenu(file, "staged");
+      const editor = items.find((item) => item.label === shell.tr("menu.openInEditor"));
+      shell.menu = { x: 220, y: 120, items };
+      shell.submenu = { x: 520, y: 250, items: editor?.children ?? [] };
+    }
+    return;
+  }
   if (id === "appearance-menu") {
     shell.menu = { x: 72, y: 96, items: shell.appearanceItems() };
     return;

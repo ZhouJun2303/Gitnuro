@@ -623,6 +623,7 @@ export const en: Messages = {
     configureTools: "Configure external tools…",
     openInEditor: "Open in text editor",
     openInEditorAtLine: "Open in text editor at line {line}",
+    openInEditorSeparate: "{name} (separate window)",
     noEditorTools: "No text editors configured",
     autoEditor: "Pick an editor automatically",
     configureEditors: "Configure text editors…",

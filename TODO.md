@@ -6,7 +6,7 @@
 
 ## 最近完成
 
-- [x] 在 Cursor 中打开文件时带上所在项目目录并定位到文件和行：项目已在 Cursor 打开时复用该窗口，未打开时打开项目窗口，不再另开只含单个文件的临时配置窗口。修复见本条所在提交 `fix: 在 Cursor 中按项目打开文件并复用窗口`。回归见 `cursor_file_open_targets_the_project_window`。
+- [x] 在 Cursor 中打开文件时带上所在项目目录并定位到文件和行：项目已在 Cursor 打开时复用该窗口，未打开时打开项目窗口。右键菜单另提供「独立窗口」选项，沿用临时编辑器配置另开窗口。修复见提交 `fix: 在 Cursor 中按项目打开文件并复用窗口` 和 `feat: 为 Cursor 提供两种打开方式`。回归见 `cursor_file_open_targets_the_project_window` 和 `cursor_file_open_can_use_a_separate_window`。
 
 - [x] 历史页的侧栏、提交列表和提交详情各加一个最大化按钮，再次点击或 `Ctrl+M` 恢复；提交详情记住上次选择的「提交 / 变更 / 文件树」页签，重新打开程序后保持；外观菜单新增「重置布局」，一键恢复各面板默认大小。实现见本条所在提交 `feat: 支持区域最大化、布局重置和记住详情页签`。回归见 `e2e/pane-layout.spec.ts`，以及 `e2e/scenes.spec.ts`、`e2e/theme-panels.spec.ts` 中的 `pane-max-*`、`commit-tab-sticky`、`appearance-menu` 场景，覆盖三套主题。
 

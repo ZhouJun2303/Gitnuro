@@ -624,6 +624,7 @@ export const zh: Messages = {
     configureTools: "配置外部工具…",
     openInEditor: "在文本编辑工具中打开",
     openInEditorAtLine: "在文本编辑工具中打开（第 {line} 行）",
+    openInEditorSeparate: "{name}（独立窗口）",
     noEditorTools: "还没有配置文本编辑工具",
     autoEditor: "自动选择编辑器",
     configureEditors: "配置文本编辑工具…",
