@@ -657,6 +657,7 @@ export const zh: Messages = {
     prevHunk: "上一块",
     nextHunk: "下一块",
     copyPatch: "复制为补丁",
+    copyChangeInfo: "复制修改信息",
     importPatch: "导入补丁…",
     exportPatch: "导出补丁…",
     editRefspecs: "编辑 refspec…",

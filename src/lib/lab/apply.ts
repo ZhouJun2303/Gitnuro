@@ -241,6 +241,12 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings = { ...shell.settings, showEntireFile: true };
     return showChange(shell, "README.md", "unstaged");
   }
+  if (id === "diff-line-menu") {
+    await showChange(shell, "README.md", "unstaged");
+    const header = shell.diffLines.findIndex((line) => line.kind === "hunk");
+    shell.menu = { x: 320, y: 150, items: shell.diffLineMenu(Math.max(header, 0)) };
+    return;
+  }
   if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
   if (id.startsWith("pane-max-")) {
     await showHistory(shell);

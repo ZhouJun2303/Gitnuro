@@ -656,6 +656,7 @@ export const en: Messages = {
     prevHunk: "Previous hunk",
     nextHunk: "Next hunk",
     copyPatch: "Copy as patch",
+    copyChangeInfo: "Copy change info",
     importPatch: "Import patch…",
     exportPatch: "Export patch…",
     editRefspecs: "Edit refspecs…",

@@ -553,6 +553,7 @@ export type Messages = {
     prevHunk: string;
     nextHunk: string;
     copyPatch: string;
+    copyChangeInfo: string;
     importPatch: string;
     exportPatch: string;
     editRefspecs: string;
