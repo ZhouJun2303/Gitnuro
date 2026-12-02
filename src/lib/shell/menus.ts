@@ -305,8 +305,14 @@ export function windowItems(shell: ShellState) {
     ];
   }
 
+function openPage(shell: ShellState, url: string) {
+  if (shell.inApp()) void openUrl(url).catch((error) => (shell.actionError = shell.message(error)));
+  else window.open(url, "_blank", "noopener");
+}
+
 export function helpItems(shell: ShellState) {
     return [
+      { label: shell.tr("chrome.discussions"), run: () => openPage(shell, "https://github.com/ZhouJun2303/Gitnuro/discussions") },
       { label: shell.tr("chrome.about"), run: () => (shell.dialog = "about") },
       { label: shell.tr("chrome.checkUpdate"), run: () => shell.openUpdatePanel(true) },
       { label: shell.tr("chrome.performance"), shortcut: shortcutLabel("performance"), run: () => window.dispatchEvent(new CustomEvent("awegit-perf")) },

@@ -152,6 +152,7 @@ export const en: Messages = {
     preferences: "Preferences",
     switchLanguage: "Switch language",
     about: "About",
+    discussions: "Discussions",
     performance: "Performance",
     quickLaunch: "Search or run a command",
     launch: "Quick Launch",

@@ -153,6 +153,7 @@ export const zh: Messages = {
     preferences: "偏好设置",
     switchLanguage: "切换语言",
     about: "关于",
+    discussions: "社区讨论",
     performance: "性能",
     quickLaunch: "搜索或执行命令",
     launch: "快速启动",

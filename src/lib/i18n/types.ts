@@ -60,6 +60,7 @@ export type Messages = {
     preferences: string;
     switchLanguage: string;
     about: string;
+    discussions: string;
     performance: string;
     quickLaunch: string;
     launch: string;
