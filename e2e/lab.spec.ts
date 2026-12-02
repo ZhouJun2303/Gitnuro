@@ -1287,6 +1287,29 @@ test("switching repositories clears the previous commit detail", async ({ page }
   expect(layout.even).not.toBe("");
 });
 
+test("switching back to a repository reloads its selected commit file", async ({ page }) => {
+  const layout = (await lab("lab_layout")) as { full: string; even: string };
+  await pinLabSettings(page, { tabLabels: [] });
+  await openLabScene(page, "history", ".commit-row", { locale: "en" });
+  await page.locator(".commit-row").nth(1).click();
+  await page.locator('.detail-tabs [data-tab="changes"]').click();
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible({ timeout: 30_000 });
+
+  await page.locator(".tab-add").click();
+  await page.locator(".repo-row").and(page.getByTitle(layout.even, { exact: true })).first().click();
+  await expect(page.locator(".chrome-side .tab.active")).toContainText("even", { timeout: 30_000 });
+  await expect(page.locator(".detail .empty")).toContainText(/Select a file|选择/, { timeout: 20_000 });
+  await expect(page.locator(".history .commit-row").first()).toBeVisible({ timeout: 20_000 });
+
+  await page.locator(".tab-add").click();
+  await page.locator(".repo-row").and(page.getByTitle(layout.full, { exact: true })).first().click();
+  const fullTab = page.locator(".chrome-tabs .tab").filter({ has: page.locator(".tab-name", { hasText: /^full$/ }) });
+  await expect(fullTab).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator(".detail-tabs [data-tab=\"changes\"]")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".detail-pane .diff-empty")).toHaveCount(0);
+});
+
 test("interactive rebase from HEAD explains there is nothing newer", async ({ page }) => {
   await openLabScene(page, "history", ".commit-row", { locale: "en" });
   await page.locator(".commit-row").first().click({ button: "right" });

@@ -6367,7 +6367,17 @@ export class ShellState {
     if (!stayingOnRepo) {
       this.watchQueued = null; this.watchRevision = 0; this.watchPaths = null;
       const cached = this.repositoryViews.get(this.jobKey(path));
-      if (cached) { Object.assign(this, cached); this.mode = "live"; }
+      let restored: { file: string | null } | null = null;
+      if (cached) {
+        Object.assign(this, cached);
+        this.mode = "live";
+        // Patch cache and file trees belong to the repository that is open. A saved
+        // view only keeps the selection, so drop the previous repository's copies
+        // and read the selected commit's file again.
+        restored = { file: this.historyFile };
+        this.resetCommitView();
+        this.historyFile = restored.file;
+      }
       else {
         this.worktreeHistory = null;
         this.snapshot = null; this.refs = null; this.commitsLive = []; this.mode = "loading";
@@ -6397,6 +6407,10 @@ export class ShellState {
       this.commitType = isCommitType(draftType) ? draftType : this.preferredCommitType();
       this.restoreHistoryFilter(path);
       this.normalizeSummary();
+      if (restored && this.selectedCommit) {
+        if (this.historyTab === "tree") void this.openHistoryTab("tree");
+        else if (restored.file) void this.ensurePatch(restored.file);
+      }
     }
     if (file) this.historyFilter = file;
     let historyRead: Promise<void> | undefined;
