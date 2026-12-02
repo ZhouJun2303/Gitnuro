@@ -460,11 +460,12 @@ export function copyPatch(shell: ShellState, indexes?: number[]) {
     if (text) shell.copyText(text);
   }
 
-/** File, line range and the whole hunk around `index`, ready to paste into an AI prompt. */
-export function changeInfoText(shell: ShellState, index: number) {
+type ChangeHunk = { file: string; first: number; last: number; start: number; end: number };
+
+function changeHunkAt(shell: ShellState, index: number): ChangeHunk | null {
     const lines = shell.diffLines;
     const file = shell.selectedPath;
-    if (!file || index < 0 || index >= lines.length) return "";
+    if (!file || index < 0 || index >= lines.length) return null;
     let start = -1;
     for (let cursor = index; cursor >= 0; cursor -= 1) {
       const kind = lines[cursor]?.kind;
@@ -474,9 +475,9 @@ export function changeInfoText(shell: ShellState, index: number) {
       }
       if (kind === "meta") break;
     }
-    if (start < 0) return "";
+    if (start < 0) return null;
     const match = (lines[start]?.text ?? "").match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
-    if (!match) return "";
+    if (!match) return null;
     const oldStart = Number(match[1]);
     const oldCount = match[2] == null ? 1 : Number(match[2]);
     const newStart = Number(match[3]);
@@ -490,9 +491,25 @@ export function changeInfoText(shell: ShellState, index: number) {
         break;
       }
     }
-    const body = lines.slice(start, end).map((line) => line.text).join("\n");
-    if (!body) return "";
-    return `${file}:${first === last ? String(first) : `${first}-${last}`}\n${body}`;
+    return { file, first, last, start, end };
+  }
+
+function changeLocation(hunk: ChangeHunk) {
+    return `${hunk.file}:${hunk.first === hunk.last ? String(hunk.first) : `${hunk.first}-${hunk.last}`}`;
+  }
+
+/** File and line range of the hunk around `index`, for an AI prompt. */
+export function changeInfoText(shell: ShellState, index: number) {
+    const hunk = changeHunkAt(shell, index);
+    return hunk ? changeLocation(hunk) : "";
+  }
+
+/** Location plus the hunk content around `index`, for an AI prompt. */
+export function changeDetailsText(shell: ShellState, index: number) {
+    const hunk = changeHunkAt(shell, index);
+    if (!hunk) return "";
+    const body = shell.diffLines.slice(hunk.start, hunk.end).map((line) => line.text).join("\n");
+    return body ? `${changeLocation(hunk)}\n${body}` : "";
   }
 
 export function groupLabel(shell: ShellState, folder: string) {

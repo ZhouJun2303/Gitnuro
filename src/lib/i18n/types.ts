@@ -554,6 +554,7 @@ export type Messages = {
     nextHunk: string;
     copyPatch: string;
     copyChangeInfo: string;
+    copyChangeDetails: string;
     importPatch: string;
     exportPatch: string;
     editRefspecs: string;

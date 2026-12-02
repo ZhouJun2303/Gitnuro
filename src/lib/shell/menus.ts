@@ -21,7 +21,7 @@ import {
   } from "../status";
 import type { Mode, Side, Row, Dialog, MergePiece, RepoFacts, MenuItem, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, RepoJob, PrefTab, LaunchItem, Place, SearchKey } from "./types";
 import type { ShellState } from "./state.svelte";
-import { launchExternal } from "./diff.svelte";
+import { changeDetailsText, changeInfoText, launchExternal } from "./diff.svelte";
 import { previewCherrySelection } from "./cherrySelection";
 import { loadMoreHistory } from "./history.svelte";
 import { openFile, openInEditor } from "./dialogs.svelte";
@@ -439,10 +439,12 @@ export function diffLineMenu(shell: ShellState, clicked: number) {
     const historyLine = shell.diffLines[clicked];
     const historyOk = !!historyLine && (historyLine.kind === "add" || historyLine.kind === "delete" || historyLine.kind === "context") && shell.lineText(historyLine).trim().length > 0;
     const hunkCount = shell.diffLines.reduce((count, line) => count + (line.kind === "hunk" ? 1 : 0), 0);
-    const changeInfo = shell.changeInfoText(clicked);
+    const changeInfo = changeInfoText(shell, clicked);
+    const changeDetails = changeDetailsText(shell, clicked);
     items.push(
       { label: shell.tr("menu.copyPatch"), disabled: indexes.length === 0, run: () => shell.copyPatch(indexes) },
       { label: shell.tr("menu.copyChangeInfo"), disabled: !changeInfo, run: () => shell.copyText(changeInfo) },
+      { label: shell.tr("menu.copyChangeDetails"), disabled: !changeDetails, run: () => shell.copyText(changeDetails) },
       { label: shell.tr("menu.openInEditorAtLine", { line: String(shell.editorLineNo(clicked)) }), disabled: !shell.selectedPath, children: shell.selectedPath ? editorItems(shell, shell.selectedPath, shell.editorLineNo(clicked)) : [] },
       { label: shell.tr("menu.lineHistory"), disabled: !historyOk || !shell.selectedPath, run: () => void shell.showLineHistory(historyLine) },
       { label: shell.tr("menu.popBlame"), disabled: !shell.selectedPath, run: () => void invoke("open_window", { view: "blame", repo: shell.repoPath(), file: shell.selectedPath }) },
