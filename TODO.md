@@ -8,7 +8,7 @@
 
 ## 最近完成
 
-- [x] 帮助菜单新增「反馈」：先查看 GitHub Issues，确认没有重复后再新建；「一键反馈」用当前版本、系统、Git 和本次会话的卡顿统计预填新 Issue，也可以复制诊断信息一并粘贴。实现见本条所在提交。回归见 `e2e/lab.spec.ts` 的 `feedback dialog opens the issue list and a prefilled report` 和三套主题的 `theme panel feedback`。
+- [x] 帮助菜单新增「反馈」：先查看 GitHub Issues，确认没有重复后再新建；「一键反馈」自动填入版本、系统、Git、本次会话的卡顿统计，以及最近的慢命令和告警日志，并按预填 URL 的长度上限删减，完整日志路径写在正文里；「复制诊断信息」保留用于整份日志。实现见本条所在提交。回归见 `e2e/lab.spec.ts` 的 `feedback dialog opens the issue list and a prefilled report` 和三套主题的 `theme panel feedback`。
 
 - [x] 暂存文件超过 40 个或路径总长超过 4000 字节时，提交大小统计会给 `git ls-files` 传 `--pathspec-from-file`，但该命令不支持这个选项，每次暂存都会失败。改为按参数长度分批传入路径。错误日志写入超出 localStorage 配额时不再抛出未处理异常，按 200/50/10/1 条逐级回退。修复见本条所在提交。回归见 `staged_sizes_cover_selections_past_the_command_line_batch`。
 

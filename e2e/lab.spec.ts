@@ -1253,6 +1253,11 @@ test("feedback dialog opens the issue list and a prefilled report", async ({ pag
   expect(report).toContain("### Environment");
   expect(report).toContain("### Steps to reproduce");
   expect(report).toMatch(/System: \w+ \w+/);
+  expect(report).toContain("### Diagnostics");
+  expect(report).toContain("---- issue log ----");
+  expect(report).toContain("Log: ");
+  expect(report).not.toContain("Copy diagnostics, then paste");
+  expect((opened[1] ?? "").length).toBeLessThanOrEqual(1800);
 });
 
 test("a coded error keeps the translated sentence and the detail", async ({ page }) => {
