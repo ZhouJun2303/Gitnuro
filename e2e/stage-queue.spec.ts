@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { pinLabSettings } from "./helpers";
@@ -260,6 +260,50 @@ for (const theme of ["apple", "light", "dark"]) test(`selecting a pending file i
   await expect(page.locator("section.diff .diff-head > span")).toHaveText(a);
   await expect(page.locator("section.diff .diff-body")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a single-file stage failure offers stale lock removal and retry", async ({ page }) => {
+  test.setTimeout(60_000);
+  const errors = await open(page, "dark", "list");
+  const lock = resolve(repo, ".git/index.lock");
+  writeFileSync(lock, "");
+  const earlier = new Date(Date.now() - 3600_000);
+  utimesSync(lock, earlier, earlier);
+  try {
+    await row(page, "list", "unstaged", a).dblclick();
+    const confirm = page.locator('[data-layer="confirm"]');
+    await expect(confirm).toContainText("移除残留的 index.lock 并重试？");
+    await expect(confirm).toContainText("锁文件已存在");
+    expect(git("diff", "--cached", "--name-only")).toBe("");
+    await confirm.getByRole("button", { name: "移除并重试", exact: true }).click();
+    await expect(row(page, "list", "staged", a)).toBeVisible();
+    await idle(page);
+    expect(git("diff", "--cached", "--name-only").trim().split("\n")).toEqual([a]);
+    expect(errors).toEqual([]);
+  } finally { rmSync(lock, { force: true }); }
+});
+
+test("a fresh index.lock still offers an independent removal", async ({ page }) => {
+  test.setTimeout(60_000);
+  const errors = await open(page, "apple", "list");
+  const lock = resolve(repo, ".git/index.lock");
+  writeFileSync(lock, "");
+  try {
+    await row(page, "list", "unstaged", a).dblclick();
+    const floor = page.locator('.identity-floor[data-layer="error"]');
+    await expect(floor).toContainText("index.lock");
+    const remove = floor.getByRole("button", { name: "移除锁文件", exact: true });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    const confirm = page.locator('[data-layer="confirm"]');
+    await expect(confirm).toContainText("移除 index.lock？");
+    await expect(confirm).toContainText(".git/index.lock");
+    await confirm.getByRole("button", { name: "移除", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(() => existsSync(lock)).toBe(false);
+    await expect(floor).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { rmSync(lock, { force: true }); }
 });
 
 test("batch stage failures preserve stale lock removal and retry", async ({ page }) => {

@@ -618,7 +618,7 @@ pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
         "save_remote_account" => value(super::save_remote_account(path()?, arg(args, "remote")?, arg(args, "accountId")?)),
         "approve_credential" => value(super::approve_credential(path()?, arg(args, "protocol")?, arg(args, "host")?, arg(args, "username")?, arg(args, "password")?)),
         "remove_index_lock" => value(super::remove_index_lock(path()?)),
-        "remove_stale_lock" => value(super::remove_stale_lock(path()?, arg(args, "lock")?)),
+        "remove_stale_lock" => value(super::remove_stale_lock(path()?, arg(args, "lock")?, arg(args, "allowActive")?)),
         _ => Err(format!("Unknown task command: {command}")),
     };
     if let (Some(id), Ok(report)) = (current_id(), &result) {

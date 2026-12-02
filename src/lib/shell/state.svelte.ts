@@ -2129,6 +2129,7 @@ export class ShellState {
       const accessReport = fileAccessReport(this.actionError);
       const actions: StatusNoticeAction[] = [];
       if (this.stashRetry) actions.push({ id: "stash", label: this.tr("chrome.stashAndRetry"), disabled: this.writeBlocked });
+      if (/index\.lock/i.test(this.actionError)) actions.push({ id: "removeLock", label: this.tr("chrome.removeIndexLock"), disabled: this.writeBlocked });
       actions.push({ id: "close", label: this.tr("chrome.close") });
       items.push({
         id: "error",
@@ -2187,9 +2188,11 @@ export class ShellState {
         : notice.id === "progress"
           ? "continue"
           : notice.id === "error"
-            ? this.stashRetry
-              ? "stash"
-              : "close"
+            ? notice.actions.some((item) => item.id === "removeLock")
+              ? "removeLock"
+              : this.stashRetry
+                ? "stash"
+                : "close"
             : notice.actions[0]?.id;
     if (!prefer) return null;
     return notice.actions.find((item) => item.id === prefer) ?? notice.actions[0] ?? null;
@@ -4243,6 +4246,7 @@ export class ShellState {
     if (id === "error") {
       if (action === "close") this.closeError();
       else if (action === "stash") void this.stashAndRetry();
+      else if (action === "removeLock") void this.removeIndexLockFromError();
       return;
     }
     if (id === "clone-done" && action === "open") {
@@ -4556,6 +4560,46 @@ export class ShellState {
       return;
     }
     await retry();
+  }
+
+
+  /** Name the lock a failed action hit, even when it is too recent for the automatic prompt. */
+  async removeIndexLockFromError() {
+    const path = this.repoPath();
+    const error = this.actionError;
+    if (!path || !error) return;
+    let lock: { path: string; ageSecs: number } | null;
+    try {
+      lock = await invoke<{ path: string; ageSecs: number } | null>("stale_index_lock", { path, error, allowActive: true });
+    } catch (cause) {
+      this.actionError = this.message(cause);
+      return;
+    }
+    if (!lock) {
+      this.actionError = this.tr("dialog.noIndexLock");
+      return;
+    }
+    const found = lock;
+    this.actionError = null;
+    this.stashRetry = null;
+    this.ask(this.tr("dialog.indexLockRemove"), this.tr("dialog.indexLockRemoveBody"),
+      () => void this.removeIndexLock(path, found.path), [], {
+        subject: found.path,
+        detail: this.tr("dialog.staleLockAge", { seconds: String(found.ageSecs) }),
+        danger: true,
+        confirmLabel: this.tr("dialog.removeLock"),
+      });
+  }
+
+  /** Remove a lock the user named, independent of the write that failed. */
+  async removeIndexLock(path: string, lock: string) {
+    try {
+      await invoke("remove_stale_lock", { path, lock, allowActive: true });
+    } catch (error) {
+      this.actionError = this.message(error);
+      return;
+    }
+    await this.refresh("status", true);
   }
 
 

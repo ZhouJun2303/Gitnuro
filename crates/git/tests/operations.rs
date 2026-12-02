@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use awegit_git::{
     blob_view, commit, commit_log, commits_from, conflict_sides, conflict_view, discard_lines, file_diff,
-    file_diff_with, file_preview, in_progress, launch_merge_tool, merge_preview, perform,
-    remove_stale_index_lock, repository_refs, search_commits, search_log, stage_all, stage_hunk,
+    file_diff_with, file_preview, in_progress, index_lock_for_error, launch_merge_tool, merge_preview, perform,
+    remove_index_lock_at, remove_stale_index_lock, repository_refs, search_commits, search_log, stage_all, stage_hunk,
     stage_line, stage_lines, stage_paths, stale_index_lock, stale_index_lock_for_error, status, stop_process_tree, unstage_paths, ChangeKind,
     CommitRequest, InProgress, LineEdit, Mutation, RebaseStep, ResetMode,
 };
@@ -3546,6 +3546,49 @@ fn stale_submodule_index_lock_is_offered_from_git_error() {
     let stale = stale_index_lock_for_error(&repo.path, &error).expect("the submodule lock is stale");
     assert!(stale.path.ends_with(".git/modules/Packages/HlwdFramework/index.lock"), "{}", stale.path);
     remove_stale_index_lock(&repo.path, &stale.path).unwrap();
+    assert!(!lock.exists());
+}
+
+#[test]
+fn fresh_index_lock_is_removed_only_on_request() {
+    let repo = repo();
+    commit_file(&repo, "a.txt", "base\n", "base");
+    let lock = repo.path.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let error = format!(
+        "fatal: Unable to create '{}': File exists\nAnother git process seems to be running in this repository, or the lock file may be stale",
+        lock.display().to_string().replace('\\', "/")
+    );
+    assert!(
+        stale_index_lock_for_error(&repo.path, &error).is_none(),
+        "the automatic prompt waits for a stale lock"
+    );
+    let found = index_lock_for_error(&repo.path, &error).expect("the named lock is available for manual removal");
+    assert!(found.age_secs < 10, "age: {}", found.age_secs);
+    assert!(remove_stale_index_lock(&repo.path, &found.path).is_err());
+    assert!(lock.exists(), "the automatic path must not remove a fresh lock");
+    remove_index_lock_at(&repo.path, &found.path).unwrap();
+    assert!(!lock.exists());
+    assert!(remove_index_lock_at(&repo.path, &found.path).is_err());
+}
+
+#[test]
+fn fresh_submodule_lock_is_named_from_the_git_error() {
+    let repo = repo();
+    let lock = repo
+        .path
+        .join(".git/modules/Packages/Hlwd-Framework/index.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "").unwrap();
+    let error = format!(
+        "fatal: Unable to create '{}': File exists\nAnother git process seems to be running in this repository, or the lock file may be stale",
+        lock.display().to_string().replace('\\', "/")
+    );
+
+    assert!(stale_index_lock_for_error(&repo.path, &error).is_none());
+    let found = index_lock_for_error(&repo.path, &error).expect("the submodule lock is named");
+    assert!(found.path.ends_with(".git/modules/Packages/Hlwd-Framework/index.lock"), "{}", found.path);
+    remove_index_lock_at(&repo.path, &found.path).unwrap();
     assert!(!lock.exists());
 }
 

@@ -408,6 +408,7 @@ export type Messages = {
     mergeRoute: string;
     stageConflictBinary: string;
     stashAndRetry: string;
+    removeIndexLock: string;
     stashBlockedMessage: string;
     stashBlockedMessageFor: string;
     bisect: string;
@@ -687,6 +688,10 @@ export type Messages = {
     hardResetBody: string;
     staleIndexLock: string;
     staleIndexLockBody: string;
+    indexLockRemove: string;
+    indexLockRemoveBody: string;
+    noIndexLock: string;
+    removeLock: string;
     staleLockBlocked: string;
     staleLockBlockedBody: string;
     staleLockAge: string;

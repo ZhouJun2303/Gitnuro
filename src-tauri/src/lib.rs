@@ -2520,23 +2520,34 @@ fn remove_index_lock(path: Option<String>) -> Result<bool, String> {
 }
 
 /// Remove the `index.lock` a killed Git command left, after the user confirmed.
-/// This also accepts locks in a submodule's shared git directory. The git crate
-/// re-checks its age so a lock a new command just took is kept.
+/// This also accepts locks in a submodule's shared git directory. Unless the
+/// user overrides the age check for a lock they can see, the git crate keeps a
+/// lock a new command just took.
 #[tauri::command]
-fn remove_stale_lock(path: Option<String>, lock: String) -> Result<(), String> {
+fn remove_stale_lock(path: Option<String>, lock: String, allow_active: Option<bool>) -> Result<(), String> {
     let repo = repo_from(path)?;
     let _turn = repo_turn(&repo);
-    awegit_git::remove_stale_index_lock(&repo, &lock).map_err(|error| error.to_string())
+    if allow_active.unwrap_or(false) {
+        awegit_git::remove_index_lock_at(&repo, &lock)
+    } else {
+        awegit_git::remove_stale_index_lock(&repo, &lock)
+    }
+    .map_err(|error| error.to_string())
 }
 
-/// Look up an index lock named by a failed commit.
+/// Look up an index lock named by a failed write. Manual removal also names a
+/// lock that is too recent for the automatic stale-lock prompt.
 #[tauri::command]
-fn stale_index_lock(path: Option<String>, error: String) -> Result<Option<awegit_git::StaleIndexLock>, String> {
+fn stale_index_lock(path: Option<String>, error: String, allow_active: Option<bool>) -> Result<Option<awegit_git::StaleIndexLock>, String> {
     let repo = repo_from(path)?;
     if !error.to_ascii_lowercase().contains("index.lock") {
         return Ok(None);
     }
-    Ok(awegit_git::stale_index_lock_for_error(&repo, &error))
+    Ok(if allow_active.unwrap_or(false) {
+        awegit_git::index_lock_for_error(&repo, &error)
+    } else {
+        awegit_git::stale_index_lock_for_error(&repo, &error)
+    })
 }
 
 /// Stop history/diff/blame reads without touching a queued write.
