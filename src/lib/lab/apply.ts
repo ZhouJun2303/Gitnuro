@@ -2,6 +2,7 @@ import { invoke } from "../perf";
 import { acceptTask } from "../tasks";
 import { recentWorkspaceId, type CommandRecord, type ToolRecord } from "../status";
 import type { ShellState } from "../shell/state.svelte";
+import type { PaneId } from "../shell/types";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
@@ -241,6 +242,18 @@ async function fillSurface(shell: ShellState, id: string) {
     return showChange(shell, "README.md", "unstaged");
   }
   if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
+  if (id.startsWith("pane-max-")) {
+    await showHistory(shell);
+    shell.toggleMaximizedPane(id.slice("pane-max-".length) as PaneId);
+    return;
+  }
+  if (id === "commit-tab-sticky") {
+    await showHistory(shell);
+    await shell.openHistoryTab("changes");
+    const second = shell.commitsLive[1];
+    if (second) await shell.selectCommit(second.id);
+    return;
+  }
   if (id === "history-graph") {
     const merge = await showCommitBySummary(shell, "merge graph");
     if (merge) shell.scrollToCommit(merge.id);
@@ -773,6 +786,10 @@ async function fillSurface(shell: ShellState, id: string) {
       shell.menu = { x: 220, y: 120, items };
       shell.submenu = { x: 520, y: 250, items: external?.children ?? [] };
     }
+    return;
+  }
+  if (id === "appearance-menu") {
+    shell.menu = { x: 72, y: 96, items: shell.appearanceItems() };
     return;
   }
   if (id === "menu") {

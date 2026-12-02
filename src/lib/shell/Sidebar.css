@@ -309,6 +309,13 @@
     font-weight: 600;
   }
 
+.side-brand-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+
 .side-wordmark {
     display: inline-flex;
     align-items: center;

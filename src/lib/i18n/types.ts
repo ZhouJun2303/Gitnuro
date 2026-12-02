@@ -451,6 +451,8 @@ export type Messages = {
     resizeComposer: string;
     resizeTree: string;
     resizeDetail: string;
+    maximizePane: string;
+    restorePane: string;
   };
   menu: {
     checkout: string;
@@ -773,6 +775,7 @@ export type Messages = {
     themeCodeHint: string;
     themeAppleHint: string;
     themeLightHint: string;
+    resetLayout: string;
     url: string;
     folderName: string;
     cloneInto: string;

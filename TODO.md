@@ -6,6 +6,8 @@
 
 ## 最近完成
 
+- [x] 历史页的侧栏、提交列表和提交详情各加一个最大化按钮，再次点击或 `Ctrl+M` 恢复；提交详情记住上次选择的「提交 / 变更 / 文件树」页签，重新打开程序后保持；外观菜单新增「重置布局」，一键恢复各面板默认大小。实现见本条所在提交 `feat: 支持区域最大化、布局重置和记住详情页签`。回归见 `e2e/pane-layout.spec.ts`，以及 `e2e/scenes.spec.ts`、`e2e/theme-panels.spec.ts` 中的 `pane-max-*`、`commit-tab-sticky`、`appearance-menu` 场景，覆盖三套主题。
+
 - [x] 提交详情「变更」页签的 diff 在滚动后只渲染到初始视口附近的行，新增长文件的下半部分显示为空白。修复见本条所在提交 `fix: 修复提交变更页 diff 滚动后不再渲染后续行`。回归见 `e2e/lab.spec.ts` 的 `commit changes diff renders every row while scrolling` 和 `e2e/theme-panels.spec.ts` 的 `theme panel commit changes`，覆盖三套主题。
 
 - [x] 变更、提交详情和文件历史中的 Excel 和 OpenDocument 表格改为按单元格比较，并排标出新增、删除和修改的单元格；支持工作表切换、上一处 / 下一处变更、单元格详情、文件视图和大表格按需渲染。实现见本条所在提交 `feat: 支持 Excel 表格差异预览`。回归见 `excel_diff_pairs_rows_around_an_inserted_column`、`excel_diff_reads_index_and_worktree_sides`、`excel_diff_reports_inserted_and_deleted_sheets` 及 `e2e/excel-diff.spec.ts`，覆盖三套主题。

@@ -64,6 +64,7 @@ export const zh: Messages = {
     discard: "丢弃修改", explorer: "在文件管理器中显示", terminal: "打开终端",
     filterBranch: "当前 / 所有分支", reopen: "重新打开关闭的标签", pastePatch: "粘贴补丁",
     selectAll: "全选 / 取消全选", performance: "性能面板", copy: "复制所选内容 / 路径",
+    maximize: "最大化 / 恢复区域",
   },
   flow: {
     "revert-staged": "revert 将反向改动保留在暂存区，稍后手动提交，原提交仍在历史中。",
@@ -554,6 +555,8 @@ export const zh: Messages = {
     resizeComposer: "调整提交区高度",
     resizeTree: "调整文件树宽度",
     resizeDetail: "调整提交详情高度",
+    maximizePane: "最大化此区域",
+    restorePane: "恢复布局",
   },
   menu: {
     checkout: "检出",
@@ -895,6 +898,7 @@ export const zh: Messages = {
     themeCodeHint: "中性黑灰 · 紧凑平面 · 清晰边界",
     themeAppleHint: "通透玻璃 · 悬浮控件 · 柔和高光",
     themeLightHint: "原始白色 · 实色面板 · 经典布局",
+    resetLayout: "重置布局",
     url: "地址",
     folderName: "文件夹名",
     cloneInto: "将克隆到 {path}",

@@ -28,6 +28,8 @@
     font-size: var(--detail-body-font-size, inherit);
   }
 
+.detail.maximized { flex: 1; }
+
 .detail-tabs {
     display: flex;
     gap: 18px;

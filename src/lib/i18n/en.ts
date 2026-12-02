@@ -64,6 +64,7 @@ export const en: Messages = {
     discard: "Discard changes", explorer: "Show in file manager", terminal: "Open terminal",
     filterBranch: "Current / all branches", reopen: "Reopen closed tab", pastePatch: "Paste patch",
     selectAll: "Select all / clear selection", performance: "Performance panel", copy: "Copy selection / paths",
+    maximize: "Maximize / restore pane",
   },
   flow: {
     "revert-staged": "Revert leaves the inverse changes staged for a later commit and keeps the original history.",
@@ -553,6 +554,8 @@ export const en: Messages = {
     resizeComposer: "Resize commit area",
     resizeTree: "Resize file tree",
     resizeDetail: "Resize commit details",
+    maximizePane: "Maximize this pane",
+    restorePane: "Restore layout",
   },
   menu: {
     checkout: "Checkout",
@@ -894,6 +897,7 @@ Do the merge in that working directory. Follow these rules:
     themeCodeHint: "Neutral graphite · Compact · Flat panels",
     themeAppleHint: "Translucent glass · Floating controls · Soft highlights",
     themeLightHint: "Original white · Solid panels · Classic layout",
+    resetLayout: "Reset layout",
     url: "URL",
     folderName: "Folder name",
     cloneInto: "Will clone into {path}",

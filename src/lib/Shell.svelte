@@ -59,6 +59,20 @@
   let submenuAnchor: HTMLElement | null = null;
   const focusTraps: HTMLElement[] = [];
 
+  function trackPane(event: Event) {
+    const node = event.target instanceof Element ? event.target : null;
+    if (!node) return;
+    if (node.closest(".sidebar")) shell.markActivePane("sidebar");
+    else if (node.closest(".history-stage .detail")) shell.markActivePane("detail");
+    else if (node.closest(".history-stage, .changes-column, .right-stage")) shell.markActivePane("history");
+  }
+
+  $effect(() => {
+    if (shell.section !== "history" && (shell.maximizedPane === "history" || shell.maximizedPane === "detail")) {
+      shell.maximizedPane = null;
+    }
+  });
+
   $effect(() => {
     if (!shell.dialog && !shell.textMerge) return;
     // Close other layers when a dialog opens, but do not track them: a menu
@@ -941,6 +955,8 @@
 
 <PerfPanel />
 
+<svelte:window onpointerdown={trackPane} onfocusin={trackPane} />
+
 <div class="shell" class:vertical-tabs={shell.settings.verticalTabs} class:diff-wrap={shell.settings.diffWordWrap} style:--diff-font="{shell.effectiveDiffFontSize}px" style:--guide="{shell.settings.pageGuide || 72}" data-lab-scene={shell.labSceneId || undefined} data-lab-error={shell.labPage && !shell.labSceneId && shell.loadError ? shell.loadError : undefined}>
   {#if shell.standalone === "merge"}
     <MergePanel />
@@ -955,10 +971,12 @@
     <Welcome />
   {:else}
   <div class="body">
+    {#if shell.maximizedPane !== "history" && shell.maximizedPane !== "detail"}
     {#if !shell.sidebarCollapsed}
     <Sidebar />
     {/if}
 
+    {#if !shell.maximizedPane}
     <SplitHandle
       direction="vertical"
       bind:size={shell.sidebarWidth}
@@ -970,7 +988,10 @@
       bind:collapsed={shell.sidebarCollapsed}
       onchange={shell.handleLayoutChange.bind(shell)}
     />
+    {/if}
+    {/if}
 
+    {#if shell.maximizedPane !== "sidebar"}
     {#if shell.section === "changes"}
       {#if shell.mode === "loading"}
         <section class="stage" aria-busy="true">
@@ -981,6 +1002,7 @@
       {/if}
     {:else}
       <HistoryView />
+    {/if}
     {/if}
 
     

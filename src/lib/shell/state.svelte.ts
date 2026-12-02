@@ -59,7 +59,7 @@ import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide,
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState } from "./types";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
@@ -1508,9 +1508,6 @@ export class ShellState {
   commitDetail = $state<CommitDetail | null>(null);
 
 
-  historyTab = $state<"commit" | "changes" | "tree">("commit");
-
-
   collapsedDirs = $state<string[]>([]);
 
 
@@ -1579,6 +1576,7 @@ export class ShellState {
     composerHeight?: number;
     historyDetailHeight?: number;
     detailTreeWidth?: number;
+    historyTab?: "commit" | "changes" | "tree";
   } {
     try {
       const raw = typeof localStorage !== "undefined" ? localStorage.getItem(this.LAYOUT_KEY) : null;
@@ -1620,6 +1618,53 @@ export class ShellState {
 
 
   detailTreeWidth = $state<number>(this.initialLayout.detailTreeWidth ?? 280);
+
+
+  historyTab = $state<"commit" | "changes" | "tree">(
+    this.initialLayout.historyTab === "changes" || this.initialLayout.historyTab === "tree"
+      ? this.initialLayout.historyTab
+      : "commit",
+  );
+
+
+  /** The region currently taking the whole body, or null for the normal split. */
+  maximizedPane = $state<PaneId | null>(null);
+
+
+  /** The region the pointer or keyboard last touched; Ctrl+M maximizes it. */
+  activePane: PaneId = "history";
+
+
+  markActivePane(pane: PaneId) {
+    this.activePane = pane;
+  }
+
+
+  toggleMaximizedPane(pane?: PaneId) {
+    // The shortcut only knows the three history panes and the shared sidebar;
+    // in the changes view only the sidebar has a maximize control.
+    if (!pane && this.section !== "history" && this.activePane !== "sidebar") return;
+    const target = pane ?? this.activePane;
+    if (this.maximizedPane === target) {
+      this.maximizedPane = null;
+      return;
+    }
+    if (target === "sidebar") this.sidebarCollapsed = false;
+    this.maximizedPane = target;
+  }
+
+
+  resetLayout() {
+    this.sidebarWidth = 240;
+    this.sidebarCollapsed = false;
+    this.changesWidth = 300;
+    this.unstagedHeight = 280;
+    this.composerHeight = 170;
+    this.historyDetailHeight = 280;
+    this.detailTreeWidth = 280;
+    this.maximizedPane = null;
+    this.handleLayoutChange();
+  }
 
 
 
@@ -6170,7 +6215,6 @@ export class ShellState {
     const rowAt = this.historyItems.findIndex((row) => row.id === id);
     if (rowAt >= 0) this.selectedIndex = rowAt;
     this.blameLines = null;
-    this.historyTab = "commit";
     window.clearTimeout(this.commitNavTimer);
     this.commitNavTimer = window.setTimeout(() => {
       this.commitNavTimer = 0;
@@ -6332,7 +6376,7 @@ export class ShellState {
         this.resetCommitView();
         this.selectedPath = null; this.selectedCommit = null; this.commitDetail = null; this.commitFiles = [];
         this.contentHits = null; this.mergeCollapse = expandedHistory;
-        this.drops = []; this.comparePair = null; this.historyTab = "commit";
+        this.drops = []; this.comparePair = null;
         this.detailQuery = ""; this.searchOpen.detail = false;
         this.sideTop = 0; this.historyTop = 0;
         this.fileTop = 0; this.stagedTop = 0; this.combinedTop = 0;
@@ -8319,6 +8363,11 @@ export class ShellState {
     const launchKeys = this.launchOpen && (action === "up" || action === "down");
     if (overlay && action !== "exit" && !launchKeys) {
       if (action === "launch" && this.launchOpen) this.closeLaunch();
+      return;
+    }
+    if (action === "maximize") {
+      event.preventDefault();
+      if (!event.repeat && !event.isComposing) this.toggleMaximizedPane();
       return;
     }
     const editor = typing(event);

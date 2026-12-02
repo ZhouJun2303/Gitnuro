@@ -5,6 +5,9 @@ export type Mode = "sample" | "loading" | "live" | "error";
 
 export type Side = "staged" | "unstaged";
 
+/** A main-window region that can take over the body: the sidebar, the history list, or the commit detail. */
+export type PaneId = "sidebar" | "history" | "detail";
+
 export type Row = { path: string; letter: string; tone: "added" | "modified" | "deleted" };
 
 export type Dialog =

@@ -693,7 +693,6 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
     const rowAt = shell.historyItems.findIndex((row) => row.id === id);
     if (rowAt >= 0) shell.selectedIndex = rowAt;
     shell.blameLines = null;
-    shell.historyTab = "commit";
     shell.resetCommitView();
     const gen = shell.patchGen;
     const row = shell.commitsLive.find((commit) => commit.id === id);
@@ -754,6 +753,8 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
       if (current()) shell.actionError = shell.message(error);
     }
     });
+    // Keep the tab the user last chose: load its data for the new commit.
+    if (current() && (shell.historyTab === "changes" || shell.historyTab === "tree")) await openHistoryTab(shell, shell.historyTab);
   }
 
 export async function pickCommitFile(shell: ShellState, file: string, select = true) {
@@ -981,6 +982,7 @@ export function linkParts(shell: ShellState, text: string) {
 
 export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes" | "tree") {
     shell.historyTab = tab;
+    shell.saveLayoutState({ historyTab: tab });
     if (!shell.selectedCommit) return;
     if (tab === "changes" && shell.historyFile) shell.commitCollapsed = shell.expandParents(shell.historyFile, shell.commitCollapsed);
     if (tab === "changes") {
@@ -1028,7 +1030,6 @@ export function selectSample(shell: ShellState, id: string, event?: CommitSelect
     const commit = shell.sampleRows.find((row) => row.id === id);
     shell.selectedCommit = id;
     shell.selectedPath = id;
-    shell.historyTab = "commit";
     shell.resetCommitView();
     shell.historyFile = commit?.files[0]?.path ?? null;
     shell.commitFiles = (commit?.files ?? []).map((file) => ({ path: file.path, kind: file.kind === "A" ? "added" : file.kind === "D" ? "deleted" : "modified", previousPath: null }));
@@ -1046,6 +1047,7 @@ export function selectSample(shell: ShellState, id: string, event?: CommitSelect
       parents: commit?.parents ?? [],
     };
     shell.openPatches = [];
+    if (shell.selectedCommit === id && (shell.historyTab === "changes" || shell.historyTab === "tree")) void openHistoryTab(shell, shell.historyTab);
   }
 
 export function whenLabel(shell: ShellState, commit: CommitRow) {

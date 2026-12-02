@@ -8,6 +8,7 @@
   import { liveSideRows, sidebarBranchTracking, type SideRow } from "./sideRows";
   import { beginWorktree, checkoutBadges, detachedWorktreeNames, integrationBadge, occupiedWorktree, openWorktree, worktreeMarks, worktreeMenu, worktreeName } from "./worktrees";
   import { createWorktreeStatus } from "./worktree-status.svelte";
+  import PaneMaxButton from "./PaneMaxButton.svelte";
   import type { BranchRow, WorktreeRow } from "../status";
 
   const shell = getShell();
@@ -193,7 +194,7 @@
 
 <svelte:window onclick={() => { if (shell.commitSearchOpen) shell.commitSearchOpen = false; }} />
 
-<aside class="sidebar" style:width="{shell.sidebarWidth}px" style:--sidebar-w="{shell.sidebarWidth}px">
+<aside class="sidebar" style:width={shell.maximizedPane === "sidebar" ? "100%" : `${shell.sidebarWidth}px`} style:--sidebar-w="{shell.sidebarWidth}px">
       {#snippet glyph(kind: string)}
         <svg class="line-icon side-glyph" class:check={kind === "check"} viewBox="0 0 24 24" aria-hidden="true">
           {#if kind === "changes"}
@@ -247,7 +248,10 @@
       <div class="side-pin">
       <div class="side-brand">
         <span class="side-wordmark">AweGit</span>
-        <button class="icon-btn" type="button" title={shell.tr("chrome.preferences")} aria-label={shell.tr("chrome.preferences")} onclick={() => (shell.dialog = "prefs")}>{@render glyph("gear")}</button>
+        <div class="side-brand-tools">
+          <PaneMaxButton pane="sidebar" />
+          <button class="icon-btn prefs-btn" type="button" title={shell.tr("chrome.preferences")} aria-label={shell.tr("chrome.preferences")} onclick={() => (shell.dialog = "prefs")}>{@render glyph("gear")}</button>
+        </div>
       </div>
       <button class="side nav" type="button" data-section="changes" class:selected={shell.section === "changes"} onclick={() => (shell.section = "changes")}>
         {@render glyph("changes")}
