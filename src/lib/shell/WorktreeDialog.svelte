@@ -151,7 +151,7 @@
   <label>{label}
     <span class="checkout-path">
       <input aria-label={label} placeholder={pathDefault || shell.tr("worktree.pathHint")} bind:value={path} />
-      {#if shell.inApp()}<button class="text-button" type="button" onclick={browse}>{shell.tr("dialog.browse")}</button>{/if}
+      {#if shell.inApp()}<button class="text-button" type="button" data-dialog-browse title={shell.shortcutTitle(shell.tr("dialog.browse"), "dialogBrowse")} onclick={browse}>{shell.tr("dialog.browse")}</button>{/if}
     </span>
   </label>
 {/snippet}

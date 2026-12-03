@@ -431,6 +431,7 @@ export type Messages = {
     combined: string;
     shared: string;
     repositories: string;
+    searchRepositories: string;
     noRecentRepos: string;
     noRepositories: string;
     welcomeTitle: string;
@@ -808,6 +809,7 @@ export type Messages = {
     url: string;
     folderName: string;
     cloneInto: string;
+    cloneClipboard: string;
     cloneMissing: string;
     cloneBusy: string;
     about: string;
@@ -943,6 +945,7 @@ export type Messages = {
     shortcutGroupRepo: string;
     shortcutGroupNavigate: string;
     shortcutGroupChanges: string;
+    shortcutGroupDialogs: string;
     workspacePage: string;
     accountsPage: string;
     prefGroupGeneral: string;

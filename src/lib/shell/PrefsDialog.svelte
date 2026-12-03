@@ -1274,5 +1274,5 @@
 
 <div class="composer-row actions prefs-foot">
   <span class="meta">{shell.tr("dialog.settingsSaveHint")}</span>
-  <button class="commit" type="button" onclick={() => shell.savePrefs(true)}>{shell.tr("dialog.done")}</button>
+  <button class="commit" type="button" data-dialog-primary title={shell.shortcutTitle(shell.tr("dialog.done"), "dialogConfirm")} onclick={() => shell.savePrefs(true)}>{shell.tr("dialog.done")}</button>
 </div>

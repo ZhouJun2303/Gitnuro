@@ -74,14 +74,14 @@
           {/if}
           <div class="pane-head">
             {#if shell.searchOpen.commit}
-              <input class="search" placeholder={shell.tr("chrome.findCommits")} aria-label={shell.tr("chrome.findCommits")} bind:this={shell.searchEl} bind:value={shell.commitQuery} use:focusOnMount oninput={onCommitQuery} oncompositionend={onCommitQuery} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); shell.commitSearchEnter(event); return; } if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); shell.stepCommitMatch(event.key === "ArrowDown" ? 1 : -1); return; } shell.searchKeys("commit", event); }} onblur={() => shell.searchBlur("commit")} />
+              <input class="search" data-panel-search="commit" placeholder={shell.tr("chrome.findCommits")} aria-label={shell.tr("chrome.findCommits")} bind:value={shell.commitQuery} use:focusOnMount oninput={onCommitQuery} oncompositionend={onCommitQuery} onkeydown={(event) => { if (event.isComposing) return; if (!event.ctrlKey && !event.metaKey && !event.altKey) { if (event.key === "Enter") { event.preventDefault(); shell.commitSearchEnter(event); return; } if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); shell.stepCommitMatch(event.key === "ArrowDown" ? 1 : -1); return; } } shell.searchKeys("commit", event); }} onblur={() => shell.searchBlur("commit")} />
               {#if shell.commitQuery.trim() && !/^[sg]:/i.test(shell.commitQuery.trim())}
                 <span class="count match-count" data-match-count={shell.commitMatchIndexes.length} aria-live="polite">{shell.commitMatchLabel()}</span>
                 {#if shell.commitMatchIndexes.length > 1}
-                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.previousMatch")} title={shell.tr("chrome.previousMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(-1)}>
+                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.previousMatch")} title={shell.shortcutTitle(shell.tr("chrome.previousMatch"), "previousMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(-1)}>
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5 8 5.5l4 5"/></svg>
                   </button>
-                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.nextMatch")} title={shell.tr("chrome.nextMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(1)}>
+                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.nextMatch")} title={shell.shortcutTitle(shell.tr("chrome.nextMatch"), "nextMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(1)}>
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5 8 10.5l4-5"/></svg>
                   </button>
                 {/if}
@@ -370,7 +370,7 @@
     {/snippet}
 
 {#snippet searchToggle(key: SearchKey, label: string)}
-    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" aria-label={label} aria-pressed={shell.searchOpen[key]} title={label} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
+    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" data-panel-search-toggle={key} aria-label={label} aria-pressed={shell.searchOpen[key]} title={shell.shortcutTitle(label, "search")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
       {#if shell.searchOpen[key]}
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
       {:else}

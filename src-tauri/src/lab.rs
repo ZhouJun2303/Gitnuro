@@ -451,7 +451,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
                 paste_required: args.get("kind").and_then(Value::as_str) == Some("desktop"),
             })
         }
-        "clipboard_text" => done("lab clipboard"),
+        "clipboard_text" => done("https://example.invalid/team/clipboard-demo.git"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {
             let kind: Option<String> = req(args, "kind")?;

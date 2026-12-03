@@ -191,6 +191,6 @@
   <div class="composer-row actions">
     <AgentLaunchTest path={shell.repoPath() ?? ""} disabled={launching} bind:testing={testingAgents} />
     <button class="text-button" type="button" data-conflict-cancel onclick={() => (shell.dialog = null)}>{shell.tr("dialog.conflictAgentCancel")}</button>
-    <button class="commit" type="button" data-conflict-confirm disabled={!canConfirm} onclick={() => void confirm()}>{shell.tr(launching ? "dialog.conflictAgentWorking" : "dialog.conflictAgentConfirm")}</button>
+    <button class="commit" type="button" data-dialog-primary data-conflict-confirm disabled={!canConfirm} onclick={() => void confirm()}>{shell.tr(launching ? "dialog.conflictAgentWorking" : "dialog.conflictAgentConfirm")}</button>
   </div>
 </div>

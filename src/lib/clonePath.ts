@@ -33,6 +33,39 @@ export function clipboardRemote(text: string): string {
   return tokens.every((token) => token.startsWith("-") || /^\d+$/.test(token)) ? remote : "";
 }
 
+/** A bare web address needs a recognizable repository path before we interrupt the user. */
+export function clipboardCloneUrl(text: string): string {
+  const line = text.trim();
+  if (!line || line.length > 2000 || /[\r\n]/.test(line)) return "";
+  const command = /^git[ \t]+clone[ \t]+/i.test(line);
+  const remote = command ? remoteFromText(line) : line.replace(/^(["'])(.*)\1$/, "$2");
+  if (!isRemote(remote) || /\s/.test(remote)) return "";
+  if (!remote.includes("://")) return remote;
+
+  try {
+    const url = new URL(remote);
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (!segments.length) return "";
+    if (command) return remote;
+    if (!url.hostname || url.search || url.hash || url.username && url.protocol !== "ssh:") return "";
+    if (["ssh:", "git:"].includes(url.protocol)) return remote;
+    if (!/^https?:$/.test(url.protocol)) return "";
+    if (/\.git$/i.test(segments.at(-1) ?? "")) return remote;
+    const [owner] = segments;
+    const host = url.hostname;
+    if (["github.com", "bitbucket.org", "codeberg.org", "gitlab.com"].includes(host)) {
+      const reserved = ["about", "collections", "dashboard", "explore", "features", "marketplace", "orgs", "pricing", "search", "settings", "topics", "trending", "users"];
+      if (reserved.includes(owner.toLowerCase())) return "";
+      if (host !== "gitlab.com") return segments.length === 2 ? remote : "";
+      return segments.length >= 2 && !segments.includes("-") ? remote : "";
+    }
+    if ((host === "dev.azure.com" || host.endsWith(".visualstudio.com")) && segments.at(-2) === "_git") return remote;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 export function repoNameFromUrl(url: string): string {
   const text = url.trim();
   if (!text) return "";

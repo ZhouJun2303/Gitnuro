@@ -2192,8 +2192,8 @@ fn split_command_args(text: &str) -> Vec<String> {
 }
 
 #[tauri::command]
-fn clipboard_text() -> String {
-    read_clipboard()
+async fn clipboard_text() -> String {
+    tauri::async_runtime::spawn_blocking(read_clipboard).await.unwrap_or_default()
 }
 
 fn read_clipboard() -> String {

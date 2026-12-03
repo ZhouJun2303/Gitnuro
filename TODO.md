@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 主要面板和弹窗支持可配置的搜索、确认、浏览和页签切换，仓库管理器和命令历史支持快捷打开和键盘导航。主窗口检测到剪贴板里的 Git 仓库地址时打开预填的克隆弹窗，每个地址在同一运行期间只提示一次，已提示地址保存在内存中。实现见本条所在提交 `feat: 添加面板和弹窗快捷键与剪贴板克隆提示`。三主题回归见 `e2e/shortcuts.spec.ts` 的 `search follows the active panel and history shortcuts advance matches`、`scoped dialog keys respect the confirmation and search fields`、`keyboard opens and navigates the repository manager and command history` 和 `clipboard clone appears once per URL until the app restarts`。
+
 - [x] 累计差异改为独立窗口：从提交右键打开时不再占用提交详情面板，主窗口保留「提交 / 变更 / 文件树」页签，两个面板可同时存在。独立窗口有自己的大小和位置记忆（`baseline-window.json`），标题栏和 `←`、`Ctrl+D` 都会关闭窗口；同时补齐该窗口所需的只读命令权限。实现见本条所在提交 `feat: 累计差异改为独立窗口`。回归见 `e2e/pane-layout.spec.ts` 的 `the cumulative diff opens in its own window and leaves the detail tabs`、`the cumulative diff window keeps its own bar and no detail tabs`，`cumulative_diff_window_can_read_the_baseline`，以及三套主题的 `theme panel baseline window`。
 
 - [x] 累计差异里清空文件过滤后，选中的文件会随着目录折叠从列表里消失，或在长列表里滚出视野。现在关闭过滤时展开它所在的目录，并把选中的文件滚动到可见位置。修复见本条所在提交 `fix: 清空累计差异文件过滤后保持选中文件可见`。回归见 `e2e/lab.spec.ts` 的 `clearing the file filter keeps the selected file in the cumulative diff`。
