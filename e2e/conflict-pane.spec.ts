@@ -54,3 +54,18 @@ for (const size of [{ width: 240, height: 240 }, { width: 300, height: 620 }, { 
     await pane.screenshot({ path: `.lab/conflict-pane-${size.width}.png` });
   });
 }
+
+test("conflict cards list the commits that changed each side of the file", async ({ page }) => {
+  await page.goto("/?scene=conflict");
+  await expect(page.locator('[data-lab-scene="conflict"]')).toBeVisible();
+  const cards = page.locator(".conflict-card");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("topic text");
+  await expect(cards.last()).toContainText("main text");
+  for (const card of await cards.all()) {
+    await expect(card.locator(".conflict-revision")).toHaveCount(1);
+    await expect(card.locator(".conflict-revision .conflict-commit")).toBeVisible();
+    await expect(card.locator(".conflict-revision .conflict-author")).toBeVisible();
+    await expect(card.locator(".conflict-when")).toBeVisible();
+  }
+});

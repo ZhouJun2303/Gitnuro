@@ -896,6 +896,8 @@ pub struct ConflictParty {
     pub state: String,
     pub bytes: u64,
     pub commit: Option<ConflictCommit>,
+    /// Commits since the two sides diverged that changed this side's file.
+    pub revisions: Vec<ConflictCommit>,
 }
 
 /// Labels and change kinds for the two sides of an unmerged file.
@@ -934,6 +936,11 @@ pub fn conflict_view(repo: &Path, path: &str) -> Result<ConflictView, Error> {
     let ours_state = side_state(base, stages[2].as_deref());
     let theirs_state = side_state(base, stages[3].as_deref());
     let (base_path, ours_path, theirs_path) = conflict_paths(repo, &entries, path);
+    let (ours_revisions, theirs_revisions) = conflict_revision_lists(
+        repo,
+        theirs_path.as_deref().unwrap_or(path),
+        ours_path.as_deref().unwrap_or(path),
+    );
     let paths_differ = [base_path.as_deref(), ours_path.as_deref(), theirs_path.as_deref()]
         .into_iter()
         .flatten()
@@ -958,12 +965,14 @@ pub fn conflict_view(repo: &Path, path: &str) -> Result<ConflictView, Error> {
             state: ours_state.into(),
             bytes: stages[2].as_ref().and_then(|oid| sizes.get(oid)).copied().unwrap_or(0),
             commit: ours_commit,
+            revisions: ours_revisions,
         },
         theirs: ConflictParty {
             label: their_label,
             state: theirs_state.into(),
             bytes: stages[3].as_ref().and_then(|oid| sizes.get(oid)).copied().unwrap_or(0),
             commit: theirs_commit,
+            revisions: theirs_revisions,
         },
         binary,
         kind: kind.into(),
@@ -1018,6 +1027,64 @@ fn conflict_commits(repo: &Path, theirs: Option<&str>) -> (Option<ConflictCommit
         }
     }
     (commit_info(repo, "HEAD"), commit_info(repo, theirs))
+}
+
+/// Commit lists for both sides, so the conflict card can name the commits
+/// that actually changed each version of the file.
+///
+/// A replay (rebase, cherry-pick, revert) lists just the commit being replayed
+/// on the incoming side, while the current side lists every commit from the
+/// merge base to HEAD that touched the file. A merge lists both sides from the
+/// merge base. Stash and patch conflicts have no commit range and stay empty.
+fn conflict_revision_lists(
+    repo: &Path,
+    theirs_path: &str,
+    ours_path: &str,
+) -> (Vec<ConflictCommit>, Vec<ConflictCommit>) {
+    let (src, replay) = match in_progress(repo).ok().flatten() {
+        Some(InProgress::Rebase) => (revision_of(repo, "REBASE_HEAD"), true),
+        Some(InProgress::CherryPick) => (revision_of(repo, "CHERRY_PICK_HEAD"), true),
+        Some(InProgress::Revert) => (revision_of(repo, "REVERT_HEAD"), true),
+        Some(InProgress::Merge) => (revision_of(repo, "MERGE_HEAD"), false),
+        Some(InProgress::Am) | None => (None, false),
+    };
+    let Some(src) = src else { return (Vec::new(), Vec::new()) };
+    let Some(base) = git_text(repo, &["merge-base", &src, "HEAD"]) else { return (Vec::new(), Vec::new()) };
+    let base = base.trim();
+    if !matches!(base.len(), 40 | 64) {
+        return (Vec::new(), Vec::new());
+    }
+    let src_from = if replay { format!("{src}~") } else { base.to_string() };
+    let ours = revisions_between(repo, base, "HEAD", ours_path);
+    let theirs = revisions_between(repo, &src_from, &src, theirs_path);
+    (ours, theirs)
+}
+
+fn revision_of(repo: &Path, rev: &str) -> Option<String> {
+    git_text(repo, &["rev-parse", "--verify", "--quiet", rev]).and_then(|text| {
+        text.lines()
+            .next()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn revisions_between(repo: &Path, from: &str, to: &str, path: &str) -> Vec<ConflictCommit> {
+    let range = format!("{from}..{to}");
+    let args = [
+        "log",
+        "--no-show-signature",
+        "--date-order",
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%at%x1e",
+        range.as_str(),
+        "--",
+        path,
+    ];
+    let Some(text) = git_text(repo, &args) else { return Vec::new() };
+    text.split('\x1e')
+        .filter_map(|record| parse_conflict_commit(record.trim()))
+        .collect()
 }
 
 fn conflict_sizes(repo: &Path, stages: &[Option<String>; 4]) -> HashMap<String, u64> {

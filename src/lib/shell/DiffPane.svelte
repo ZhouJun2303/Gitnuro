@@ -774,33 +774,33 @@
 
 {#snippet conflictCard(party: ConflictParty, side: "ours" | "theirs")}
   {@const on = side === "ours" ? pickOurs : pickTheirs}
-  {@const commit = party.commit}
+  {@const revisions = party.revisions.length > 0 ? party.revisions : party.commit ? [party.commit] : []}
   <label class="conflict-card" class:on for="conflict-{side}">
     <span class="conflict-card-head">
       <svg class="branch" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M4 2.2v7.2a2.2 2.2 0 1 0 2.2 2.2"/><circle cx="4" cy="12.2" r="1.35"/><circle cx="12" cy="3.6" r="1.35"/><path fill="none" stroke="currentColor" stroke-width="1.3" d="M12 5a4.2 4.2 0 0 1-6 2.6"/></svg>
       <span class="name" title={party.label}>{party.label}</span>
+      {#if party.bytes > 0}<span class="conflict-size" title={`${formatInt(party.bytes, shell.activeLocale)} B`}>{formatBytes(party.bytes, shell.activeLocale)}</span>{/if}
       {#if sideText(party)}<span class="conflict-pill {party.state}">{sideText(party)}</span>{/if}
     </span>
-    {#if commit || party.bytes > 0}
-      <span class="conflict-card-body">
-        {#if commit}
-          <span class="conflict-subject" title={commit.subject}>{commit.subject}</span>
-          <span class="conflict-meta">
-            <code class="conflict-commit" title={commit.id}>{commit.short}</code>
-            <span class="conflict-author" title={commit.email}>{commit.author}</span>
+    {#if revisions.length > 0}
+      <span class="conflict-revisions">
+        {#each revisions as revision (revision.id)}
+          <span class="conflict-revision">
+            <span class="conflict-revision-head">
+              <span class="conflict-subject" title={revision.subject}>{revision.subject}</span>
+              {#if revision.at}
+                <time class="conflict-when" datetime={new Date(revision.at * 1000).toISOString()} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>
+              {/if}
+            </span>
+            <span class="conflict-meta">
+              <code class="conflict-commit" title={revision.id}>{revision.short}</code>
+              <span class="conflict-author" title={revision.email}>{revision.author}</span>
+              {#if revision.at}
+                <time datetime={new Date(revision.at * 1000).toISOString()} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>
+              {/if}
+            </span>
           </span>
-        {/if}
-        {#if commit?.at || party.bytes > 0}
-          <span class="conflict-meta">
-            {#if commit?.at}
-              <time datetime={new Date(commit.at * 1000).toISOString()} title={shell.forkWhenFull(commit.at)}>{formatAgo(commit.at, shell.activeLocale)}</time>
-              <span class="conflict-when" title={shell.forkWhenFull(commit.at)}>{shell.forkWhen(commit.at)}</span>
-            {/if}
-            {#if party.bytes > 0}
-              <span class="conflict-size" title={`${formatInt(party.bytes, shell.activeLocale)} B`}>{formatBytes(party.bytes, shell.activeLocale)}</span>
-            {/if}
-          </span>
-        {/if}
+        {/each}
       </span>
     {/if}
   </label>

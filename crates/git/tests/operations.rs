@@ -2503,6 +2503,8 @@ fn stash_conflict_names_the_patch_and_abort_clears_it() {
     assert!(ours.at > 0 && !ours.short.is_empty());
     let theirs = view.theirs.commit.as_ref().expect("stash commit");
     assert!(theirs.subject.contains("wip"), "{}", theirs.subject);
+    assert!(view.ours.revisions.is_empty());
+    assert!(view.theirs.revisions.is_empty());
     perform(&repo.path, Mutation::Abort).unwrap();
     let after = status(&repo.path).unwrap();
     assert!(
@@ -2554,6 +2556,10 @@ fn merge_conflict_names_both_branches() {
     assert_eq!(edited.ours.commit.as_ref().unwrap().subject, "edit-gone");
     assert_eq!(edited.theirs.commit.as_ref().unwrap().subject, "drop");
     assert_eq!(edited.ours.commit.as_ref().unwrap().author, "Test");
+    assert_eq!(edited.ours.revisions.len(), 1);
+    assert_eq!(edited.ours.revisions[0].subject, "main-edit");
+    assert_eq!(edited.theirs.revisions.len(), 1);
+    assert_eq!(edited.theirs.revisions[0].subject, "topic");
     let removed = conflict_view(&repo.path, "gone.txt").unwrap();
     assert_eq!(removed.ours.label, "main");
     assert_eq!(removed.ours.state, "modified");
@@ -2562,6 +2568,41 @@ fn merge_conflict_names_both_branches() {
     assert_eq!(removed.theirs.bytes, 0);
     assert!(removed.ours.bytes > 0);
     assert_eq!(removed.kind, "deleteModify");
+    assert_eq!(removed.ours.revisions[0].subject, "edit-gone");
+    assert_eq!(removed.theirs.revisions[0].subject, "drop");
+}
+
+#[test]
+fn conflict_view_lists_every_commit_that_touched_the_file_since_the_merge_base() {
+    let repo = repo();
+    commit_file(&repo, "a.txt", "base\n", "base");
+    repo.git(&["checkout", "-b", "topic"]);
+    commit_file(&repo, "a.txt", "topic one\n", "topic-1");
+    commit_file(&repo, "a.txt", "topic two\n", "topic-2");
+    repo.git(&["checkout", "main"]);
+    commit_file(&repo, "a.txt", "main one\n", "main-1");
+    commit_file(&repo, "other.txt", "other\n", "other");
+    assert!(perform(
+        &repo.path,
+        Mutation::Merge {
+            name: "topic".into(),
+            squash: false,
+            no_ff: false,
+            autostash: false,
+            summary: String::new(),
+            description: String::new(),
+        },
+    )
+    .is_err());
+    let view = conflict_view(&repo.path, "a.txt").unwrap();
+    assert_eq!(view.ours.commit.as_ref().unwrap().subject, "other");
+    assert_eq!(view.ours.revisions.len(), 1);
+    assert_eq!(view.ours.revisions[0].subject, "main-1");
+    let mut theirs: Vec<_> = view.theirs.revisions.iter().map(|commit| commit.subject.as_str()).collect();
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    theirs.sort();
+    assert_eq!(theirs, ["topic-1", "topic-2"]);
+    assert_eq!(view.theirs.revisions[0].author, "Test");
 }
 
 #[test]
@@ -2626,6 +2667,10 @@ fn linked_worktree_rebase_reads_its_own_conflict_metadata() {
     assert_eq!(view.theirs.label, "topic");
     assert_eq!(view.ours.commit.unwrap().subject, "main-edit");
     assert_eq!(view.theirs.commit.unwrap().subject, "topic-edit");
+    assert_eq!(view.ours.revisions.len(), 1);
+    assert_eq!(view.ours.revisions[0].subject, "main-edit");
+    assert_eq!(view.theirs.revisions.len(), 1);
+    assert_eq!(view.theirs.revisions[0].subject, "topic-edit");
     let point = awegit_git::flow::checkpoint(&linked).unwrap();
     assert_eq!(point.replay.unwrap().summary, "topic-edit");
     assert_eq!(point.base.unwrap().summary, "base");
