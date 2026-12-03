@@ -662,18 +662,70 @@ section.diff > .diff-viewport {
 
 .conflict-card {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
     flex: 1;
     min-width: 0;
-    height: 38px;
+    min-height: 38px;
     margin: 0;
-    padding: 0 10px;
+    padding: 6px 10px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--elevated);
     color: var(--text);
     cursor: pointer;
+  }
+
+.conflict-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+.conflict-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    padding-left: 22px;
+  }
+
+.conflict-subject {
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+.conflict-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+
+.conflict-meta > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+.conflict-meta > * + *::before {
+    content: "·";
+    margin-right: 6px;
+    opacity: 0.65;
+  }
+
+.conflict-meta time,
+.conflict-meta .conflict-size {
+    flex: none;
   }
 
 .conflict-card.on {
@@ -688,6 +740,7 @@ section.diff > .diff-viewport {
   }
 
 .conflict-card .name {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1095,7 +1148,9 @@ section.diff > .diff-viewport {
 
   .conflict-end.right { grid-row: 2; }
 
-  .conflict-card { gap: 6px; }
+  .conflict-card { gap: 3px; }
+
+  .conflict-card-body { padding-left: 0; }
 
   .conflict-card .name { flex: 1; }
 
@@ -1125,21 +1180,14 @@ section.diff > .diff-viewport {
   .conflict-pane { gap: 10px; padding: 16px 12px; }
 
   .conflict-card {
-    display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
-    gap: 4px 6px;
-    height: auto;
     min-height: 44px;
     padding: 8px;
   }
 
-  .conflict-card .branch { grid-column: 1; grid-row: 1; }
-
-  .conflict-card .name { grid-column: 2; grid-row: 1; }
-
-  .conflict-card .conflict-pill { grid-column: 3; grid-row: 1; }
-
-  .conflict-card .conflict-commit { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
+  .conflict-meta {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
 }
 
 @container (max-width: 620px) {

@@ -6,6 +6,7 @@
   import MergePane from "./MergePane.svelte";
   import { MergeDocument, type MergeSourceSide } from "./mergeLayout";
   import type { ConflictParty } from "../status";
+  import { formatAgo } from "../format";
   import { loadTextMerge, mergeTextReady } from "./dialogs.svelte";
   import "./MergePanel.css";
 
@@ -419,7 +420,7 @@
                   <span class="merge-party-meta">
                     <code>{leftParty.commit.short}</code>
                     <span title={leftParty.commit.email}>{leftParty.commit.author}</span>
-                    {#if leftParty.commit.at}<time datetime={isoAt(leftParty.commit.at)}>{shell.forkWhen(leftParty.commit.at)}</time>{/if}
+                    {#if leftParty.commit.at}<time datetime={isoAt(leftParty.commit.at)} title={shell.forkWhenFull(leftParty.commit.at)}>{shell.forkWhen(leftParty.commit.at)} · {formatAgo(leftParty.commit.at, shell.activeLocale)}</time>{/if}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(leftParty.bytes)}</span>
@@ -441,7 +442,7 @@
                   <span class="merge-party-meta">
                     <code>{rightParty.commit.short}</code>
                     <span title={rightParty.commit.email}>{rightParty.commit.author}</span>
-                    {#if rightParty.commit.at}<time datetime={isoAt(rightParty.commit.at)}>{shell.forkWhen(rightParty.commit.at)}</time>{/if}
+                    {#if rightParty.commit.at}<time datetime={isoAt(rightParty.commit.at)} title={shell.forkWhenFull(rightParty.commit.at)}>{shell.forkWhen(rightParty.commit.at)} · {formatAgo(rightParty.commit.at, shell.activeLocale)}</time>{/if}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(rightParty.bytes)}</span>
@@ -572,7 +573,7 @@
           <dl class="merge-file-meta">
             <div><dt>{shell.tr("chrome.commit")}</dt><dd><code>{party.commit.short}</code></dd></div>
             <div><dt>{shell.tr("chrome.author")}</dt><dd title={party.commit.email}>{party.commit.author}</dd></div>
-            <div><dt>{shell.tr("dialog.mergeTime")}</dt><dd>{shell.forkWhen(party.commit.at)}</dd></div>
+            <div><dt>{shell.tr("dialog.mergeTime")}</dt><dd title={shell.forkWhenFull(party.commit.at)}>{shell.forkWhen(party.commit.at)} · {formatAgo(party.commit.at, shell.activeLocale)}</dd></div>
           </dl>
         {/if}
         <button class="merge-file-choice" class:selected={side === fileSide} type="button" disabled={shell.mergeApplying} onclick={() => chooseFileSide(side)}>

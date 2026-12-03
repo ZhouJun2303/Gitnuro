@@ -1,4 +1,5 @@
 const numberFormats = new Map<string, Intl.NumberFormat>();
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
 
 function numberFormat(locale: string, digits: number) {
   const key = `${locale}:${digits}`;
@@ -25,4 +26,33 @@ export function formatBytes(bytes: number, locale = "en") {
 
 export function formatInt(value: number, locale = "en") {
   return numberFormat(locale, 0).format(value);
+}
+
+function relativeFormat(locale: string) {
+  const key = locale === "zh" ? "zh-CN" : "en-US";
+  let format = relativeFormats.get(key);
+  if (!format) {
+    format = new Intl.RelativeTimeFormat(key, { numeric: "auto" });
+    relativeFormats.set(key, format);
+  }
+  return format;
+}
+
+/** Elapsed time against the local clock, such as `3 天前` or `yesterday`; `at` is Unix seconds. */
+export function formatAgo(at: number, locale = "en", now = Date.now()) {
+  if (!at) return "";
+  const seconds = Math.round(at - now / 1000);
+  const abs = Math.abs(seconds);
+  const steps: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["year", 31536000],
+    ["month", 2592000],
+    ["week", 604800],
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+  ];
+  for (const [unit, size] of steps) {
+    if (abs >= size) return relativeFormat(locale).format(Math.round(seconds / size), unit);
+  }
+  return relativeFormat(locale).format(seconds, "second");
 }
