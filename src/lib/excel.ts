@@ -1,7 +1,8 @@
 export type ExcelSource =
   | { kind: "rev"; rev: string }
   | { kind: "index" }
-  | { kind: "worktree" };
+  | { kind: "worktree" }
+  | { kind: "stage"; stage: 1 | 2 | 3 };
 
 export type ExcelCellChange = {
   status: 1 | 2 | 3;
@@ -59,6 +60,14 @@ export function revisionExcelSides(rev: string, parent: string | null | undefine
   return {
     before: parent ? { kind: "rev", rev: parent } : null,
     after: { kind: "rev", rev },
+  };
+}
+
+/** An unmerged path compares the incoming side (stage 3) with the current side (stage 2). */
+export function conflictExcelSides(): { before: ExcelSource; after: ExcelSource } {
+  return {
+    before: { kind: "stage", stage: 3 },
+    after: { kind: "stage", stage: 2 },
   };
 }
 

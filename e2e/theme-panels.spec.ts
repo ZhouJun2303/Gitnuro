@@ -47,6 +47,7 @@ const pages: PanelPage[] = [
   { name: "commit changes", scene: "commit-changes-long", panels: [".detail", ".detail-tree", ".detail-pane .diff-body"] },
   { name: "file tree", scene: "tree", panels: [".detail", ".detail-tree", ".tree-row"] },
   { name: "conflict", scene: "conflict", panels: [".conflict-pane", ".conflict-title", ".conflict-file"] },
+  { name: "conflict spreadsheet", scene: "conflict-compact", panels: [".conflict-spreadsheet", ".conflict-spreadsheet .excel-cell.modified"] },
   { name: "merge text", scene: "text-merge-window", merge: true, panels: [".merge-panel.standalone", ".merge-panel-title", ".merge-parties", ".merge-top", ".merge-result-pane", ".merge-panel-foot"] },
   { name: "merge binary", scene: "file-merge", merge: true, panels: [".merge-panel.standalone", ".merge-panel-title", ".merge-parties", ".merge-stage.files", ".merge-panel-foot"] },
   { name: "merge hunks", scene: "text-merge-many", merge: true, panels: [".merge-panel.standalone", ".merge-count", ".merge-top", ".merge-result-pane", ".merge-panel-foot"] },

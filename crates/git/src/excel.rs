@@ -33,6 +33,8 @@ pub enum ExcelSource {
     Rev { rev: String },
     Index,
     Worktree,
+    /// An unmerged index stage: 1 = base, 2 = ours, 3 = theirs.
+    Stage { stage: u8 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +177,12 @@ fn read_side(repo: &Path, file: &str, source: Option<&ExcelSource>) -> Result<Si
             Ok(SideBytes { bytes: Some(bytes), too_large: false })
         }
         ExcelSource::Index => read_spec(repo, &format!(":{file}")),
+        ExcelSource::Stage { stage } => {
+            if !(1..=3).contains(stage) {
+                return Err(Error::Git(format!("invalid conflict stage {stage}")));
+            }
+            read_spec(repo, &format!(":{stage}:{file}"))
+        }
         ExcelSource::Rev { rev } => {
             let rev = check_rev(rev)?;
             read_spec(repo, &format!("{rev}:{file}"))

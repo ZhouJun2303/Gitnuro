@@ -905,6 +905,41 @@ section.diff > .diff-viewport {
     border-bottom-left-radius: 0;
   }
 
+.conflict-spreadsheet {
+    box-sizing: border-box;
+    width: min(1100px, 100%);
+    height: clamp(300px, 52vh, 620px);
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--canvas);
+    text-align: left;
+    overflow: hidden;
+  }
+
+.conflict-spreadsheet-head {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-head);
+  }
+
+.conflict-spreadsheet-head strong {
+    font-size: 12px;
+  }
+
+.conflict-spreadsheet-head span {
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
 .conflict-preview {
   width: min(940px, 100%);
   margin-top: 8px;

@@ -12,7 +12,7 @@
   import DiffToolbar from "./DiffToolbar.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
-  import { changesExcelSides, isExcelPreviewPath } from "../excel";
+  import { changesExcelSides, conflictExcelSides, isExcelPreviewPath } from "../excel";
   import { formatAgo, formatBytes, formatInt } from "../format";
   import type { CommitRow, ConflictParty, ConflictSides, DiffLine, SubmoduleRow } from "../status";
   import { submoduleHealth } from "./sideRows";
@@ -511,6 +511,25 @@
                   {/if}
                 </div>
                 </div>
+                {#if shell.mode === "live" && view.binary && isExcelPreviewPath(shell.selectedPath ?? "")}
+                  {@const sheetSides = conflictExcelSides()}
+                  <section class="conflict-spreadsheet" data-conflict-spreadsheet aria-label={shell.tr("chrome.conflictSheetPreview")}>
+                    <header class="conflict-spreadsheet-head">
+                      <strong>{shell.tr("chrome.conflictSheetPreview")}</strong>
+                      <span>{shell.tr("chrome.conflictSheetPreviewHint")}</span>
+                    </header>
+                    <ExcelDiff
+                      file={view.oursPath ?? shell.selectedPath ?? ""}
+                      oldFile={view.theirsPath ?? null}
+                      before={sheetSides.before}
+                      after={sheetSides.after}
+                      oldBytes={view.theirs.bytes}
+                      newBytes={view.ours.bytes}
+                      oldLabel={view.theirs.label}
+                      newLabel={view.ours.label}
+                    />
+                  </section>
+                {/if}
                 {#if !view.binary && conflictPreview && conflictPreviewPieces.length > 0}
                   <section class="conflict-preview" aria-label={shell.tr("chrome.conflictPreview")}>
                     <div class="conflict-preview-head">

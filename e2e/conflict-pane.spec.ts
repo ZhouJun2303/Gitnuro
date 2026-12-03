@@ -55,6 +55,18 @@ for (const size of [{ width: 240, height: 240 }, { width: 300, height: 620 }, { 
   });
 }
 
+test("spreadsheet conflicts compare both workbooks cell by cell", async ({ page }) => {
+  await page.goto("/?scene=conflict-compact");
+  await expect(page.locator('[data-lab-scene="conflict-compact"]')).toBeVisible();
+  const diff = page.locator(".conflict-pane [data-conflict-spreadsheet]");
+  await expect(diff).toBeVisible();
+  const sides = diff.locator(".excel-side");
+  await expect(sides.first().locator(".excel-side-head")).toContainText("topic");
+  await expect(sides.last().locator(".excel-side-head")).toContainText("main");
+  await expect(sides.first().locator(".excel-cell.modified")).toHaveText("10");
+  await expect(sides.last().locator(".excel-cell.modified")).toHaveText("20");
+});
+
 test("conflict cards list the commits that changed each side of the file", async ({ page }) => {
   await page.goto("/?scene=conflict");
   await expect(page.locator('[data-lab-scene="conflict"]')).toBeVisible();

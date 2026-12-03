@@ -288,6 +288,8 @@ export type Messages = {
     conflictPreview: string;
     conflictPreviewHint: string;
     conflictPreviewReadOnly: string;
+    conflictSheetPreview: string;
+    conflictSheetPreviewHint: string;
     conflictBlocks: string;
     conflictBlock: string;
     conflictOpenMerge: string;

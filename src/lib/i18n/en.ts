@@ -383,6 +383,8 @@ export const en: Messages = {
     conflictPreview: "Conflict preview",
     conflictPreviewHint: "All surrounding text and every conflict block are shown here.",
     conflictPreviewReadOnly: "Preview only. Use the merge window for detailed editing.",
+    conflictSheetPreview: "Spreadsheet diff",
+    conflictSheetPreviewHint: "Both workbooks are compared cell by cell; click a cell to find its counterpart.",
     conflictBlocks: "Conflict blocks",
     conflictBlock: "Block {current} of {count}",
     conflictOpenMerge: "Open merge window",

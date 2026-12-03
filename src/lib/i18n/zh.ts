@@ -384,6 +384,8 @@ export const zh: Messages = {
     conflictPreview: "冲突预览",
     conflictPreviewHint: "这里显示全部上下文文本和每一个冲突块。",
     conflictPreviewReadOnly: "这里只读预览。需要逐块编辑时打开合并窗口。",
+    conflictSheetPreview: "表格差异",
+    conflictSheetPreviewHint: "两侧工作簿按单元格比较，点击单元格可定位到另一侧。",
     conflictBlocks: "冲突块",
     conflictBlock: "第 {current} / {count} 块",
     conflictOpenMerge: "打开合并窗口",
