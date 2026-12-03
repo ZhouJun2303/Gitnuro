@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 同一仓库的多个窗口同时刷新时，取消旧预览会中断共用的工作树列表，报 `git worktree list --porcelain -z --expire=now failed`。工作树列表现在可以在取消预览后继续读取。修复见本条所在提交 `fix: 避免预览取消中断工作树列表`，回归见 `cancel_reads_leaves_a_shared_read_running`。
+
 - [x] 主要面板和弹窗支持可配置的搜索、确认、浏览和页签切换，仓库管理器和命令历史支持快捷打开和键盘导航。主窗口检测到剪贴板里的 Git 仓库地址时打开预填的克隆弹窗，每个地址在同一运行期间只提示一次，已提示地址保存在内存中。实现见本条所在提交 `feat: 添加面板和弹窗快捷键与剪贴板克隆提示`。三主题回归见 `e2e/shortcuts.spec.ts` 的 `search follows the active panel and history shortcuts advance matches`、`scoped dialog keys respect the confirmation and search fields`、`keyboard opens and navigates the repository manager and command history` 和 `clipboard clone appears once per URL until the app restarts`。
 
 - [x] 累计差异窗口的分栏 diff 里，默认只有左列能拖选和复制文本，点右列也切不过去。现在点击任一列都会把可选中侧切过去。修复见本条所在提交。回归见 `e2e/baseline.spec.ts` 的 `the cumulative split diff selects the clicked column`，以及三套主题的 `theme panel baseline diff`。

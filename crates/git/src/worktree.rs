@@ -7,7 +7,9 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cli::{check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read};
+use crate::cli::{
+    check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read, with_shared_read,
+};
 use crate::{Error, InProgress};
 
 #[cfg(windows)]
@@ -155,7 +157,9 @@ fn stamp_head(common: &Path, git: &Path, stamp: &mut DefaultHasher) {
 }
 
 pub fn list(repo: &Path) -> Result<Vec<WorktreeRow>, Error> {
-    let output = with_read(|| {
+    // Multiple windows can share a repository snapshot. Keep the registry
+    // read running when one of those windows cancels an old preview.
+    let output = with_shared_read(|| {
         run(
             repo,
             &["worktree", "list", "--porcelain", "-z", "--expire=now"],

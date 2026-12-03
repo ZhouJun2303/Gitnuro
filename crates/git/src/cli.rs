@@ -18,11 +18,18 @@ use crate::Error;
 
 static BUNDLED_GIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProcessKind {
+    Write,
+    Read,
+    SharedRead,
+}
+
 struct Tracked {
     key: String,
     pid: u32,
     generation: u64,
-    read: bool,
+    kind: ProcessKind,
     token: Option<Arc<AtomicBool>>,
     group: crate::proc::Group,
 }
@@ -89,7 +96,7 @@ pub fn common_repo_key(path: &Path) -> String {
 
 thread_local! {
     static OPERATION_REPO: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    static READ_SCOPE: Cell<bool> = const { Cell::new(false) };
+    static PROCESS_KIND: Cell<ProcessKind> = const { Cell::new(ProcessKind::Write) };
     static CANCELLATION: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static TRANSFER_PROGRESS: RefCell<Option<ProgressHook>> = const { RefCell::new(None) };
 }
@@ -117,7 +124,7 @@ pub(crate) fn run_external(repo: &Path, command: &mut Command) -> Result<std::pr
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (child, group) = crate::proc::spawn_prepared(command).map_err(Error::GitMissing)?;
     let pid = child.id();
-    let generation = track(repo_key(&operation_path(repo)), pid, false, group);
+    let generation = track(repo_key(&operation_path(repo)), pid, ProcessKind::Write, group);
     if check_cancelled().is_err() { stop_generation(generation); }
     let output = child.wait_with_output().map_err(Error::GitMissing);
     untrack(pid);
@@ -128,12 +135,23 @@ pub(crate) fn run_external(repo: &Path, command: &mut Command) -> Result<std::pr
 /// Mark `git` processes started inside `body` as reads, so a newer read can stop them
 /// without touching a queued write. Nested scopes restore the previous value.
 pub fn with_read<T>(body: impl FnOnce() -> T) -> T {
-    READ_SCOPE.with(|slot| {
-        let previous = slot.replace(true);
-        let value = body();
-        slot.set(previous);
-        value
-    })
+    with_process_kind(ProcessKind::Read, body)
+}
+
+/// Keep a repository read alive when another view cancels its previews.
+pub(crate) fn with_shared_read<T>(body: impl FnOnce() -> T) -> T {
+    with_process_kind(ProcessKind::SharedRead, body)
+}
+
+fn with_process_kind<T>(kind: ProcessKind, body: impl FnOnce() -> T) -> T {
+    struct Restore(ProcessKind);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PROCESS_KIND.set(self.0);
+        }
+    }
+    let _restore = Restore(PROCESS_KIND.replace(kind));
+    body()
 }
 
 /// Attribute git progress and cancellation to `path` while `body` runs on this thread.
@@ -558,13 +576,13 @@ fn lock_tracked() -> std::sync::MutexGuard<'static, Vec<Tracked>> {
     TRACKED.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-fn track(key: String, pid: u32, read: bool, group: crate::proc::Group) -> u64 {
+fn track(key: String, pid: u32, kind: ProcessKind, group: crate::proc::Group) -> u64 {
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     lock_tracked().push(Tracked {
         key,
         pid,
         generation,
-        read,
+        kind,
         token: CANCELLATION.with(|slot| slot.borrow().clone()),
         group,
     });
@@ -594,11 +612,11 @@ fn stop_generation(generation: u64) {
 /// Stop every `git` process this library started, including grandchildren.
 /// Returns true when a write (not just a read) was among them.
 pub fn cancel_running() -> bool {
-    let entries: Vec<(u64, bool)> = lock_tracked()
+    let entries: Vec<_> = lock_tracked()
         .iter()
-        .map(|item| (item.generation, item.read))
+        .map(|item| (item.generation, item.kind))
         .collect();
-    let stopped_write = entries.iter().any(|(_, read)| !read);
+    let stopped_write = entries.iter().any(|(_, kind)| *kind == ProcessKind::Write);
     for (generation, _) in entries {
         stop_generation(generation);
     }
@@ -611,12 +629,12 @@ pub fn cancel_running() -> bool {
 /// afterwards has a new generation and is left running.
 pub fn cancel_repo(repo: &Path) -> bool {
     let key = repo_key(repo);
-    let entries: Vec<(u64, bool)> = lock_tracked()
+    let entries: Vec<_> = lock_tracked()
         .iter()
         .filter(|item| item.key == key)
-        .map(|item| (item.generation, item.read))
+        .map(|item| (item.generation, item.kind))
         .collect();
-    let stopped_write = entries.iter().any(|(_, read)| !read);
+    let stopped_write = entries.iter().any(|(_, kind)| *kind == ProcessKind::Write);
     for (generation, _) in entries {
         stop_generation(generation);
     }
@@ -628,7 +646,7 @@ pub fn cancel_reads(repo: &Path) {
     let key = repo_key(repo);
     let generations: Vec<u64> = lock_tracked()
         .iter()
-        .filter(|item| item.read && item.key == key)
+        .filter(|item| item.kind == ProcessKind::Read && item.key == key)
         .map(|item| item.generation)
         .collect();
     for generation in generations {
@@ -905,8 +923,7 @@ fn run_prepared_capped(
         crate::proc::spawn_prepared(&mut command).map_err(Error::GitMissing)?;
     let pid = child.id();
     let key = repo_key(&owned);
-    let is_read = READ_SCOPE.with(|slot| slot.get());
-    let generation = track(key, pid, is_read, group);
+    let generation = track(key, pid, PROCESS_KIND.get(), group);
     // Cancellation can race the spawn. Recheck after registration as well.
     if CANCELLATION.with(|slot| slot.borrow().as_ref().is_some_and(|token| token.load(Ordering::Acquire))) {
         stop_generation(generation);
@@ -1994,7 +2011,10 @@ mod cancel_tests {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use super::{cancel_reads, cancel_repo, lock_tracked, repo_key, run, stop_generation, track};
+    use super::{
+        cancel_reads, cancel_repo, lock_tracked, repo_key, run, stop_generation, track, with_read,
+        with_shared_read, ProcessKind, PROCESS_KIND,
+    };
 
     fn sleeper() -> Command {
         let mut command = if cfg!(windows) {
@@ -2025,10 +2045,10 @@ mod cancel_tests {
     fn cancel_repo_does_not_kill_a_later_command() {
         let repo = std::path::Path::new("repo-cancel-later");
         let (mut older, older_group) = crate::proc::spawn_prepared(&mut sleeper()).unwrap();
-        let older_gen = track(repo_key(repo), older.id(), false, older_group);
+        let older_gen = track(repo_key(repo), older.id(), ProcessKind::Write, older_group);
         let _stop_older = StopLater(older_gen);
         let (mut newer, newer_group) = crate::proc::spawn_prepared(&mut sleeper()).unwrap();
-        let newer_gen = track(repo_key(repo), newer.id(), false, newer_group);
+        let newer_gen = track(repo_key(repo), newer.id(), ProcessKind::Write, newer_group);
         let _stop_newer = StopLater(newer_gen);
         let started = Instant::now();
         stop_generation(older_gen);
@@ -2052,10 +2072,10 @@ mod cancel_tests {
     fn cancel_reads_leaves_a_write_running() {
         let repo = std::path::Path::new("repo-cancel-reads");
         let (mut write, write_group) = crate::proc::spawn_prepared(&mut sleeper()).unwrap();
-        let write_gen = track(repo_key(repo), write.id(), false, write_group);
+        let write_gen = track(repo_key(repo), write.id(), ProcessKind::Write, write_group);
         let _stop_write = StopLater(write_gen);
         let (mut read, read_group) = crate::proc::spawn_prepared(&mut sleeper()).unwrap();
-        let read_gen = track(repo_key(repo), read.id(), true, read_group);
+        let read_gen = track(repo_key(repo), read.id(), ProcessKind::Read, read_group);
         let _stop_read = StopLater(read_gen);
         cancel_reads(repo);
         assert!(write.try_wait().unwrap().is_none(), "write was killed");
@@ -2064,6 +2084,21 @@ mod cancel_tests {
         cancel_repo(repo);
         let status = write.wait().unwrap();
         assert!(!status.success(), "{status}");
+    }
+
+    #[test]
+    fn cancel_reads_leaves_a_shared_read_running() {
+        let repo = std::path::Path::new("repo-cancel-shared-read");
+        let (mut shared, group) = crate::proc::spawn_prepared(&mut sleeper()).unwrap();
+        let generation = with_read(|| {
+            with_shared_read(|| track(repo_key(repo), shared.id(), PROCESS_KIND.get(), group))
+        });
+        let _stop_shared = StopLater(generation);
+
+        cancel_reads(repo);
+        assert!(shared.try_wait().unwrap().is_none(), "shared read was killed");
+        assert!(!cancel_repo(repo), "shared read was counted as a write");
+        assert!(!shared.wait().unwrap().success());
     }
 
     #[test]
