@@ -57,6 +57,7 @@ import {
 import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, baselineFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, reloadHistoryPatches, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { broadcastHistoryScope, onHistoryScopeChange, onHistoryScopeRequest, requestHistoryScope as sendHistoryScopeRequest, type HistoryScope } from "./history-scope";
 import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, refreshBaseline as refreshBaselineView, reloadBaselineDiff, readBaselineFilter, saveBaselineFilter, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit, type BaselineFilter } from "./baseline.svelte";
 import { fileExtension } from "../fileType";
 import type { MergeDocument } from "./mergeLayout";
@@ -1714,7 +1715,7 @@ export class ShellState {
     this.detachedPane = target;
     this.lastDetachedSync = `${target}\0${repo}`;
     try {
-      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", base: this.baseline?.id ?? "" });
+      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, file: target === "history" ? this.historyFilter : "", rev: this.selectedCommit ?? "", base: this.baseline?.id ?? "" });
     } catch (error) {
       this.detachedPane = null;
       this.lastDetachedSync = "";
@@ -1745,7 +1746,7 @@ export class ShellState {
       if (this.lastDetachedSync === key) return;
       this.lastDetachedSync = key;
       try {
-        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", focus: false, base: this.baseline?.id ?? "" });
+        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, file: pane === "history" ? this.historyFilter : "", rev: this.selectedCommit ?? "", focus: false, base: this.baseline?.id ?? "" });
       } catch (error) {
         this.lastDetachedSync = "";
         this.actionError = this.message(error);
@@ -1796,6 +1797,75 @@ export class ShellState {
       await this.selectCommit(id);
     } finally {
       this.remoteCommitFocus = false;
+    }
+  }
+
+
+  /** The filters the detached commit list mirrors while the sidebar stays in this window. */
+  historyScope(): HistoryScope {
+    const worktree = this.worktreeHistory;
+    return {
+      repo: this.repoPath() ?? "",
+      allBranches: this.allBranches,
+      branches: [...this.graphBranches],
+      solo: this.graphSolo ?? "",
+      file: this.historyFilter,
+      worktree: worktree ? { path: worktree.path, base: worktree.base, baseName: worktree.baseName } : null,
+    };
+  }
+
+
+  /** Send the current list filters to the window that shows the commit list. */
+  pushHistoryScope() {
+    if (this.standalone || this.mode !== "live" || !this.repoPath()) return;
+    broadcastHistoryScope(this.historyScope(), "main");
+  }
+
+
+  /** A filter cleared inside the list window also clears it in the sidebar window. */
+  shareHistoryScope() {
+    if (this.standalone !== "commits" || this.mode !== "live" || !this.repoPath()) return;
+    broadcastHistoryScope(this.historyScope(), "list");
+  }
+
+
+  /** Ask the sidebar window for its filters after opening or regaining focus. */
+  requestHistoryScope() {
+    if (this.standalone !== "commits") return;
+    const repo = this.repoPath();
+    if (repo) sendHistoryScopeRequest(repo);
+  }
+
+
+  /** Clearing the file filter from either window reloads the branch-scoped list. */
+  clearHistoryFileFilter() {
+    this.historyFilter = "";
+    this.shareHistoryScope();
+    if (this.mode === "live") void this.loadContext(undefined, { history: true, flow: true }, { cancel: this.standalone !== "commits" });
+  }
+
+
+  /** A filter click in the main window reloads the list window with the same scope. */
+  async applyHistoryScope(scope: HistoryScope) {
+    const repo = this.repoPath() ?? "";
+    if (!repo || (scope.repo && !this.pathsMatch(scope.repo, repo))) return;
+    const branches = [...new Set(scope.branches.filter((name) => name.length > 0))];
+    const worktree = scope.worktree;
+    const current = this.worktreeHistory;
+    const sameWorktree = !worktree === !current
+      && (!worktree || (!!current && current.path === worktree.path && current.base === worktree.base && current.baseName === worktree.baseName));
+    if (this.allBranches === scope.allBranches && this.same(this.graphBranches, branches)
+      && (this.graphSolo ?? "") === scope.solo && this.historyFilter === scope.file && sameWorktree) return;
+    this.allBranches = scope.allBranches;
+    this.graphBranches = branches;
+    this.graphSolo = scope.solo || null;
+    this.historyFilter = scope.file;
+    this.worktreeHistory = worktree ? { ...worktree } : null;
+    if (this.mode !== "live") return;
+    try {
+      await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+    } catch (error) {
+      this.actionError = this.message(error);
     }
   }
 
@@ -3337,7 +3407,12 @@ export class ShellState {
       this.standalone = "commits";
       this.section = "history";
       if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.file !== this.historyFilter) {
+        this.historyFilter = nav.file;
+        if (this.mode === "live") await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+      }
       if (nav.rev) this.highlightCommit(nav.rev);
+      this.requestHistoryScope();
       return;
     }
     if (nav.view === "commit") {
@@ -3959,9 +4034,9 @@ export class ShellState {
 
 
 
-  async loadContext(operation?: string, parts: { history: boolean; flow: boolean; deferHistory?: boolean } = { history: true, flow: true }) {
+  async loadContext(operation?: string, parts: { history: boolean; flow: boolean; deferHistory?: boolean } = { history: true, flow: true }, options: { cancel?: boolean } = {}) {
     if (parts.history) this.historyRefreshPending = false;
-    return loadContext(this, operation, parts);
+    return loadContext(this, operation, parts, options);
   }
 
   refreshPendingHistory() {
@@ -8876,6 +8951,18 @@ export class ShellState {
       untrack(() => this.rememberHistoryFilter());
     });
     $effect(() => {
+      // The commit list may live in its own window; mirror every sidebar filter change there.
+      this.detachedPane;
+      this.allBranches;
+      this.graphBranches;
+      this.graphSolo;
+      this.historyFilter;
+      this.worktreeHistory;
+      this.snapshot?.path;
+      this.mode;
+      untrack(() => this.pushHistoryScope());
+    });
+    $effect(() => {
       if (!this.busy) this.releaseWriteWaiters();
     });
     $effect(() => {
@@ -9117,6 +9204,7 @@ export class ShellState {
       if (this.inApp() && !document.hidden) {
         this.checkUpdateForCurrentDay();
         this.requestAutomaticFetch("focus");
+        if (this.standalone === "commits") this.requestHistoryScope();
         if (!this.standalone && this.mode === "live" && this.snapshot && !this.refreshing) {
           void this.refresh("status", true);
         }
@@ -9133,6 +9221,19 @@ export class ShellState {
       if (this.prefsBaseline) this.prefsBaseline = { ...this.prefsBaseline, theme };
       if (!pendingAppearance()) this.settings.theme = theme;
     });
+    const stopHistoryScope = onHistoryScopeChange((scope) => {
+      if (this.standalone === "commits") {
+        if (scope.from === "main") void this.applyHistoryScope(scope);
+        return;
+      }
+      if (!this.standalone && scope.from === "list") void this.applyHistoryScope(scope);
+    });
+    const stopHistoryScopeRequest = onHistoryScopeRequest((repo) => {
+      if (this.standalone || this.mode !== "live") return;
+      const current = this.repoPath() ?? "";
+      if (repo && current && !this.pathsMatch(repo, current)) return;
+      broadcastHistoryScope(this.historyScope(), "main", true);
+    });
     const onRememberPointer = this.rememberPointer.bind(this);
     window.addEventListener("keydown", onShortcut);
     window.addEventListener("focus", onWindowFocus);
@@ -9148,6 +9249,8 @@ export class ShellState {
     stopTaskMonitor();
     stopLocale();
     stopAppearance();
+    stopHistoryScope();
+    stopHistoryScopeRequest();
     this.stopDailyUpdateCheck();
     window.clearTimeout(historyTimer);
     window.removeEventListener("keydown", onShortcut);
@@ -9324,6 +9427,13 @@ export class ShellState {
       else if (queryRev) {
         if (queryView === "commit") await this.selectCommit(queryRev);
         else this.highlightCommit(queryRev);
+      }
+      if (queryView === "commits") {
+        if ((queryFile ?? "") !== this.historyFilter) {
+          this.historyFilter = queryFile ?? "";
+          if (this.mode === "live") await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+        }
+        this.requestHistoryScope();
       }
     }
     return;

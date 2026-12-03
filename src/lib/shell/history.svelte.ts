@@ -240,13 +240,14 @@ function readCancelled(error: unknown) {
     return /awegit:cancelled:/i.test(text);
 }
 
-export function loadContext(shell: ShellState, operation?: string, parts: ContextParts = { history: true, flow: true }): Promise<void> {
+export function loadContext(shell: ShellState, operation?: string, parts: ContextParts = { history: true, flow: true }, options: { cancel?: boolean } = {}): Promise<void> {
     // Publishing the status and refs changes the resolved branch scope during an open.
     const key = JSON.stringify([shell.openGen, historyInputs(shell), shell.settings.commitSort, shell.logLimit, parts, operation]);
     const current = contextReads.get(shell);
     if (current?.key === key) return current.promise;
     const path = shell.repoPath();
-    if (path) cancelReads(path, [...STATUS_READS, "repository_refs", "in_progress", "merge_state"]);
+    // A filter click in another window must not cancel the reads that window is refreshing.
+    if (path && options.cancel !== false) cancelReads(path, [...STATUS_READS, "repository_refs", "in_progress", "merge_state"]);
     const promise = readContext(shell, operation, parts).catch((error) => {
       // Changing the branch filter intentionally cancels the previous read.
       // Callers often fire-and-forget this refresh, so an expected cancellation
@@ -608,7 +609,8 @@ export function clearHistoryFilter(shell: ShellState) {
     shell.graphSolo = null;
     shell.graphBranches = [];
     shell.historyFilter = "";
-    if (shell.mode === "live") void shell.loadContext();
+    shell.shareHistoryScope();
+    if (shell.mode === "live") void shell.loadContext(undefined, { history: true, flow: true }, { cancel: shell.standalone !== "commits" });
   }
 
 export function isCommitUnpushed(shell: ShellState, commit: { unpushed?: boolean; refs?: string[]; badges?: string[]; id?: string }) {

@@ -13,6 +13,46 @@ async function clearFilter(page: Page) {
   await expect(page.locator('.history-filter-toggle[aria-pressed="true"]')).toHaveCount(0);
 }
 
+test("the detached commit list receives every branch filter change", async ({ page }) => {
+  await openLabScene(page, "history", ".commit-row", { locale: "en" });
+  await page.locator(".history-head .pane-float").click();
+  await expect(page.locator('.history-stage[data-detached="history"]')).toHaveCount(1);
+  await page.evaluate(() => {
+    const scopes: unknown[] = [];
+    const channel = new BroadcastChannel("awegit-history-scope");
+    channel.onmessage = ({ data }) => scopes.push(data);
+    (window as Window & { scopeMessages?: unknown[]; scopeChannel?: BroadcastChannel }).scopeMessages = scopes;
+    (window as Window & { scopeMessages?: unknown[]; scopeChannel?: BroadcastChannel }).scopeChannel = channel;
+  });
+  try {
+    await toggleBranch(page, "topic");
+    await expect.poll(() => page.evaluate(() => (window as Window & { scopeMessages?: unknown[] }).scopeMessages ?? []))
+      .toContainEqual(expect.objectContaining({ allBranches: false, branches: ["topic"], solo: "", file: "", worktree: null }));
+    await clearFilter(page);
+    await expect.poll(() => page.evaluate(() => (window as Window & { scopeMessages?: unknown[] }).scopeMessages ?? []))
+      .toContainEqual(expect.objectContaining({ allBranches: true, branches: [], solo: "" }));
+  } finally {
+    await page.evaluate(() => (window as Window & { scopeChannel?: BroadcastChannel }).scopeChannel?.close());
+  }
+});
+
+test("a standalone commit list follows the sidebar branch filter", async ({ page, context }) => {
+  await openLabScene(page, "history", ".commit-row", { locale: "en" });
+  const list = await context.newPage();
+  await list.goto("/?scene=history&view=commits&locale=en", { waitUntil: "domcontentloaded" });
+  await expect(list.locator(".history-stage")).toBeVisible({ timeout: 90_000 });
+  await expect(list.locator(".history .commit-row").first()).toBeVisible({ timeout: 90_000 });
+
+  const filtered = list.waitForRequest((request) => {
+    if (!request.url().endsWith("/__lab/invoke") || request.method() !== "POST") return false;
+    const body = request.postDataJSON() as { cmd?: string; args?: { revs?: string[] } };
+    return body?.cmd === "commit_log" && Array.isArray(body.args?.revs) && body.args.revs.includes("refs/heads/topic");
+  });
+  await toggleBranch(page, "topic");
+  await filtered;
+  await expect(list.locator(".history .commit-row").first()).toBeVisible();
+});
+
 for (const theme of ["apple", "light", "dark"] as const) {
   test(`${theme}: repositories remember separate branch filters after reopening and clearing`, async ({ page, browser }) => {
     await pinLabSettings(page, { theme });

@@ -91,7 +91,7 @@
             {/if}
             {@render searchToggle("commit", shell.tr("chrome.findCommits"))}
             {#if shell.historyFilter}
-              <button class="text-button" type="button" onclick={() => { shell.historyFilter = ""; void shell.loadContext(); }}>{shell.tr("chrome.allCommits")}</button>
+              <button class="text-button" type="button" onclick={() => shell.clearHistoryFileFilter()}>{shell.tr("chrome.allCommits")}</button>
             {/if}
             {#if !shell.standalone}<PaneMaxButton pane="history" />{/if}
             <PaneFloatButton pane="history" />
