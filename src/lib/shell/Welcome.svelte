@@ -53,7 +53,7 @@
             {#if shell.settings.recent.length > 2}
               <div class="search-wrap">
                 {#if shell.searchOpen.recent}
-                  <input class="search recent-input" placeholder={shell.tr("chrome.searchRecent")} aria-label={shell.tr("chrome.searchRecent")} bind:value={shell.recentQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("recent", event)} onblur={() => shell.searchBlur("recent")} />
+                  <input class="search recent-input" data-panel-search="recent" placeholder={shell.tr("chrome.searchRecent")} aria-label={shell.tr("chrome.searchRecent")} bind:value={shell.recentQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("recent", event)} onblur={() => shell.searchBlur("recent")} />
                 {/if}
                 {@render searchToggle("recent", shell.tr("chrome.searchRecent"))}
               </div>
@@ -78,7 +78,7 @@
       </div>
     </div>
 {#snippet searchToggle(key: SearchKey, label: string)}
-    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" aria-label={label} aria-pressed={shell.searchOpen[key]} title={label} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
+    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" data-panel-search-toggle={key} aria-label={label} aria-pressed={shell.searchOpen[key]} title={shell.shortcutTitle(label, "search")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
       {#if shell.searchOpen[key]}
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
       {:else}

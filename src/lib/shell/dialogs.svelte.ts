@@ -9,7 +9,7 @@ import { broadcastAppearance, confirmAppearance } from "../appearance";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commits, diffs, sampleConflictText, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
-import { clipboardRemote, cloneTarget, cloneUrl, remoteFromText, repoNameFromUrl, safeFolderName } from "../clonePath";
+import { clipboardCloneUrl, clipboardRemote, cloneTarget, cloneUrl, remoteFromText, repoNameFromUrl, safeFolderName } from "../clonePath";
 import {
     badge,
     type BlameLine,
@@ -1252,7 +1252,7 @@ export function beginOpen(shell: ShellState) {
   }
 
 export async function readClipboardText(shell: ShellState) {
-    if (shell.inApp()) {
+    if (shell.inApp() || shell.labSceneId === "clipboard-clone") {
       try {
         const text = await invoke<string>("clipboard_text");
         if (text.trim()) return text;
@@ -1267,16 +1267,24 @@ export async function readClipboardText(shell: ShellState) {
     }
   }
 
-export async function beginClone(shell: ShellState, intent: "clone" | "init" = "clone") {
+export async function beginClone(shell: ShellState, intent: "clone" | "init" = "clone", suggestedUrl?: string) {
     const roots = shell.sourceRootList();
     shell.cloneIntent = intent;
     shell.cloneRoot = roots.find((root) => root.path === shell.settings.cloneDirectory)?.path ?? roots[0]?.path ?? "";
     shell.cloneNameManual = false;
-    const copied = intent === "clone" ? clipboardRemote(await shell.readClipboardText()) : "";
-    shell.draft = copied;
-    shell.cloneFolder = repoNameFromUrl(copied);
+    shell.cloneFromClipboard = suggestedUrl !== undefined;
+    shell.draft = suggestedUrl ?? "";
+    shell.cloneFolder = repoNameFromUrl(shell.draft);
     shell.actionError = null;
     shell.dialog = "clone";
+    if (intent !== "clone" || suggestedUrl !== undefined) return;
+
+    const generation = shell.dialogLoadGen;
+    const text = await shell.readClipboardText();
+    if (generation !== shell.dialogLoadGen || shell.draft || shell.cloneNameManual) return;
+    const recognized = clipboardCloneUrl(text);
+    shell.onCloneUrl(recognized || clipboardRemote(text));
+    if (recognized) shell.clipboardCloneUrls.add(recognized);
   }
 
 export function onCloneUrl(shell: ShellState, value: string) {

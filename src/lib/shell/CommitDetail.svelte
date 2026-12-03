@@ -177,9 +177,9 @@
               {/if}
               {#if shell.selectedCommit || shell.commitDetail}
                 {#if shell.searchOpen.detail}
-                  <input class="search detail-filter" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />
+                  <input class="search detail-filter" data-panel-search="detail" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />
                 {/if}
-                <button class="icon-btn search-toggle" class:on={shell.searchOpen.detail} type="button" aria-label={shell.tr("chrome.filterFiles")} aria-pressed={shell.searchOpen.detail} title={shell.tr("chrome.filterFiles")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch("detail")}>
+                <button class="icon-btn search-toggle" class:on={shell.searchOpen.detail} type="button" data-panel-search-toggle="detail" aria-label={shell.tr("chrome.filterFiles")} aria-pressed={shell.searchOpen.detail} title={shell.shortcutTitle(shell.tr("chrome.filterFiles"), "search")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch("detail")}>
                   {#if shell.searchOpen.detail}
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
                   {:else}

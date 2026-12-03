@@ -102,6 +102,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "operation-flow-completed", group: "仓库状态", title: "冲突流程完成 · 默认保持窗口打开", repo: "even", ready: '.flow-header > .flow-badge[data-state="completed"]', href: "/?scene=operation-flow-completed&view=flow&file=live" }),
   scene({ id: "operation-flow-long", group: "仓库状态", title: "长操作流程", repo: "even", ready: ".flow-node.active", href: "/?scene=operation-flow-long&view=flow&file=live" }),
   scene({ id: "welcome", group: "主界面", title: "欢迎页", repo: "", ready: ".welcome-view" }),
+  scene({ id: "clipboard-clone", group: "弹窗", title: "剪贴板克隆提示", repo: "", ready: "[data-clipboard-clone]" }),
   scene({ id: "changes", group: "主界面", title: "变更", repo: "full", ready: ".file-list" }),
   scene({ id: "commit-too-long", group: "主界面", title: "提交校验 · 标题超长", repo: "full", ready: ".composer .validation-error" }),
   scene({ id: "commit-no-staged", group: "主界面", title: "提交校验 · 没有暂存更改", repo: "even", ready: "#commit-feedback" }),

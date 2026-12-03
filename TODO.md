@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 主要面板和弹窗支持可配置的搜索、确认、浏览和页签切换，仓库管理器和命令历史支持快捷打开和键盘导航。主窗口检测到剪贴板里的 Git 仓库地址时打开预填的克隆弹窗，每个地址在同一运行期间只提示一次，已提示地址保存在内存中。实现见本条所在提交 `feat: 添加面板和弹窗快捷键与剪贴板克隆提示`。三主题回归见 `e2e/shortcuts.spec.ts` 的 `search follows the active panel and history shortcuts advance matches`、`scoped dialog keys respect the confirmation and search fields`、`keyboard opens and navigates the repository manager and command history` 和 `clipboard clone appears once per URL until the app restarts`。
+
 - [x] 累计差异窗口的分栏 diff 里，默认只有左列能拖选和复制文本，点右列也切不过去。现在点击任一列都会把可选中侧切过去。修复见本条所在提交。回归见 `e2e/baseline.spec.ts` 的 `the cumulative split diff selects the clicked column`，以及三套主题的 `theme panel baseline diff`。
 
 - [x] 累计差异等独立查看窗口里右键「在文本编辑工具中打开」没有反应：这些窗口的权限清单缺少 `allow-open-editor`，命令被 ACL 拒绝。另外，编辑器配置指向 Cursor 的 `resources/app/bin/cursor.cmd` 时会先经过 `cmd.exe` 和 Node 启动脚本，打开很慢；现在直接启动同安装目录的 `Cursor.exe`。修复见本条所在提交。回归见 `viewer_windows_cannot_run_writes`、`cursor_cli_shim_launches_the_app_executable` 和 `e2e/baseline.spec.ts` 的 `the cumulative diff line menu opens the configured editor`。

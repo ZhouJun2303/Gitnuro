@@ -390,7 +390,7 @@ pnpm package:mac
 
 首选项的“键盘快捷键”独立页面可搜索全部动作，点击现有按键重新录入、添加或清除组合键，也能单项或全部恢复默认。冲突会提示占用的动作，修改后立即保存到设置文件。未自定义的动作保持下表默认值；`Ctrl+P` 默认打开快速启动，应用内不再触发打印。
 
-下面是 Windows 上的按键。macOS 上，除了切换标签的 `Ctrl+Tab` 和 `Ctrl+Shift+Tab`、最大化区域的 `Ctrl+M`，以及独立窗口的 `Ctrl+D`，其余带 Ctrl 的组合改为 Command。方向键仍是上、下。`Escape` 关闭当前对话框。
+下面是 Windows 上的按键。macOS 上，除了切换标签的 `Ctrl+Tab` 和 `Ctrl+Shift+Tab`、最大化区域的 `Ctrl+M`，以及独立窗口的 `Ctrl+D`，其余带 Ctrl 的组合改为 Command。方向键仍是上、下。搜索、确认和浏览快捷键由当前面板或最上层弹窗处理。`Escape` 优先清空有内容的弹窗搜索框，再关闭当前弹窗。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -414,14 +414,20 @@ pnpm package:mac
 | 打开仓库 | `Ctrl+O` 或 `Ctrl+T` |
 | 关闭标签页 | `Ctrl+W` |
 | 重新打开关闭的标签 | `Ctrl+Shift+T` |
-| 上一个 / 下一个标签 | `Ctrl+Shift+Tab` / `Ctrl+Tab` |
+| 上一个 / 下一个标签或弹窗页签 | `Ctrl+Shift+Tab` / `Ctrl+Tab` |
 | 变更 / 历史 | `Ctrl+1` / `Ctrl+2` |
 | 当前分支 / 所有分支 | `Ctrl+Shift+A` |
 | 定位当前分支 | `Ctrl+0` |
 | 最大化 / 恢复当前区域 | `Ctrl+M` |
 | 独立窗口 / 还原提交列表或详情 | `Ctrl+D` |
 | 快速启动 | `Ctrl+K` 或 `Ctrl+P` |
-| 搜索提交 | `Ctrl+F` |
+| 搜索当前面板 | `Ctrl+F` |
+| 搜索提交 | `Ctrl+Shift+2` |
+| 下一条 / 上一条提交匹配 | `F3` / `Shift+F3` |
+| 仓库管理器 | `Ctrl+Shift+O` |
+| 命令历史 | `Ctrl+Shift+J` |
+| 确认当前弹窗 | `Ctrl+Enter` |
+| 浏览当前弹窗的文件或目录 | `Ctrl+O` |
 | 后退 / 前进 | `Alt+Left` / `Alt+Right` |
 | 设置 | `Ctrl+,` |
 | 切换中英文 | `Ctrl+Alt+L` |

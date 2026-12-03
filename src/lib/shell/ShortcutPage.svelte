@@ -10,10 +10,11 @@
   let conflict = $state("");
 
   const groups: { name: string; actions: Shortcut[] }[] = [
-    { name: "shortcutGroupApp", actions: ["exit", "settings", "switchLanguage", "launch", "zoomIn", "zoomOut", "performance"] },
+    { name: "shortcutGroupApp", actions: ["exit", "settings", "switchLanguage", "launch", "repositoryManager", "commandLog", "zoomIn", "zoomOut", "performance"] },
     { name: "shortcutGroupRepo", actions: ["refresh", "pull", "push", "fetch", "quickFetch", "quickPull", "quickPush", "branch", "stash", "tag", "clone", "init", "open", "terminal", "explorer"] },
     { name: "shortcutGroupNavigate", actions: ["newTab", "closeTab", "reopen", "tabLeft", "tabRight", "back", "forward", "changes", "commits", "reveal", "filterBranch", "maximize", "detach"] },
-    { name: "shortcutGroupChanges", actions: ["commit", "commitPush", "stageToggle", "stageAll", "discard", "copy", "selectAll", "pastePatch", "search", "up", "down"] },
+    { name: "shortcutGroupChanges", actions: ["commit", "commitPush", "stageToggle", "stageAll", "discard", "copy", "selectAll", "pastePatch", "search", "searchCommits", "nextMatch", "previousMatch", "up", "down"] },
+    { name: "shortcutGroupDialogs", actions: ["dialogConfirm", "dialogBrowse"] },
   ];
   const visible = $derived.by(() => {
     shell.settings.shortcuts;
@@ -75,7 +76,7 @@
 </script>
 
 <div class="shortcut-toolbar">
-  <input type="search" bind:value={query} placeholder={shell.tr("dialog.shortcutSearch")} aria-label={shell.tr("dialog.shortcutSearch")} />
+  <input type="search" data-dialog-search bind:value={query} placeholder={shell.tr("dialog.shortcutSearch")} aria-label={shell.tr("dialog.shortcutSearch")} />
   <button type="button" class="text-button" onclick={resetAll} disabled={Object.keys(shell.settings.shortcuts).length === 0}>{shell.tr("dialog.shortcutResetAll")}</button>
 </div>
 

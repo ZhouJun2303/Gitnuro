@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { getShell } from "./context";
+  import { shortcut } from "../keys";
   import MergePane from "./MergePane.svelte";
   import { MergeDocument, type MergeSourceSide } from "./mergeLayout";
   import type { ConflictParty } from "../status";
@@ -286,7 +287,7 @@
   }
 
   function trapTab(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !panel) return;
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || !panel) return;
     const nodes = [...panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
       .filter((node) => node.tabIndex >= 0 && node.offsetParent !== null);
     if (nodes.length === 0) return;
@@ -374,7 +375,7 @@
 {/if}
 
 {#snippet mergeSurface()}
-    <div class="merge-panel standalone" data-layer="text-merge" bind:this={panel} role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1" onkeydown={(event) => { if (event.key === "Escape" && !shell.confirmAsk) { event.preventDefault(); event.stopPropagation(); closePanel(); return; } trapTab(event); }}>
+    <div class="merge-panel standalone" data-layer="text-merge" bind:this={panel} role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1" onkeydown={(event) => { if (!event.defaultPrevented && !event.isComposing && shortcut(event, true) === "exit" && !shell.confirmAsk) { event.preventDefault(); event.stopPropagation(); if (!event.repeat) closePanel(); return; } trapTab(event); }}>
       <header class="merge-panel-title">
         <strong>{shell.tr("dialog.mergeTitle")}</strong>
         {#if shell.mergeLoading}<span role="status">{shell.tr("chrome.reading")}</span>{/if}
@@ -547,7 +548,7 @@
           <button class="text-button merge-continue" type="button" disabled={shell.mergeApplying || shell.conflicted} onclick={() => void shell.continueFlow()}>{shell.flowLabel()}</button>
         {/if}
         <button class="text-button" type="button" disabled={shell.mergeApplying} onclick={() => closePanel()}>{shell.tr("chrome.cancel")}</button>
-        <button class="commit" type="button" disabled={shell.mergeApplying || !canResolve} title={!canResolve ? shell.tr(shell.mergeKind === "file" ? "dialog.mergePickFile" : "dialog.mergeUnresolved", shell.mergeKind === "file" ? {} : { count: String(unresolved) }) : undefined} onclick={() => void resolve()}>{shell.tr("dialog.mergeResolve")}</button>
+        <button class="commit" type="button" data-dialog-primary disabled={shell.mergeApplying || !canResolve} title={!canResolve ? shell.tr(shell.mergeKind === "file" ? "dialog.mergePickFile" : "dialog.mergeUnresolved", shell.mergeKind === "file" ? {} : { count: String(unresolved) }) : shell.shortcutTitle(shell.tr("dialog.mergeResolve"), "dialogConfirm")} onclick={() => void resolve()}>{shell.tr("dialog.mergeResolve")}</button>
       </footer>
     </div>
 {/snippet}

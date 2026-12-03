@@ -7,7 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
-import { clipboardRemote, cloneTarget, cloneUrl, remoteFromText, remoteNameFromUrl, repoNameFromUrl, safeFolderName } from "../clonePath";
+import { clipboardCloneUrl, cloneTarget, remoteNameFromUrl } from "../clonePath";
 import { featuresPageUrl } from "../featuresPage";
 import { CommitSelection, type CommitSelectionEvent } from "./commitSelection.svelte";
 import { applyFont, loadFont, useDownloadedFont, type FontStatus, type FontOption, type FontProgress } from "../fonts";
@@ -16,7 +16,7 @@ import { resolveLocale, translate } from "../i18n";
 import { broadcastLocale, onLocaleChange } from "../i18n/sync";
 import { confirmAppearance, isAppearance, onAppearanceChange, pendingAppearance, rememberAppearance, resolveAppearance, type Appearance } from "../appearance";
 import { commitTypesOf, isBuiltinCommitType, isCommentary, isCommitType, joinSubject, splitSubject, subjectFitsConvention, typeMessageKey, type CommitType } from "./commitMessage";
-import { configureShortcuts, shortcut, shortcutLabel, typing } from "../keys";
+import { configureShortcuts, editing, shortcut, shortcutLabel, typing, type Shortcut } from "../keys";
 import { branchGroup, changedRanges, commitHaystacks, commitHitIndexes, formatWhen, gravatarUrl, hitContains, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type SplitRow } from "../view";
 import { CommitGraph, expandedHistory, foldHistory, graphParents, mergeCollapsed, sameGraphPrefix, type MergeCollapse } from "../commitGraph";
 import {
@@ -973,6 +973,10 @@ export class ShellState {
 
   cloneIntent = $state<"clone" | "init">("clone");
 
+  cloneFromClipboard = $state(false);
+
+  clipboardCloneUrls = new Set<string>();
+
 
   cloneJob = $state<{ name: string; destination: string; workspace: string } | null>(null);
 
@@ -1241,9 +1245,6 @@ export class ShellState {
 
 
   passUser = $state("");
-
-
-  searchEl = $state<HTMLInputElement | null>(null);
 
 
   launchEl = $state<HTMLInputElement | null>(null);
@@ -6139,9 +6140,17 @@ export class ShellState {
 
 
   searchKeys(key: SearchKey, event: KeyboardEvent) {
-    if (event.key !== "Escape") return;
+    if (event.isComposing || shortcut(event) !== "exit") return;
+    event.preventDefault();
     event.stopPropagation();
     this.closeSearch(key);
+    document.querySelector<HTMLButtonElement>(`[data-panel-search-toggle="${key}"]`)?.focus();
+  }
+
+  shortcutTitle(label: string, action: Shortcut) {
+    this.settings.shortcuts;
+    const key = shortcutLabel(action);
+    return key ? `${label} (${key})` : label;
   }
 
 
@@ -7162,8 +7171,41 @@ export class ShellState {
 
 
 
-  async beginClone(intent: "clone" | "init" = "clone") {
-    return beginClone(this, intent);
+  async beginClone(intent: "clone" | "init" = "clone", suggestedUrl?: string) {
+    return beginClone(this, intent, suggestedUrl);
+  }
+
+  private watchClipboardClone() {
+    let stopped = false;
+    let reading = false;
+    const ready = () => !stopped && !document.hidden && document.hasFocus()
+      && (this.mode === "live" || this.mode === "error") && !this.busy && !this.cloneJob
+      && !this.dialog && !this.confirmAsk && !this.textMerge && !this.launchOpen && !this.menu
+      && !this.commandLogOpen && !this.repoPickerOpen && !this.forgeOpen
+      && !editing(document.activeElement);
+    const check = async () => {
+      if (reading || !ready()) return;
+      reading = true;
+      try {
+        const text = await invoke<string>("clipboard_text");
+        if (!ready()) return;
+        const url = clipboardCloneUrl(text);
+        if (!url || this.clipboardCloneUrls.has(url)) return;
+        this.clipboardCloneUrls.add(url);
+        await this.beginClone("clone", url);
+      } catch {
+        // The clipboard can be unavailable while another application owns it.
+      } finally {
+        reading = false;
+      }
+    };
+    const stop = subscribeUpdate(check, 1500, true);
+    window.addEventListener("focus", check);
+    return () => {
+      stopped = true;
+      stop();
+      window.removeEventListener("focus", check);
+    };
   }
 
 
@@ -8700,70 +8742,77 @@ export class ShellState {
 
 
 
-  activateLayer(event: KeyboardEvent) {
-    if (event.key === "Escape" && this.confirmAsk) {
+  private activateLayer(event: KeyboardEvent, action: Shortcut | null) {
+    const root = document.querySelector<HTMLElement>(this.confirmAsk ? "[data-confirm]" : this.dialog ? "[data-dialog]" : ".merge-panel.standalone");
+    if (!root) return;
+    if (action === "exit") {
       event.preventDefault();
-      this.confirmAsk = null;
-      return true;
-    }
-    if (event.key === "Escape" && this.textMerge) {
-      event.preventDefault();
-      this.closeTextMerge();
-      return true;
-    }
-    if (event.key === "Escape" && this.dialog) {
-      event.preventDefault();
-      if (this.dialog === "editorImport") {
-        this.closeEditorImport();
-        return true;
+      if (event.repeat) return;
+      const search = event.target;
+      if (search instanceof HTMLInputElement && search.hasAttribute("data-dialog-search") && search.value) {
+        search.value = "";
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
       }
-      if (this.dialog === "prefs") void this.savePrefs(true);
-      this.dialog = null;
-      return true;
+      root.querySelector<HTMLButtonElement>("[data-dialog-cancel], .dialog-close, .merge-close")?.click();
+      return;
     }
-    const bare = event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing;
-    if (!bare || this.launchOpen || this.menu) return false;
-    if (this.confirmAsk) {
-      const target = event.target;
-      if (target instanceof Element && target.closest("[data-confirm]")) return false;
+    if (action === "search") {
       event.preventDefault();
-      if (this.confirmAsk.revert?.commit && !this.confirmAsk.revert.message.trim()) return true;
-      const run = this.confirmAsk.run;
-      this.confirmAsk = null;
-      run();
-      return true;
+      root.querySelector<HTMLElement>("[data-dialog-search]")?.focus();
+      return;
     }
-    if (this.textMerge) {
-      const target = event.target;
-      const inside = target instanceof Element && !!target.closest(".merge-panel");
-      if (inside && (typing(event) || target instanceof HTMLButtonElement)) return false;
-      const button = document.querySelector<HTMLButtonElement>(".merge-panel .commit");
-      if (button && !button.disabled) {
-        event.preventDefault();
-        button.click();
-        return true;
+    if (action === "tabLeft" || action === "tabRight") {
+      const group = root.querySelector(".pref-nav, [role=tablist]");
+      const tabs = [...(group?.querySelectorAll<HTMLButtonElement>("button.pref-nav-item, button[role=tab]:enabled") ?? [])];
+      if (tabs.length === 0) return;
+      event.preventDefault();
+      const active = tabs.findIndex((tab) => tab.matches('[aria-current="page"], [aria-selected="true"]'));
+      const next = tabs[(Math.max(0, active) + (action === "tabLeft" ? -1 : 1) + tabs.length) % tabs.length];
+      next.focus();
+      next.click();
+      return;
+    }
+    if (action === "dialogBrowse") {
+      event.preventDefault();
+      if (!event.repeat) root.querySelector<HTMLButtonElement>("[data-dialog-browse]")?.click();
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const bareEnter = event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const submitFromPanel = bareEnter && !this.confirmAsk && !typing(event) && !target?.closest("button, a");
+    if (action !== "dialogConfirm" && !submitFromPanel) return;
+    const primary = action === "dialogConfirm" ? root.querySelector<HTMLButtonElement>("[data-dialog-primary]") : null;
+    const button = primary ?? root.querySelector<HTMLButtonElement>("button.commit[type=submit], .merge-panel .commit");
+    if (action === "dialogConfirm" || button) event.preventDefault();
+    if (!button) return;
+    if (!event.repeat) button.click();
+  }
+
+  private async focusPanelSearch(target: Element | null, commitsOnly = false) {
+    let key: SearchKey = "commit";
+    if (!commitsOnly) {
+      const activePane = target === document.body ? this.activePane : null;
+      if (target?.closest(".sidebar") || this.maximizedPane === "sidebar" || activePane === "sidebar") {
+        (this.sideView === "search" ? this.commitSearchEl : this.sideFilter)?.focus();
+        return;
       }
+      if (document.querySelector(".welcome-view")) key = "recent";
+      else if (target?.closest(".detail") || this.maximizedPane === "detail" || (activePane === "detail" && this.section === "history") || this.standalone === "commit" || this.standalone === "baseline") key = "detail";
+      else if (this.section === "changes") key = "file";
     }
-    if (this.dialog) {
-      const target = event.target;
-      const inside = target instanceof Element && !!target.closest(".dialog");
-      if (inside && (typing(event) || target instanceof HTMLButtonElement)) return false;
-      if (target instanceof HTMLInputElement && ["checkbox", "radio", "range", "color", "file"].includes(target.type)) return false;
-      const form = document.querySelector(".scrim .dialog form");
-      if (form instanceof HTMLFormElement) {
-        event.preventDefault();
-        form.requestSubmit();
-        return true;
-      }
-    }
-    return false;
+    if (key === "commit") this.section = "history";
+    this.searchOpen[key] = true;
+    await tick();
+    if (!this.dialog && !this.confirmAsk) document.querySelector<HTMLInputElement>(`[data-panel-search="${key}"]`)?.focus();
   }
 
 
 
   onShortcut(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
-    const action = shortcut(event);
+    if (event.defaultPrevented || event.isComposing || event.key === "Process") return;
+    const modal = !!(this.dialog || this.textMerge || this.confirmAsk || this.standalone === "merge");
+    const action = shortcut(event, modal);
     // Print stays disabled even when the configured action is blocked by another layer.
     if (action === "launch" || ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p")) event.preventDefault();
     if (action === "switchLanguage") {
@@ -8776,8 +8825,51 @@ export class ShellState {
       window.dispatchEvent(new CustomEvent("awegit-perf"));
       return;
     }
+    if (this.menu) {
+      if (action === "exit") {
+        event.preventDefault();
+        if (!event.repeat) this.dismissMenu();
+      }
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const editor = typing(event);
+    if (editor && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+    if (modal) {
+      this.activateLayer(event, action);
+      return;
+    }
+    if (action === "search" || action === "searchCommits") {
+      event.preventDefault();
+      const filter = this.launchOpen ? this.launchEl : document.querySelector<HTMLElement>("[data-overlay-search]");
+      if (filter) filter.focus();
+      else if (!this.commandLogOpen && !this.repoPickerOpen && !this.forgeOpen
+        && this.mode !== "loading" && (this.standalone === "" || this.standalone === "commits" || this.standalone === "commit" || this.standalone === "baseline")) {
+        void this.focusPanelSearch(target, action === "searchCommits");
+      }
+      return;
+    }
+    if (!this.standalone && (action === "repositoryManager" || action === "commandLog")
+      && !this.launchOpen && !this.forgeOpen) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (action === "repositoryManager") void this.toggleRepoPicker();
+      else if (this.commandLogOpen) this.commandLogOpen = false;
+      else this.openCommandLog();
+      return;
+    }
+    const overlay = this.launchOpen || this.commandLogOpen || this.repoPickerOpen || this.forgeOpen;
+    if (overlay && action !== "exit") {
+      if (action === "launch" && this.launchOpen) this.closeLaunch();
+      return;
+    }
+    if ((action === "nextMatch" || action === "previousMatch") && this.searchOpen.commit && this.section === "history") {
+      event.preventDefault();
+      this.stepCommitMatch(action === "nextMatch" ? 1 : -1);
+      return;
+    }
     if (action === "copy") {
-      if (typing(event) || this.dialog || this.launchOpen) return;
+      if (editor) return;
       if (this.heldText) {
         event.preventDefault();
         this.copyText(this.heldText);
@@ -8791,25 +8883,14 @@ export class ShellState {
       }
       return;
     }
-    if (event.key === " " && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event) && this.section === "history" && this.selectedCommit) {
-      const target = event.target as HTMLElement | null;
+    if (!overlay && event.key === " " && !event.ctrlKey && !event.metaKey && !event.altKey && !editor && this.section === "history" && this.selectedCommit) {
       if (!target?.closest("button, a, input, textarea")) {
         event.preventDefault();
         void this.selectCommit(this.selectedCommit);
         return;
       }
     }
-    if (this.activateLayer(event)) return;
-    if (this.dialog || this.textMerge || this.confirmAsk) return;
     if (!action) return;
-    // Command log, repository picker, menus, quick launch and forge are modal enough
-    // that shortcuts must not write behind them. Escape still closes the top layer.
-    const overlay = this.menu || this.launchOpen || this.commandLogOpen || this.repoPickerOpen || this.forgeOpen;
-    const launchKeys = this.launchOpen && (action === "up" || action === "down");
-    if (overlay && action !== "exit" && !launchKeys) {
-      if (action === "launch" && this.launchOpen) this.closeLaunch();
-      return;
-    }
     if (action === "maximize") {
       event.preventDefault();
       if (!event.repeat && !event.isComposing) this.toggleMaximizedPane();
@@ -8820,15 +8901,7 @@ export class ShellState {
       if (!event.repeat && !event.isComposing) void this.toggleDetachedPane();
       return;
     }
-    const editor = typing(event);
-    if (this.launchOpen && (action === "up" || action === "down" || action === "exit")) {
-      event.preventDefault();
-      if (action === "exit") this.closeLaunch();
-      else if (action === "down") this.launchIndex = Math.min(this.matches.length - 1, this.launchIndex + 1);
-      else this.launchIndex = Math.max(0, this.launchIndex - 1);
-      return;
-    }
-    if ((action === "up" || action === "down") && (event.target as HTMLElement | null)?.closest(".sidebar")) {
+    if (!editor && (action === "up" || action === "down") && target?.closest(".sidebar")) {
       event.preventDefault();
       this.moveSide(action === "down" ? 1 : -1);
       return;
@@ -8836,20 +8909,8 @@ export class ShellState {
     if (editor && action !== "commit" && action !== "commitPush" && action !== "exit" && action !== "launch") return;
     if (action === "exit") {
       event.preventDefault();
-      if (this.menu) {
-        this.dismissMenu();
-        return;
-      }
-      if (this.textMerge) {
-        this.closeTextMerge();
-        return;
-      }
       if (this.forgeOpen) {
         this.forgeOpen = null;
-        return;
-      }
-      if (this.dialog) {
-        this.dialog = null;
         return;
       }
       if (this.launchOpen) {
@@ -8909,10 +8970,6 @@ export class ShellState {
     } else if (action === "zoomOut") {
       this.settings.uiScale = Math.max(11, this.settings.uiScale - 1);
       void this.savePrefs(false);
-    } else if (action === "search") {
-      this.section = "history";
-      this.searchOpen.commit = true;
-      queueMicrotask(() => this.searchEl?.focus());
     } else if (action === "stageToggle" && this.selectedPath) {
       const rows = this.selectedSide === "staged" ? this.shownStaged : this.shownUnstaged;
       const chosen = this.pickedIn(rows);
@@ -9257,6 +9314,9 @@ export class ShellState {
       broadcastHistoryScope(this.historyScope(), "main", true);
     });
     const onRememberPointer = this.rememberPointer.bind(this);
+    const clipboardCloneWindow = this.inApp() ? getCurrentWindow().label === "main"
+      : this.labPage && new URLSearchParams(window.location.search).get("scene") === "clipboard-clone";
+    const stopClipboardClone = clipboardCloneWindow ? this.watchClipboardClone() : () => {};
     window.addEventListener("keydown", onShortcut);
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -9267,6 +9327,7 @@ export class ShellState {
     const historyTimer = window.setTimeout(addHistoryEntry, 0);
     window.addEventListener("popstate", onPop);
     const detachNav = () => {
+    stopClipboardClone();
     stopTasks();
     stopTaskMonitor();
     stopLocale();

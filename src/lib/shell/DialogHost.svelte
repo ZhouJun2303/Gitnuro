@@ -117,7 +117,6 @@
   }
 
   function closeDialog() {
-    if (shell.writeBlocked) return;
     if (shell.dialog === "editorImport") {
       shell.closeEditorImport();
       return;
@@ -126,7 +125,8 @@
       shell.stashFiles = [];
       shell.stashSelectedFiles = [];
     }
-    shell.dialog = null;
+    if (shell.dialog === "prefs") void shell.savePrefs(true);
+    else shell.dialog = null;
   }
 
   async function pickPatchFile() {
@@ -185,7 +185,7 @@
   }
 
   function trapTab(event: KeyboardEvent) {
-    if (event.key !== "Tab") return;
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
     const box = event.currentTarget as HTMLElement;
     const nodes = [...box.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((node) => node.offsetParent !== null);
     if (nodes.length === 0) return;
@@ -238,7 +238,7 @@
         return;
       }
       const fields = [...box.querySelectorAll<HTMLElement>('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="color"]), select, textarea, [role="combobox"]')];
-      const target = fields.find((item) => item.offsetParent !== null) ?? box;
+      const target = box.querySelector<HTMLElement>("[data-dialog-search]") ?? fields.find((item) => item.offsetParent !== null) ?? box;
       target.focus({ preventScroll: true });
       if (target instanceof HTMLTextAreaElement) {
         target.setSelectionRange(0, 0);
@@ -290,7 +290,7 @@
 {#if shell.dialog}
     <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs") return; closeDialog(); }}>
       <div class="dialog {dialogSize(shell.dialog ?? "")}" class:prefs={shell.dialog === "prefs"} class:slider-dragging={shell.dialog === "prefs" && shell.prefSliderDragging} class:path-dialog={shell.dialog === "clone"} class:workspace={shell.dialog === "workspace"} data-dialog={shell.dialog} role="dialog" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={trapTab}>
-      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.tr("chrome.close")} onclick={closeDialog}>×</button>
+      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.shortcutTitle(shell.tr("chrome.close"), "exit")} onclick={closeDialog}>×</button>
       {#if shell.dialog === "worktree"}
         {#key shell.worktreeDialog}
           <WorktreeDialog view={shell.worktreeDialog} />
@@ -568,6 +568,7 @@
           </div>
         {:else if shell.dialog === "clone"}
           <h2>{shell.cloneIntent === "init" ? shell.tr("chrome.newRepo") : shell.tr("chrome.clone")}</h2>
+          {#if shell.cloneFromClipboard}<p class="empty" data-clipboard-clone>{shell.tr("dialog.cloneClipboard")}</p>{/if}
           {#if shell.cloneIntent === "clone"}
             <label>{shell.tr("dialog.url")}
               <input placeholder="https://github.com/org/repo.git" value={shell.draft} use:focusOnMount oninput={(event) => shell.onCloneUrl(event.currentTarget.value)} />
@@ -589,7 +590,7 @@
               {/each}
             </div>
           {/if}
-          <button class="text-button left" type="button" onclick={() => void shell.browseCloneRoot()}>{shell.tr("dialog.browse")}</button>
+          <button class="text-button left" type="button" data-dialog-browse title={shell.shortcutTitle(shell.tr("dialog.browse"), "dialogBrowse")} onclick={() => void shell.browseCloneRoot()}>{shell.tr("dialog.browse")}</button>
           {#if shell.cloneTargetPath}
             <p class="empty">{shell.tr("dialog.cloneInto", { path: shell.cloneTargetPath })}</p>
           {/if}
@@ -615,7 +616,7 @@
           {/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="text-button" type="button" onclick={async () => { const folder = await shell.browseFolder(); if (folder) void shell.openRepo(folder); }}>{shell.tr("dialog.browse")}</button>
+            <button class="text-button" type="button" data-dialog-browse title={shell.shortcutTitle(shell.tr("dialog.browse"), "dialogBrowse")} onclick={async () => { const folder = await shell.browseFolder(); if (folder) void shell.openRepo(folder); }}>{shell.tr("dialog.browse")}</button>
             <button class="text-button" type="button" onclick={() => void shell.beginClone("clone")}>{shell.tr("chrome.clone")}</button>
           </div>
         {:else if shell.dialog === "tag"}
@@ -837,7 +838,7 @@
               {#each shell.refs?.remotes ?? [] as remote (remote.name)}<option value={remote.name}>{remote.name}</option>{/each}
             </select>
           </label>
-          <input type="search" aria-label={shell.tr("chrome.search")} placeholder={shell.tr("chrome.search")} bind:value={shell.pushRefsQuery} />
+          <input type="search" data-dialog-search aria-label={shell.tr("chrome.search")} placeholder={shell.tr("chrome.search")} bind:value={shell.pushRefsQuery} />
           <div class="branch-pick-list">
             {#if pushRefsEntries.length > 100}
               <WrappedRows items={pushRefsEntries} rowHeight={26}>
@@ -859,7 +860,7 @@
         {:else if shell.dialog === "patch"}
           <h2>{shell.tr("dialog.applyPatch")}</h2>
           <div class="composer-row">
-            <button class="text-button" type="button" disabled={loading} onclick={pickPatchFile}>{shell.tr("dialog.patchFile")}</button>
+            <button class="text-button" type="button" data-dialog-browse title={shell.shortcutTitle(shell.tr("dialog.patchFile"), "dialogBrowse")} disabled={loading} onclick={pickPatchFile}>{shell.tr("dialog.patchFile")}</button>
             {#if shell.patchFile}<button class="text-button" type="button" disabled={loading} onclick={() => (shell.patchFile = "")}>{shell.tr("dialog.usePatchText")}</button>{/if}
           </div>
           {#if shell.patchFile}
@@ -1028,7 +1029,7 @@
           </div>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("dialog.featuresLater")}</button>
-            <button class="commit" type="button" onclick={() => { shell.openFeaturesPage(); shell.dialog = null; }}>{shell.tr("dialog.featuresOpen")}</button>
+            <button class="commit" type="button" data-dialog-primary title={shell.shortcutTitle(shell.tr("dialog.featuresOpen"), "dialogConfirm")} onclick={() => { shell.openFeaturesPage(); shell.dialog = null; }}>{shell.tr("dialog.featuresOpen")}</button>
           </div>
         {:else if shell.dialog === "feedback"}
           <h2>{shell.tr("dialog.feedback")}</h2>
@@ -1150,7 +1151,7 @@
           </div>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
-            <button class="commit" type="button" onclick={() => { shell.dialog = null; void shell.mutate({ action: "stashPop", name: "stash@{0}" }); }}>{shell.tr("dialog.applyStash")}</button>
+            <button class="commit" type="button" data-dialog-primary title={shell.shortcutTitle(shell.tr("dialog.applyStash"), "dialogConfirm")} onclick={() => { shell.dialog = null; void shell.mutate({ action: "stashPop", name: "stash@{0}" }); }}>{shell.tr("dialog.applyStash")}</button>
           </div>
         {:else if shell.dialog === "activity"}
           <h2>{shell.tr("chrome.activity")}</h2>
@@ -1187,7 +1188,7 @@
           </div>
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit danger" type="button" disabled={shell.stalePicked.length === 0} onclick={() => { const names = [...shell.stalePicked]; shell.ask(shell.tr("dialog.deleteBranch"), shell.tr("dialog.deleteBranchBody"), () => { shell.dialog = null; void (async () => { for (const name of names) await shell.mutate({ action: "deleteBranch", name }); })(); }, [], { subject: names.join(", "), danger: true }); }}>{shell.tr("menu.delete")}</button>
+            <button class="commit danger" type="button" data-dialog-primary title={shell.shortcutTitle(shell.tr("menu.delete"), "dialogConfirm")} disabled={shell.stalePicked.length === 0} onclick={() => { const names = [...shell.stalePicked]; shell.ask(shell.tr("dialog.deleteBranch"), shell.tr("dialog.deleteBranchBody"), () => { shell.dialog = null; void (async () => { for (const name of names) await shell.mutate({ action: "deleteBranch", name }); })(); }, [], { subject: names.join(", "), danger: true }); }}>{shell.tr("menu.delete")}</button>
           </div>
         {:else if shell.dialog === "pushAs"}
           <h2>{shell.tr("menu.pushAs")}</h2>

@@ -22,7 +22,7 @@
   import { cloneTarget, cloneUrl } from "./clonePath";
   import { fileAccessReport } from "./fileAccess";
   import { untrack } from "svelte";
-  import { shortcutLabel } from "./keys";
+  import { shortcut, shortcutLabel, typing } from "./keys";
   import { branchGroup, gravatarUrl, splitDiff, type SplitRow } from "./view";
   import { type UpdateNotice } from "./status";
   import type { MenuItem, MenuItems, Row, SearchKey, Side, TreeEntry } from "./shell/types";
@@ -37,6 +37,12 @@
   const focusWhen = (node: HTMLInputElement, on: boolean) => shell.focusWhen(node, on);
   const fitMenu = (node: HTMLElement, spot: { x: number; y: number; anchorTop?: number }) => shell.fitMenu(node, spot);
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
+  let repoQuery = $state("");
+  const repoMatch = (path: string) => shell.matchesQuery(`${shell.tabText(path)} ${path}`, repoQuery);
+
+  $effect(() => {
+    if (!shell.repoPickerOpen) repoQuery = "";
+  });
 
   function toggleConfirmFile(file: string, checked: boolean) {
     const ask = shell.confirmAsk;
@@ -145,8 +151,9 @@
         requestAnimationFrame(() => submenuAnchor?.isConnected && submenuAnchor.focus());
         return;
       }
-      if (event.key === "Escape") {
+      if (!event.isComposing && shortcut(event) === "exit") {
         event.preventDefault();
+        if (event.repeat) return;
         if (node.dataset.layer === "submenu") {
           shell.submenu = null;
           requestAnimationFrame(() => submenuAnchor?.isConnected && submenuAnchor.focus());
@@ -159,7 +166,9 @@
     return { destroy() { node.removeEventListener("keydown", onKey); } };
   }
 
-  function overlayFocus(node: HTMLElement, initial: { close: () => void; focus?: string }) {
+  type OverlayOptions = { close: () => void; focus?: string; rows?: string };
+
+  function overlayFocus(node: HTMLElement, initial: OverlayOptions) {
     let options = initial;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusables = () => [...node.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')].filter((item) => item.offsetParent !== null);
@@ -170,13 +179,34 @@
     node.setAttribute("tabindex", node.getAttribute("tabindex") ?? "-1");
     queueMicrotask(focusFirst);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.defaultPrevented || event.isComposing) return;
+      const action = shortcut(event);
+      if (action === "exit") {
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
+        const filter = event.target;
+        if (filter instanceof HTMLInputElement && filter.hasAttribute("data-overlay-search") && filter.value) {
+          repoQuery = "";
+          return;
+        }
         options.close();
         return;
       }
-      if (event.key !== "Tab") return;
+      if (options.rows && (action === "up" || action === "down")
+        && (!typing(event) || (event.target as HTMLElement).hasAttribute("data-overlay-search"))) {
+        const rows = [...node.querySelectorAll<HTMLButtonElement>(options.rows)];
+        const current = rows.indexOf(document.activeElement as HTMLButtonElement);
+        const next = current < 0 ? (action === "down" ? 0 : rows.length - 1)
+          : Math.max(0, Math.min(rows.length - 1, current + (action === "down" ? 1 : -1)));
+        if (rows[next]) {
+          event.preventDefault();
+          rows[next].focus();
+          if (node.dataset.layer === "commands") rows[next].click();
+        }
+        return;
+      }
+      if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
       const list = focusables();
       if (list.length === 0) {
         event.preventDefault();
@@ -201,7 +231,7 @@
     node.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocusIn);
     return {
-      update(next: { close: () => void; focus?: string }) { options = next; },
+      update(next: OverlayOptions) { options = next; },
       destroy() {
         const at = focusTraps.indexOf(node);
         if (at >= 0) focusTraps.splice(at, 1);
@@ -578,6 +608,12 @@
     min-height: 0;
     flex: 1;
     padding: 0 6px 8px;
+  }
+
+.repo-picker-search {
+    margin: 0 12px 6px;
+    flex: none;
+    width: calc(100% - 24px);
   }
 
 .repo-section,
@@ -1090,7 +1126,7 @@
             {#if item.checked !== undefined}<span class="menu-check" aria-hidden="true">{item.checked ? "✓" : ""}</span>{/if}
             <span>{item.label}</span>
           </span>
-          {#if item.shortcut}<span class="shortcut">{item.shortcut}</span>{/if}
+          {#if item.shortcut}<span class="shortcut" aria-hidden="true">{item.shortcut}</span>{/if}
           {#if item.children}<span class="shortcut">›</span>{/if}
         </button>
       {/if}
@@ -1109,7 +1145,7 @@
 
   {#if shell.commandLogOpen}
     {@const picked = shell.pickedCommand()}
-    <div class="command-log" data-layer="commands" style:left="{shell.commandPos.x}px" style:top="{shell.commandPos.y}px" style:width="{shell.commandPos.width}px" style:height="{shell.commandPos.maxHeight}px" role="dialog" aria-modal="true" aria-label={shell.tr("chrome.commandHistory")} tabindex="-1" use:overlayFocus={{ close: () => (shell.commandLogOpen = false), focus: ".command-item.current" }}>
+    <div class="command-log" data-layer="commands" style:left="{shell.commandPos.x}px" style:top="{shell.commandPos.y}px" style:width="{shell.commandPos.width}px" style:height="{shell.commandPos.maxHeight}px" role="dialog" aria-modal="true" aria-label={shell.tr("chrome.commandHistory")} tabindex="-1" use:overlayFocus={{ close: () => (shell.commandLogOpen = false), focus: ".command-item.current", rows: ".command-item" }}>
       <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.tr("chrome.close")} onclick={() => (shell.commandLogOpen = false)}>×</button>
       <div class="command-list">
         <div class="command-filters">
@@ -1162,16 +1198,17 @@
     <button class="scrim menu-dismiss" type="button" aria-label={shell.tr("chrome.close")} onclick={() => (shell.commandLogOpen = false)}></button>
   {/if}
   {#if shell.repoPickerOpen}
-    <div class="repo-picker" data-layer="repos" style:left="{shell.repoPickerPos.x}px" style:top="{shell.repoPickerPos.y}px" style:max-height="{shell.repoPickerPos.maxHeight}px" role="dialog" aria-modal="true" aria-label={shell.tr("chrome.manager")} tabindex="-1" use:overlayFocus={{ close: () => (shell.repoPickerOpen = false), focus: ".repo-row.current" }}>
+    <div class="repo-picker" data-layer="repos" style:left="{shell.repoPickerPos.x}px" style:top="{shell.repoPickerPos.y}px" style:max-height="{shell.repoPickerPos.maxHeight}px" role="dialog" aria-modal="true" aria-label={shell.tr("chrome.manager")} tabindex="-1" use:overlayFocus={{ close: () => (shell.repoPickerOpen = false), focus: ".repo-row.current", rows: ".repo-row" }}>
       <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.tr("chrome.close")} onclick={() => (shell.repoPickerOpen = false)}>×</button>
       <h2>{shell.tr("chrome.manager")}</h2>
+      <input class="search repo-picker-search" type="search" data-overlay-search bind:value={repoQuery} placeholder={shell.tr("chrome.searchRepositories")} aria-label={shell.tr("chrome.searchRepositories")} />
       <div class="repo-picker-scroll">
         <button class="repo-section" type="button" aria-expanded={shell.repoPickerRecentOpen} onclick={() => (shell.repoPickerRecentOpen = !shell.repoPickerRecentOpen)}>
           {@render repoChevron(shell.repoPickerRecentOpen)}
           <span>{shell.tr("chrome.recent")}</span>
         </button>
         {#if shell.repoPickerRecentOpen}
-          {#each shell.recentPaths() as path (path)}
+          {#each shell.recentPaths().filter(repoMatch) as path (path)}
             {@render repoChoice(path, false)}
           {:else}
             <p class="repo-empty">{shell.tr("chrome.noRecentRepos")}</p>
@@ -1182,15 +1219,16 @@
           <span>{shell.tr("chrome.repositories")}</span>
         </button>
         {#if shell.repoPickerReposOpen}
-          {#each shell.repositoryEntries() as entry (entry.kind === "folder" ? `folder:${entry.path}` : entry.path)}
+          {#each shell.repositoryEntries().filter((entry) => entry.kind === "folder" ? entry.repos.some(repoMatch) : repoMatch(entry.path)) as entry (entry.kind === "folder" ? `folder:${entry.path}` : entry.path)}
             {#if entry.kind === "folder"}
-              <button class="repo-row folder" type="button" aria-expanded={shell.repoPickerExpanded.includes(entry.path)} onclick={() => shell.toggleRepoFolder(entry.path)}>
-                {@render repoChevron(shell.repoPickerExpanded.includes(entry.path))}
+              {@const expanded = !!repoQuery.trim() || shell.repoPickerExpanded.includes(entry.path)}
+              <button class="repo-row folder" type="button" aria-expanded={expanded} onclick={() => shell.toggleRepoFolder(entry.path)}>
+                {@render repoChevron(expanded)}
                 <svg class="repo-glyph folder" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 3.4c0-.8.7-1.5 1.5-1.5h3.1l1.2 1.4h5.5c.8 0 1.5.7 1.5 1.5v7.3c0 .8-.7 1.5-1.5 1.5H3.1c-.8 0-1.5-.7-1.5-1.5V3.4z"/></svg>
                 <span class="repo-name">{entry.name}</span>
               </button>
-              {#if shell.repoPickerExpanded.includes(entry.path)}
-                {#each entry.repos as path (path)}
+              {#if expanded}
+                {#each entry.repos.filter(repoMatch) as path (path)}
                   {@render repoChoice(path, true)}
                 {/each}
               {/if}
@@ -1262,8 +1300,8 @@
           </div>
         {/if}
         <div class="confirm-actions">
-          <button class="text-button" type="button" onclick={() => (shell.confirmAsk = null)}>{shell.tr("dialog.cancel")}</button>
-          <button class="commit" class:danger={ask.danger} type="button" disabled={noFilesSelected || !!ask.revert?.commit && !ask.revert.message.trim()} onclick={submitConfirm}>{ask.confirmLabel ?? shell.tr("dialog.confirm")}</button>
+          <button class="text-button" type="button" data-dialog-cancel onclick={() => (shell.confirmAsk = null)}>{shell.tr("dialog.cancel")}</button>
+          <button class="commit" class:danger={ask.danger} type="button" data-dialog-primary title={shell.shortcutTitle(ask.confirmLabel ?? shell.tr("dialog.confirm"), "dialogConfirm")} disabled={noFilesSelected || !!ask.revert?.commit && !ask.revert.message.trim()} onclick={submitConfirm}>{ask.confirmLabel ?? shell.tr("dialog.confirm")}</button>
         </div>
       </div>
     </div>
