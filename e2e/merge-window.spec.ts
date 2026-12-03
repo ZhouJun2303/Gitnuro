@@ -1,8 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openLabScene } from "./helpers";
 
-test("merge choices work from the keyboard and dirty close defaults to keeping work", async ({ page }) => {
-  await openLabScene(page, "text-merge", ".merge-panel");
+test("merge choices work from the keyboard and dirty close defaults to keeping work", async ({ page }) => {  await openLabScene(page, "text-merge", ".merge-panel");
   const pick = page.locator(".merge-side.left .merge-hover-btn").first();
   await pick.focus();
   await page.keyboard.press("Enter");
@@ -411,4 +410,38 @@ for (const blankLine of [false, true]) test(`empty merge side preserves its actu
   await page.locator(".merge-panel .commit").click();
   await expect(page.locator(".merge-error")).toContainText("inspect request");
   expect(text).toBe(expected);
+});
+
+test("merge header lists every commit that changed each side of the file", async ({ page }) => {
+  const revision = (short: string, subject: string, author: string, at: number) => ({
+    id: short + "0".repeat(40 - short.length), short, subject, author,
+    email: author.replace(/\s+/g, ".") + "@example.com", at,
+  });
+  const theirs = [
+    revision("b2d9f41", "调整结算汇率", "周俊", 1793700000),
+    revision("6a7b8c9", "修正手续费取整", "周俊", 1793200000),
+  ];
+  const ours = [
+    revision("3f9a2c1", "重构结算函数", "黄诗雨", 1793600000),
+    revision("d0e1f2a", "补充汇率边界注释", "AweGit Lab", 1793000000),
+  ];
+  await page.route("**/__lab/invoke", (route) => {
+    const { cmd } = route.request().postDataJSON();
+    if (cmd !== "conflict_view") return route.continue();
+    return route.fulfill({ json: { ok: true, value: {
+      ours: { label: "main", state: "modified", bytes: 46, commit: ours[0], revisions: ours },
+      theirs: { label: "feature", state: "modified", bytes: 48, commit: theirs[0], revisions: theirs },
+      binary: false, kind: "content", basePath: null, oursPath: null, theirsPath: null,
+    } } });
+  });
+  await openLabScene(page, "text-merge", ".merge-panel");
+  const parties = page.locator(".merge-party");
+  await expect(parties).toHaveCount(2);
+  await expect(parties.first().locator(".merge-party-revision")).toHaveCount(2);
+  await expect(parties.last().locator(".merge-party-revision")).toHaveCount(2);
+  await expect(parties.first()).toContainText("调整结算汇率");
+  await expect(parties.first()).toContainText("修正手续费取整");
+  await expect(parties.last()).toContainText("重构结算函数");
+  await expect(parties.last()).toContainText("黄诗雨");
+  await expect(parties.first().locator(".merge-party-revision .merge-party-meta")).toHaveCount(2);
 });

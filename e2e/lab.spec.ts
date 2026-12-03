@@ -314,7 +314,7 @@ test("merge panel names the commit behind each side", async ({ page }) => {
   await expect(page.locator(".merge-party-subject")).toHaveCount(2);
   await expect(page.locator(".merge-party-meta code")).toHaveCount(2);
   await expect(page.locator(".merge-file-subject")).toHaveCount(2);
-  await expect(page.locator(".merge-file-meta dd").first()).not.toBeEmpty();
+  await expect(page.locator(".merge-file-meta-line").first()).not.toBeEmpty();
 });
 
 test("rebase rows start checked and can be excluded", async ({ page }) => {

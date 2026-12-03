@@ -320,6 +320,11 @@
     return "";
   }
 
+  function revisionsOf(party: ConflictParty | null | undefined) {
+    if (!party) return [];
+    return party.revisions.length > 0 ? party.revisions : party.commit ? [party.commit] : [];
+  }
+
   function isoAt(at: number) {
     return at ? new Date(at * 1000).toISOString() : undefined;
   }
@@ -414,13 +419,23 @@
               {#if leftParty && leftParty.state !== "unchanged"}<span class="merge-party-state">{stateText(leftParty.state)}</span>{/if}
             </label>
             {#if leftParty}
+              {@const revisions = revisionsOf(leftParty)}
               <div class="merge-party-info">
-                {#if leftParty.commit}
-                  <span class="merge-party-subject" title={leftParty.commit.subject}>{leftParty.commit.subject}</span>
-                  <span class="merge-party-meta">
-                    <code>{leftParty.commit.short}</code>
-                    <span title={leftParty.commit.email}>{leftParty.commit.author}</span>
-                    {#if leftParty.commit.at}<time datetime={isoAt(leftParty.commit.at)} title={shell.forkWhenFull(leftParty.commit.at)}>{shell.forkWhen(leftParty.commit.at)} · {formatAgo(leftParty.commit.at, shell.activeLocale)}</time>{/if}
+                {#if revisions.length > 0}
+                  <span class="merge-party-revisions">
+                    {#each revisions as revision (revision.id)}
+                      <span class="merge-party-revision">
+                        <span class="merge-party-revision-head">
+                          <span class="merge-party-subject" title={revision.subject}>{revision.subject}</span>
+                          {#if revision.at}<time class="merge-party-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                        </span>
+                        <span class="merge-party-meta">
+                          <code title={revision.id}>{revision.short}</code>
+                          <span title={revision.email}>{revision.author}</span>
+                          {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                        </span>
+                      </span>
+                    {/each}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(leftParty.bytes)}</span>
@@ -436,13 +451,23 @@
               {#if rightParty && rightParty.state !== "unchanged"}<span class="merge-party-state">{stateText(rightParty.state)}</span>{/if}
             </label>
             {#if rightParty}
+              {@const revisions = revisionsOf(rightParty)}
               <div class="merge-party-info">
-                {#if rightParty.commit}
-                  <span class="merge-party-subject" title={rightParty.commit.subject}>{rightParty.commit.subject}</span>
-                  <span class="merge-party-meta">
-                    <code>{rightParty.commit.short}</code>
-                    <span title={rightParty.commit.email}>{rightParty.commit.author}</span>
-                    {#if rightParty.commit.at}<time datetime={isoAt(rightParty.commit.at)} title={shell.forkWhenFull(rightParty.commit.at)}>{shell.forkWhen(rightParty.commit.at)} · {formatAgo(rightParty.commit.at, shell.activeLocale)}</time>{/if}
+                {#if revisions.length > 0}
+                  <span class="merge-party-revisions">
+                    {#each revisions as revision (revision.id)}
+                      <span class="merge-party-revision">
+                        <span class="merge-party-revision-head">
+                          <span class="merge-party-subject" title={revision.subject}>{revision.subject}</span>
+                          {#if revision.at}<time class="merge-party-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                        </span>
+                        <span class="merge-party-meta">
+                          <code title={revision.id}>{revision.short}</code>
+                          <span title={revision.email}>{revision.author}</span>
+                          {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                        </span>
+                      </span>
+                    {/each}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(rightParty.bytes)}</span>
@@ -564,17 +589,27 @@
         {#if party}<span class="merge-file-size">{formatBytes(party.bytes)}</span>{/if}
       {/if}
       {#if party}
+        {@const revisions = revisionsOf(party)}
         <div class="merge-file-title">
           <strong class="merge-file-side">{party.label}</strong>
           {#if party.state !== "unchanged"}<span class="merge-file-state">{stateText(party.state)}</span>{/if}
         </div>
-        {#if party.commit}
-          <p class="merge-file-subject" title={party.commit.subject}>{party.commit.subject}</p>
-          <dl class="merge-file-meta">
-            <div><dt>{shell.tr("chrome.commit")}</dt><dd><code>{party.commit.short}</code></dd></div>
-            <div><dt>{shell.tr("chrome.author")}</dt><dd title={party.commit.email}>{party.commit.author}</dd></div>
-            <div><dt>{shell.tr("dialog.mergeTime")}</dt><dd title={shell.forkWhenFull(party.commit.at)}>{shell.forkWhen(party.commit.at)} · {formatAgo(party.commit.at, shell.activeLocale)}</dd></div>
-          </dl>
+        {#if revisions.length > 0}
+          <span class="merge-file-revisions">
+            {#each revisions as revision (revision.id)}
+              <span class="merge-file-revision">
+                <span class="merge-file-revision-head">
+                  <span class="merge-file-subject" title={revision.subject}>{revision.subject}</span>
+                  {#if revision.at}<time class="merge-file-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                </span>
+                <span class="merge-file-meta-line">
+                  <code title={revision.id}>{revision.short}</code>
+                  <span title={revision.email}>{revision.author}</span>
+                  {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                </span>
+              </span>
+            {/each}
+          </span>
         {/if}
         <button class="merge-file-choice" class:selected={side === fileSide} type="button" disabled={shell.mergeApplying} onclick={() => chooseFileSide(side)}>
           {shell.tr("dialog.mergeKeepSide", { name: party.label })}
