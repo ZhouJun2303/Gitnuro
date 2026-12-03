@@ -15,6 +15,7 @@
 - [x] 暂存本地修改时累计差异窗口会自己退出基线视图，回落到普通提交详情，随后新增文件显示「这个视图里没有改动」：暂存会取消仓库里正在执行的读命令，基线窗口的 `commit_on_branch` 检查被中断后被当成「基线不在当前分支」，视图随即关闭并沿用基线文件列表去读基线提交的 diff。现在这个检查不进入可取消的读作用域，读取失败也不再当作基线失效。修复见本条所在提交。手动回归：在累计差异窗口打开时暂存任意文件，窗口保持「基线 → 工作区」视图。
 
 - [x] 累计差异在独立提交窗口就地打开时，在主窗口点选其他历史提交会把该窗口的基线视图换成普通提交详情。现在累计视图存在期间忽略其他窗口发来的提交选择，基线保持锁定。修复见本条所在提交。
+- [x] 工作区的暂存、未暂存和合并列表复用面板布局，提交详情的变更、文件树和累计差异复用文件浏览布局，工作区、提交详情和文件历史复用文本差异的行渲染。暂存与未暂存列表各自滚动，提交详情与独立累计差异窗口各自选中文件。实现见本条所在提交 `refactor: 复用文件列表与文本差异布局`。回归见 `e2e/pane-layout.spec.ts` 的 `commit detail and the cumulative diff keep independent previews`、`swapped status panes keep their own actions and lists`，以及 `e2e/theme-panels.spec.ts`、`e2e/wrapped-diff.spec.ts` 的三套主题用例。
 
 - [x] 累计差异改为独立窗口：从提交右键打开时不再占用提交详情面板，主窗口保留「提交 / 变更 / 文件树」页签，两个面板可同时存在。独立窗口有自己的大小和位置记忆（`baseline-window.json`），标题栏和 `←`、`Ctrl+D` 都会关闭窗口；同时补齐该窗口所需的只读命令权限。实现见本条所在提交 `feat: 累计差异改为独立窗口`。回归见 `e2e/pane-layout.spec.ts` 的 `the cumulative diff opens in its own window and leaves the detail tabs`、`the cumulative diff window keeps its own bar and no detail tabs`，`cumulative_diff_window_can_read_the_baseline`，以及三套主题的 `theme panel baseline window`。
 

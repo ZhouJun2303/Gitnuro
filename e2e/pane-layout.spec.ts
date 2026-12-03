@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openLabScene } from "./helpers";
+import { openLabScene, pinLabSettings } from "./helpers";
 
 test("panes maximize from their header buttons and restore", async ({ page }) => {
   await openLabScene(page, "history", ".commit-row", { locale: "zh" });
@@ -118,6 +118,66 @@ test("the cumulative diff window keeps its own bar and no detail tabs", async ({
   await expect(page.locator(".detail-tree")).toBeVisible();
   await expect(page.locator(".detail-pane .diff-body")).toBeVisible();
 });
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`commit detail and the cumulative diff keep independent previews (${theme})`, async ({ page, context }) => {
+    const diffStyle = theme === "light" ? "unified" : "split";
+    await openLabScene(page, "commit-changes-long", ".detail-pane .diff-body", { theme, diffStyle });
+    const commitFile = page.locator(".detail-pane .history-file-head");
+    await expect(commitFile).toHaveText("notes/wrap.txt");
+
+    const baseline = await context.newPage();
+    await openLabScene(baseline, "history-baseline-window", ".detail-pane .diff-body", { theme, diffStyle });
+    await baseline.locator(".detail-tree .tree-row .name").filter({ hasText: /^README\.md$/ }).click();
+    const baselineFile = baseline.locator(".detail-pane .history-file-head");
+    await expect(baselineFile).toHaveText("README.md");
+    await expect(commitFile).toHaveText("notes/wrap.txt");
+
+    await page.locator('.detail-tabs [data-tab="tree"]').click();
+    await expect(page.locator(".detail-pane .blob-tab")).toBeVisible();
+    await expect(baselineFile).toHaveText("README.md");
+    await expect(baseline.locator(".detail-pane .diff-body")).toBeVisible();
+
+    await baseline.close();
+    await page.locator('.detail-tabs [data-tab="changes"]').click();
+    await expect(commitFile).toHaveText("notes/wrap.txt");
+    await expect(page.locator(".detail-pane .diff-body")).toBeVisible();
+  });
+
+  test(`swapped status panes keep their own actions and lists (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await pinLabSettings(page, { swapPanes: true });
+    await openLabScene(page, "changes", ".staged-pane .file", { theme, locale: "en" });
+    await expect(page.locator(".changes-column > .status-pane").first()).toHaveClass(/\bstaged-pane\b/);
+    const staged = page.locator(".staged-pane");
+    const unstaged = page.locator(".unstaged-pane");
+    await expect(staged.getByRole("button", { name: "Unstage all", exact: true })).toBeEnabled();
+    await expect(unstaged.getByRole("button", { name: "Stage all", exact: true })).toBeEnabled();
+
+    const stagedList = staged.locator(".file-list");
+    const unstagedList = unstaged.locator(".file-list");
+    await stagedList.evaluate((node) => { node.scrollTop = 80; });
+    await expect.poll(() => stagedList.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    const stagedTop = await stagedList.evaluate((node) => node.scrollTop);
+    await unstagedList.evaluate((node) => { node.scrollTop = 140; });
+    await expect.poll(() => unstagedList.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    expect(await stagedList.evaluate((node) => node.scrollTop)).toBe(stagedTop);
+
+    const stagedFile = staged.locator(".file-select").first();
+    await stagedFile.click();
+    await expect(staged.locator(".file.selected")).toBeVisible();
+
+    await unstaged.getByRole("button", { name: "Filter files", exact: true }).click();
+    await unstaged.locator(".pane-filter").fill("README.md");
+    await expect(unstaged.locator(".file")).toHaveCount(1);
+    await expect(staged.locator(".file")).toHaveCount(0);
+    await unstaged.locator('.file-select[title="README.md"]').click();
+    await expect(unstaged.locator(".file.selected")).toBeVisible();
+    await unstaged.locator(".pane-filter").fill("");
+    await expect(stagedFile).toBeVisible();
+    await expect(unstaged.locator(".file.selected")).toBeVisible();
+  });
+}
 
 test("the cumulative diff filters by extension, remembers and clears it", async ({ page }) => {
   await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
