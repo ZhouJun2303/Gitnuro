@@ -636,3 +636,32 @@ fn worktree_can_be_created_from_bare_repository() {
     assert_eq!(status(&checkout).unwrap().branch.as_deref(), Some("main"));
     assert!(repository_refs(&checkout).unwrap().branches[0].current);
 }
+
+#[test]
+fn worktree_list_orders_linked_checkouts_by_latest_activity() {
+    let repo = repository();
+    add(&repo, "older", "older", AddMode::New, None);
+    add(&repo, "newer", "newer", AddMode::New, None);
+    let branches = |rows: Vec<worktree::WorktreeRow>| {
+        rows.into_iter()
+            .map(|row| row.branch.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        branches(worktree::list(&repo.path).unwrap()),
+        ["main", "newer", "older"]
+    );
+
+    let touched = repo.path.join("older").join("touched.txt");
+    fs::write(&touched, "recent activity\n").unwrap();
+    fs::remove_file(&touched).unwrap();
+    assert_eq!(
+        branches(worktree::list(&repo.path).unwrap()),
+        ["main", "older", "newer"]
+    );
+
+    fs::remove_dir_all(repo.path.join("older")).unwrap();
+    let rows = worktree::list(&repo.path).unwrap();
+    assert_eq!(branches(rows.clone()), ["main", "newer", "older"]);
+    assert!(rows[2].missing);
+}

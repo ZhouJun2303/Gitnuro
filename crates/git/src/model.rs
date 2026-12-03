@@ -2580,7 +2580,7 @@ fn head_from_files(dir: &Path) -> Option<(String, String)> {
     crate::submodule::valid_oid(id).then(|| (branch, id.to_string()))
 }
 
-fn git_dir_of(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir_of(dir: &Path) -> Option<PathBuf> {
     let dot = dir.join(".git");
     if dot.is_dir() {
         return Some(dot);
