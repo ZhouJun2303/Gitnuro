@@ -1774,7 +1774,7 @@ export class ShellState {
 
   /** Apply a selection made in the other window without loading the detail twice. */
   async applyCommitFocus(repo: string, id: string) {
-    if (!id || this.standalone === "baseline" || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
+    if (!id || this.baseline || this.standalone === "baseline" || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
     if (!this.standalone && !this.detachedPane) return;
     if (this.standalone === "commits") {
       this.highlightCommit(id);

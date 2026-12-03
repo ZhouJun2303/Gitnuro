@@ -102,6 +102,7 @@
     "allow-review-branch",
     "allow-read-ssh-config",
     "allow-open-window",
+    "allow-open-editor",
     "allow-reveal-commit",
     "allow-open-file",
     "allow-reveal-path",

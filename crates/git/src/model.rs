@@ -2037,7 +2037,10 @@ pub fn commit_on_branch(repo: &Path, id: &str) -> Result<bool, Error> {
     if !has_head(repo)? {
         return Ok(false);
     }
-    Ok(with_read(|| crate::ops::is_ancestor(repo, id, "HEAD")))
+    // Staging cancels reads for the repository. A baseline check killed mid-flight
+    // would read as "not on branch" and close the cumulative view, so keep this
+    // tiny check outside the read scope.
+    Ok(crate::ops::is_ancestor(repo, id, "HEAD"))
 }
 
 /// Net changes from `base` to the working tree, including staged, unstaged, and untracked files.

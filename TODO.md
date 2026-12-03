@@ -8,6 +8,14 @@
 
 ## 最近完成
 
+- [x] 累计差异窗口的分栏 diff 里，默认只有左列能拖选和复制文本，点右列也切不过去。现在点击任一列都会把可选中侧切过去。修复见本条所在提交。回归见 `e2e/baseline.spec.ts` 的 `the cumulative split diff selects the clicked column`，以及三套主题的 `theme panel baseline diff`。
+
+- [x] 累计差异等独立查看窗口里右键「在文本编辑工具中打开」没有反应：这些窗口的权限清单缺少 `allow-open-editor`，命令被 ACL 拒绝。另外，编辑器配置指向 Cursor 的 `resources/app/bin/cursor.cmd` 时会先经过 `cmd.exe` 和 Node 启动脚本，打开很慢；现在直接启动同安装目录的 `Cursor.exe`。修复见本条所在提交。回归见 `viewer_windows_cannot_run_writes`、`cursor_cli_shim_launches_the_app_executable` 和 `e2e/baseline.spec.ts` 的 `the cumulative diff line menu opens the configured editor`。
+
+- [x] 暂存本地修改时累计差异窗口会自己退出基线视图，回落到普通提交详情，随后新增文件显示「这个视图里没有改动」：暂存会取消仓库里正在执行的读命令，基线窗口的 `commit_on_branch` 检查被中断后被当成「基线不在当前分支」，视图随即关闭并沿用基线文件列表去读基线提交的 diff。现在这个检查不进入可取消的读作用域，读取失败也不再当作基线失效。修复见本条所在提交。手动回归：在累计差异窗口打开时暂存任意文件，窗口保持「基线 → 工作区」视图。
+
+- [x] 累计差异在独立提交窗口就地打开时，在主窗口点选其他历史提交会把该窗口的基线视图换成普通提交详情。现在累计视图存在期间忽略其他窗口发来的提交选择，基线保持锁定。修复见本条所在提交。
+
 - [x] 累计差异改为独立窗口：从提交右键打开时不再占用提交详情面板，主窗口保留「提交 / 变更 / 文件树」页签，两个面板可同时存在。独立窗口有自己的大小和位置记忆（`baseline-window.json`），标题栏和 `←`、`Ctrl+D` 都会关闭窗口；同时补齐该窗口所需的只读命令权限。实现见本条所在提交 `feat: 累计差异改为独立窗口`。回归见 `e2e/pane-layout.spec.ts` 的 `the cumulative diff opens in its own window and leaves the detail tabs`、`the cumulative diff window keeps its own bar and no detail tabs`，`cumulative_diff_window_can_read_the_baseline`，以及三套主题的 `theme panel baseline window`。
 
 - [x] 累计差异里清空文件过滤后，选中的文件会随着目录折叠从列表里消失，或在长列表里滚出视野。现在关闭过滤时展开它所在的目录，并把选中的文件滚动到可见位置。修复见本条所在提交 `fix: 清空累计差异文件过滤后保持选中文件可见`。回归见 `e2e/lab.spec.ts` 的 `clearing the file filter keeps the selected file in the cumulative diff`。

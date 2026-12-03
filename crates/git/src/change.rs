@@ -2561,8 +2561,12 @@ fn launch_template(
         ));
     }
     let cursor_args;
+    let program = match editor_window {
+        Some(_) => preferred_editor_program(program),
+        None => program.clone(),
+    };
     let rest = match editor_window {
-        Some(window) if is_cursor_editor(program) => {
+        Some(window) if is_cursor_editor(&program) => {
             cursor_args = match window {
                 EditorWindow::Project => cursor_project_arguments(cwd, rest),
                 EditorWindow::Separate => cursor_separate_arguments(rest),
@@ -2571,11 +2575,11 @@ fn launch_template(
         }
         _ => rest,
     };
-    match classify_program(program) {
-        ToolLaunch::Missing => Err(tool_failure("missing", program, raw, &command, file, None)),
+    match classify_program(&program) {
+        ToolLaunch::Missing => Err(tool_failure("missing", &program, raw, &command, file, None)),
         ToolLaunch::Directory => Err(tool_failure(
             "directory",
-            program,
+            &program,
             raw,
             &command,
             file,
@@ -2583,15 +2587,15 @@ fn launch_template(
         )),
         ToolLaunch::NotProgram => Err(tool_failure(
             "not-program",
-            program,
+            &program,
             raw,
             &command,
             file,
             None,
         )),
-        ToolLaunch::Direct | ToolLaunch::Batch => spawn_tool(program, rest, cwd)
+        ToolLaunch::Direct | ToolLaunch::Batch => spawn_tool(&program, rest, cwd)
             .map(|_| ())
-            .map_err(|source| tool_failure("spawn", program, raw, &command, file, Some(&source))),
+            .map_err(|source| tool_failure("spawn", &program, raw, &command, file, Some(&source))),
     }
 }
 
@@ -2599,6 +2603,36 @@ fn is_cursor_editor(program: &str) -> bool {
     Path::new(program).file_name().and_then(|name| name.to_str()).is_some_and(|name| {
         ["cursor", "cursor.exe", "cursor.cmd"].iter().any(|cursor| name.eq_ignore_ascii_case(cursor))
     })
+}
+
+/// Cursor's CLI shim starts Node before the app; the app executable beside it opens faster.
+fn preferred_editor_program(program: &str) -> String {
+    let shim = Path::new(program);
+    let is_shim = shim.file_name().and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cursor.cmd"));
+    if !is_shim {
+        return program.to_string();
+    }
+    let Some(mut install) = shim.parent() else {
+        return program.to_string();
+    };
+    for part in ["bin", "app", "resources"] {
+        let matched = install.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(part));
+        if !matched {
+            return program.to_string();
+        }
+        let Some(parent) = install.parent() else {
+            return program.to_string();
+        };
+        install = parent;
+    }
+    let exe = install.join("Cursor.exe");
+    if exe.is_file() {
+        exe.display().to_string()
+    } else {
+        program.to_string()
+    }
 }
 
 fn cursor_project_arguments(folder: &Path, args: &[String]) -> Vec<String> {
@@ -2953,6 +2987,30 @@ mod porcelain_tests {
             super::cursor_separate_arguments(&["--profile=Custom".into()]),
             ["--classic", "--new-window", "--profile=Custom"]
         );
+    }
+
+    #[test]
+    fn cursor_cli_shim_launches_the_app_executable() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("awegit-cursor-shim-{nanos}"));
+        let shim = root.join("resources").join("app").join("bin").join("cursor.cmd");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(
+            super::preferred_editor_program(&shim.display().to_string()),
+            shim.display().to_string()
+        );
+        let exe = root.join("Cursor.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        assert_eq!(
+            super::preferred_editor_program(&shim.display().to_string()),
+            exe.display().to_string()
+        );
+        assert_eq!(super::preferred_editor_program("code"), "code");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

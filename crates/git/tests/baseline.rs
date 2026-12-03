@@ -102,6 +102,33 @@ fn baseline_rejects_commits_off_the_current_branch() {
 }
 
 #[test]
+fn commit_on_branch_survives_cancelled_reads() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let repo = repo();
+    let base = commit_file(&repo, "a.txt", "base\n", "base");
+    // Staging cancels the repository's reads. The baseline check runs beside them
+    // and must not answer "not on branch" when a read cancellation passes by.
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancelling = {
+        let path = repo.path.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                awegit_git::cancel_reads(&path);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        })
+    };
+    for _ in 0..20 {
+        assert!(commit_on_branch(&repo.path, &base).unwrap());
+    }
+    stop.store(true, Ordering::Relaxed);
+    cancelling.join().unwrap();
+}
+
+#[test]
 fn baseline_file_history_lists_only_commits_that_touched_the_file() {
     let repo = repo();
     let base = commit_file(&repo, "a.txt", "one\n", "base");

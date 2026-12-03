@@ -92,7 +92,6 @@ export function sampleSplitOf(shell: ShellState, lines: string[]) {
   }
 
 export function pickSplitSide(shell: ShellState, event: MouseEvent) {
-    if (shell.baseline) return;
     const side = (event.target as HTMLElement).closest("[data-side]")?.getAttribute("data-side");
     if (side === "left" || side === "right") shell.splitPick = side;
   }

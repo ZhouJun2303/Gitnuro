@@ -4239,7 +4239,6 @@ mod watch_plan_tests {
             "allow-device-start",
             "allow-device-poll",
             "allow-import-fork-settings",
-            "allow-open-editor",
             "allow-launch-tool",
             "allow-save-revision",
             "allow-export-patch",
@@ -4251,6 +4250,7 @@ mod watch_plan_tests {
         assert!(viewers.contains("allow-stage-all"));
         assert!(viewers.contains("allow-reveal-path"));
         assert!(viewers.contains("allow-open-file"));
+        assert!(viewers.contains("allow-open-editor"));
         assert!(defaults.contains("allow-open-file"));
         assert!(defaults.contains("allow-export-patch"));
         assert!(defaults.contains("allow-remote-refspecs"));

@@ -35,3 +35,33 @@ test("returning from a file's commits keeps the tree scroll", async ({ page }) =
   await expect(tree.locator(".tree-row.selected")).toBeInViewport();
   expect(await tree.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
 });
+
+test("the cumulative split diff selects the clicked column", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".detail-pane .diff-body.split", { diffStyle: "split" });
+  const body = page.locator(".detail-pane .diff-body.split");
+  const right = body.locator('.split-code[data-side="right"]').filter({ hasText: /\S/ }).first();
+  await expect(right).toBeVisible();
+  const selectable = () => right.evaluate((node) => getComputedStyle(node).userSelect !== "none");
+  expect(await selectable()).toBe(false);
+  await right.click();
+  await expect(body).toHaveClass(/pick-right/);
+  await expect.poll(selectable).toBe(true);
+});
+
+test("the cumulative diff line menu opens the configured editor", async ({ page }) => {
+  const calls: { file?: string; line?: number; tool?: string }[] = [];
+  await page.route("**/__lab/invoke", async (route) => {
+    const body = route.request().postDataJSON() as { cmd?: string; args?: { file?: string; line?: number; tool?: string } };
+    if (body.cmd === "open_editor") {
+      calls.push(body.args ?? {});
+      return route.fulfill({ json: { ok: true, value: null } });
+    }
+    return route.fallback();
+  });
+  await openLabScene(page, "history-baseline-line-menu", '[data-layer="submenu"]', { locale: "zh" });
+  await page.locator('[data-layer="submenu"] button:not(:disabled)').first().click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0]?.file).toBeTruthy();
+  expect(calls[0]?.line).toBeGreaterThan(0);
+  expect(calls[0]?.tool).toContain("Cursor");
+});

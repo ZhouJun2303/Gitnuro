@@ -340,7 +340,14 @@ export async function refreshBaseline(shell: ShellState) {
   const token = shell.baselineToken;
   const openGen = shell.openGen;
   const current = () => token === shell.baselineToken && openGen === shell.openGen && shell.viewing(path) && shell.baseline === baseline;
-  const ok = await invoke<boolean>("commit_on_branch", { path, id: baseline.id }).catch(() => false);
+  // A staged write cancels in-flight reads. A cancelled or failed check is not
+  // proof the baseline left the branch, so keep the view and let the next refresh retry.
+  let ok: boolean;
+  try {
+    ok = await invoke<boolean>("commit_on_branch", { path, id: baseline.id });
+  } catch {
+    return;
+  }
   if (!current()) return;
   if (!ok) {
     closeBaseline(shell);
