@@ -460,6 +460,14 @@ export type Messages = {
     dockPane: string;
     movePane: string;
     resizePane: string;
+    baselineTitle: string;
+    baselineExit: string;
+    baselineToWorktree: string;
+    baselineWorktree: string;
+    baselineCumulative: string;
+    baselineBack: string;
+    baselineOffBranch: string;
+    baselineChip: string;
   };
   menu: {
     checkout: string;
@@ -598,6 +606,8 @@ export type Messages = {
     revealMain: string;
     copyCommitInfo: string;
     resetAtCommit: string;
+    cumulativeDiff: string;
+    baselineFileHistory: string;
   };
   dialog: {
     fonts: string;

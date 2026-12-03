@@ -158,6 +158,7 @@ export function commitMenu(shell: ShellState, commit: { id: string; summary: str
       { label: shell.tr("menu.cherryPickRecord"), disabled: locked || !!shell.progress, run: () => void shell.previewCherry(commit.id, true, commit.summary) },
       { label: shell.tr("menu.revert"), disabled: locked || !!shell.progress, run: () => shell.confirmRevert(commit.id, commit.summary) },
       { label: shell.tr("menu.reset"), disabled: locked || !!shell.progress, run: () => shell.openReset(commit.id, commit.summary) },
+      { label: shell.tr("menu.cumulativeDiff"), disabled: locked || !!shell.progress, run: () => void shell.openBaseline(commit) },
       { sep: true, label: "" },
       { label: shell.tr("menu.createBranch"), disabled: shell.mode === "loading", run: () => { shell.draft = ""; shell.draftExtra = commit.id; shell.dialog = "branch"; } },
       { label: shell.tr("menu.createTag"), disabled: shell.mode === "loading", run: () => { shell.draft = ""; shell.draftExtra = commit.id; shell.dialog = "tag"; } },
@@ -579,6 +580,20 @@ export function revisionFileMenu(shell: ShellState, file: string): MenuItem[] {
       { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file }) },
       { label: shell.tr("menu.showInTree"), disabled: !rev, run: () => { shell.historyFile = file; shell.section = "history"; void shell.openHistoryTab("tree"); } },
       { label: shell.tr("menu.saveAs"), disabled: locked, run: () => void invoke("save_revision", { path: shell.repoPath(), rev, file }).catch((error) => (shell.actionError = shell.message(error))) },
+      { label: shell.tr("menu.copyRepoPath"), run: () => shell.copyText(file) },
+      { label: shell.tr("menu.copyFullPath"), run: () => shell.copyText(shell.fullPath(file)) },
+    ];
+  }
+
+export function baselineFileMenu(shell: ShellState, file: string): MenuItem[] {
+    const locked = shell.mode !== "live" || !shell.baseline;
+    return [
+      { label: shell.tr("menu.baselineFileHistory"), disabled: locked, run: () => void shell.openBaselineFileHistory(file) },
+      { sep: true, label: "" },
+      { label: shell.tr("menu.open"), disabled: locked, run: () => void openFile(shell, file) },
+      { label: shell.tr("menu.openInEditor"), disabled: locked, children: editorItems(shell, file, 0) },
+      { label: shell.tr("menu.showInExplorer"), disabled: locked, run: () => void shell.openLocal(shell.fullPath(file)) },
+      { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file }) },
       { label: shell.tr("menu.copyRepoPath"), run: () => shell.copyText(file) },
       { label: shell.tr("menu.copyFullPath"), run: () => shell.copyText(shell.fullPath(file)) },
     ];

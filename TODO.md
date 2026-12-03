@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 提交历史右键新增「查看后续累计差异」：以所选提交为基线，把后续提交、已暂存、未暂存和未跟踪文件合并成净差异，复用提交详情「变更」页；右键文件可切换到该文件的后续提交列表，逐条查看每次提交的 diff，并随工作区实时刷新。实现见本条所在提交 `feat: 增加基线累计差异面板`。回归见 `crates/git/tests/baseline.rs`、`e2e/baseline.spec.ts`，以及三套主题的 `theme panel baseline diff` 和 `scene history-baseline*`。逐文件详情按当前路径查询提交，重命名前的历史暂不回溯。
+
 - [x] 提交列表标题栏和提交详情标签栏各加一个独立面板按钮：把当前面板抬起为可拖动、可缩放的浮动面板，再次点击或选「重置布局」收回；切换到「本地更改」时自动收回。实现见本条所在提交 `feat: 支持提交列表和提交详情独立成浮动面板`。回归见 `e2e/pane-layout.spec.ts` 的 `the commit list and detail float out of the split and dock back`、`a floating pane moves, resizes, and docks through reset layout`，以及 `e2e/scenes.spec.ts`、`e2e/theme-panels.spec.ts` 中的 `pane-float-history`、`pane-float-detail` 场景，覆盖三套主题。
 
 - [x] 帮助菜单新增「反馈」：先查看 GitHub Issues，确认没有重复后再新建；「一键反馈」自动填入版本、系统、Git、本次会话的卡顿统计，以及最近的慢命令和告警日志，并按预填 URL 的长度上限删减，完整日志路径写在正文里；「复制诊断信息」保留用于整份日志。实现见本条所在提交。回归见 `e2e/lab.spec.ts` 的 `feedback dialog opens the issue list and a prefilled report` 和三套主题的 `theme panel feedback`。

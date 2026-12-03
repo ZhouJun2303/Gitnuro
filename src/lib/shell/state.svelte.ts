@@ -54,12 +54,13 @@ import {
     workspaceTabWidth,
     moveWorkspacePath,
   } from "../status";
-import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
+import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, baselineFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit } from "./baseline.svelte";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, FloatingPaneId } from "./types";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, FloatingPaneId, PatchSides } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
@@ -635,6 +636,24 @@ export class ShellState {
   patchCache = $state.raw<Record<string, FileDiff>>({});
   /** Bumped when a patch is added in place, so readers do not copy the whole map. */
   patchVersion = $state(0);
+
+
+  /** A cumulative view from one baseline commit to the working tree. */
+  baseline = $state.raw<BaselineState | null>(null);
+
+  baselineHistory = $state.raw<BaselineHistory | null>(null);
+
+  /** Null means the cumulative diff; a commit or the uncommitted worktree selects one detail row. */
+  baselineEntry = $state.raw<BaselineEntry | null>(null);
+
+  baselineTimer: ReturnType<typeof setTimeout> | null = null;
+
+  baselineToken = 0;
+
+  baselineHistoryToken = 0;
+
+  /** Stable side descriptors so preview components do not refetch on every render. */
+  patchSidesCache = new Map<string, PatchSides | null>();
 
 
   openPatches = $state.raw<string[]>([]);
@@ -3103,6 +3122,11 @@ export class ShellState {
   }
 
 
+  baselineFileMenu(file: string): MenuItem[] {
+    return baselineFileMenu(this, file);
+  }
+
+
   historyFileMenu(commit: CommitRow): MenuItem[] {
     return historyFileMenu(this, commit);
   }
@@ -3703,6 +3727,7 @@ export class ShellState {
     }
     this.mode = "live";
     this.loadError = "";
+    if (this.baseline) this.scheduleBaselineRefresh();
     const tabKey = this.jobKey(value.path);
     if (tabKey && !this.repos.some((path) => this.jobKey(path) === tabKey)) this.repos = [...this.repos, value.path];
     const visible = this.pendingStages?.length ? this.stageView : value;
@@ -6302,6 +6327,56 @@ export class ShellState {
   }
 
 
+  openBaseline(commit: BaselineCommit) {
+    return openBaselineView(this, commit);
+  }
+
+  closeBaseline() {
+    closeBaselineView(this);
+  }
+
+  exitBaseline() {
+    return exitBaselineView(this);
+  }
+
+  selectBaselineFile(file: string) {
+    return loadBaselineFileView(this, file);
+  }
+
+  openBaselineFileHistory(file: string) {
+    return openBaselineFileHistoryView(this, file);
+  }
+
+  closeBaselineFileHistory() {
+    return closeBaselineFileHistoryView(this);
+  }
+
+  selectBaselineEntry(entry: BaselineEntry | null) {
+    return selectBaselineEntryView(this, entry);
+  }
+
+  baselineLocalChange(file: string) {
+    return baselineLocalChangeView(this, file);
+  }
+
+  patchSides(file: string) {
+    const baseline = this.baseline;
+    if (!baseline) return null;
+    const entry = this.baselineEntry;
+    const entryKey = entry ? (entry.kind === "commit" ? `commit:${entry.id}` : "worktree") : "cumulative";
+    const change = this.commitFiles.find((item) => item.path === file);
+    const key = `${baseline.id}:${this.baselineHistory ? entryKey : "files"}:${file}:${change?.previousPath ?? ""}`;
+    if (this.patchSidesCache.has(key)) return this.patchSidesCache.get(key) ?? null;
+    const value = patchSidesView(this, file);
+    this.patchSidesCache.set(key, value);
+    return value;
+  }
+
+  scheduleBaselineRefresh() {
+    return scheduleBaselineRefreshView(this);
+  }
+
+
 
   async selectCommit(id: string, event?: CommitSelectionEvent) {
     window.clearTimeout(this.commitNavTimer);
@@ -6314,6 +6389,7 @@ export class ShellState {
     const path = this.repoPath();
     this.commitSelection.clear();
     this.comparePair = null;
+    this.closeBaseline();
     this.selectedCommit = id;
     const rowAt = this.historyItems.findIndex((row) => row.id === id);
     if (rowAt >= 0) this.selectedIndex = rowAt;
@@ -6468,6 +6544,7 @@ export class ShellState {
     if (this.snapshot?.path && !this.viewing(path)) this.drafts.set(this.snapshot.path, { summary: this.summary, description: this.description, commitType: this.commitType });
     if (!stayingOnRepo) this.openedFrom = path;
     if (!stayingOnRepo) {
+      this.closeBaseline();
       this.watchQueued = null; this.watchRevision = 0; this.watchPaths = null;
       const cached = this.repositoryViews.get(this.jobKey(path));
       let restored: { file: string | null } | null = null;

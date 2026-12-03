@@ -13,6 +13,10 @@ export type FloatingPaneId = "history" | "detail";
 
 export type Row = { path: string; letter: string; tone: "added" | "modified" | "deleted" };
 
+export type PatchSide = { kind: "rev"; rev: string; file: string } | { kind: "worktree"; file: string };
+
+export type PatchSides = { before: PatchSide | null; after: PatchSide };
+
 export type Dialog =
     | "branch"
     | "flow"

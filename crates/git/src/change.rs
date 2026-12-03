@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cli::{check_path, commit_config, run, run_capped, run_paths, run_stdin};
+use crate::cli::{check_path, check_rev, commit_config, run, run_capped, run_paths, run_stdin, with_read};
 use crate::{in_progress, Error, InProgress};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1679,6 +1679,47 @@ pub fn file_diff_with(
         let (old_bytes, new_bytes) = side_sizes(repo, path, staged);
         parsed.old_bytes = old_bytes;
         parsed.new_bytes = new_bytes;
+    }
+    Ok(parsed)
+}
+
+/// Net diff from `base` to the working tree for one path.
+pub fn baseline_file(repo: &Path, base: &str, path: &str, context: u32) -> Result<FileDiff, Error> {
+    let base = check_rev(base)?;
+    let path = check_path(path)?;
+    if !crate::model::commit_on_branch(repo, base)? {
+        return Err(Error::Git("baseline is not on the current branch".into()));
+    }
+    let unified = format!("--unified={}", context.min(1_000_000));
+    let (output, capped) = with_read(|| {
+        run_capped(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "--submodule=short",
+                &unified,
+                base,
+                "--",
+                path,
+            ],
+            MAX_DIFF_BYTES,
+        )
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    if text.trim().is_empty() && !in_index(repo, path)? && repo.join(path).is_file() {
+        return diff_untracked(repo, path, false);
+    }
+    let mut parsed = parse_diff(path, false, &text);
+    parsed.truncated |= capped;
+    if parsed.binary {
+        parsed.old_bytes = spec_size(repo, &format!("{base}:{path}"));
+        parsed.new_bytes = std::fs::metadata(repo.join(path))
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len());
     }
     Ok(parsed)
 }

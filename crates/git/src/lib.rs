@@ -33,7 +33,7 @@ pub use excel::{
 };
 
 pub use change::{
-    blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
+    baseline_file, blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
     discard_lines, file_diff, file_diff_with, file_preview, index_preview, launch_diff_pair, launch_diff_tool,
     launch_editor, launch_folder_editor, launch_merge_tool, porcelain_z_paths, range_diff, resolve_conflict,
     compact_directory_paths, resolve_conflicts, revision_bytes, stage_all, stage_hunk, stage_line, stage_lines, stage_paths,
@@ -54,11 +54,11 @@ pub use cli::{
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};
 pub use model::{
-    blame_file, blame_source, blame_file_range, branch_commits, branch_commits_sorted, commit_detail, commit_files, commit_log,
-    commit_log_sorted, commit_tree, commits_from, compare_file, compare_files, current_branch_log_revisions, file_history,
-    ignored_paths, in_progress, index_lock_for_error, index_lock_path, lfs_available, lfs_locks, locate_ref,
-    prompt_facts, rebase_conflicts, reflog, remove_index_lock_at, remove_stale_index_lock, repo_sign_off_enabled, repo_sign_off_format,
-    repository_refs, repository_summary, search_log, show_commit_file, show_commit_file_with,
+    baseline_file_history, baseline_files, blame_file, blame_source, blame_file_range, branch_commits, branch_commits_sorted,
+    commit_detail, commit_files, commit_log, commit_log_sorted, commit_on_branch, commit_tree, commits_from, compare_file, compare_files,
+    current_branch_log_revisions, file_history, ignored_paths, in_progress, index_lock_for_error, index_lock_path, lfs_available,
+    lfs_locks, locate_ref, prompt_facts, rebase_conflicts, reflog, remove_index_lock_at, remove_stale_index_lock, repo_sign_off_enabled,
+    repo_sign_off_format, repository_refs, repository_summary, search_log, show_commit_file, show_commit_file_with,
     remote_account_overrides, stale_index_lock, stale_index_lock_for_error,
     write_expanded_groups, write_hidden_refs, write_remote_account, write_sign_off, BlameLine,
     BlameSource, BranchRow, CommitDetail, CommitRow, InProgress, LfsLockRow, LocatedRef, RefSnapshot,

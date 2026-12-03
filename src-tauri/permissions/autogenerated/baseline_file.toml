@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baseline-file"
+description = "Enables the baseline_file command without any pre-configured scope."
+commands.allow = ["baseline_file"]
+
+[[permission]]
+identifier = "deny-baseline-file"
+description = "Denies the baseline_file command without any pre-configured scope."
+commands.deny = ["baseline_file"]

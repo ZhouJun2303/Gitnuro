@@ -4,9 +4,10 @@
   import { getShell } from "./context";
   import BinaryDiff from "./BinaryDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
+  import type { PatchSides } from "./types";
 
   const shell = getShell();
-  let { file, diff, compact = false }: { file: string; diff: FileDiff; compact?: boolean } = $props();
+  let { file, diff, compact = false, sides = null }: { file: string; diff: FileDiff; compact?: boolean; sides?: PatchSides | null } = $props();
   let before = $state<FilePreview | null>(null);
   let after = $state<FilePreview | null>(null);
   let loading = $state(true);
@@ -28,16 +29,31 @@
       const result = await invoke<FilePreview | null>("revision_preview", { path, rev, file: name }).catch(() => null);
       return result?.mime.startsWith("image/") ? result : null;
     };
-    if (id && file && diff) void Promise.all([
-      read(pair?.[0] ?? `${id}^`, oldFile, diff.oldBytes),
-      read(pair?.[1] ?? id, file, diff.newBytes),
-    ]).then(([old, next]) => {
+    const readSide = async (side: PatchSides["before"], bytes: number | null | undefined) => {
+      if (!side || bytes == null || bytes > 8_000_000) return null;
+      const result = side.kind === "worktree"
+        ? await invoke<FilePreview | null>("file_preview", { path, file: side.file, staged: false }).catch(() => null)
+        : await invoke<FilePreview | null>("revision_preview", { path, rev: side.rev, file: side.file }).catch(() => null);
+      return result?.mime.startsWith("image/") ? result : null;
+    };
+    const finish = ([old, next]: [FilePreview | null, FilePreview | null]) => {
       if (cancelled) return;
       before = old;
       after = next;
       loading = false;
-    });
-    else loading = false;
+    };
+    if (sides) {
+      if (file && diff) void Promise.all([
+        readSide(sides.before, diff.oldBytes),
+        readSide(sides.after, diff.newBytes),
+      ]).then(finish);
+      else loading = false;
+    } else if (id && file && diff) {
+      void Promise.all([
+        read(pair?.[0] ?? `${id}^`, oldFile, diff.oldBytes),
+        read(pair?.[1] ?? id, file, diff.newBytes),
+      ]).then(finish);
+    } else loading = false;
     return () => { cancelled = true; };
   });
 </script>

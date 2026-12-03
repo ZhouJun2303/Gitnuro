@@ -32,6 +32,7 @@ const pages: PanelPage[] = [
   { name: "diff binary", scene: "diff-binary", panels: [".binary-diff"] },
   { name: "diff excel", scene: "diff-excel", panels: [".excel-diff", ".excel-toolbar", ".excel-tabs", ".excel-cell.modified"] },
   { name: "history", scene: "history", history: true, panels: [".history-stage", ".history", ".commit-row"] },
+  { name: "baseline diff", scene: "history-baseline", history: true, panels: [".detail", ".baseline-bar", ".detail-tree", ".detail-pane .diff-body"] },
   { name: "history maximized", scene: "pane-max-history", panels: [".history-stage", ".history", ".history-head .pane-max.on"] },
   { name: "detail maximized", scene: "pane-max-detail", panels: [".history-stage", ".detail", ".detail-tabs .pane-max.on"] },
   { name: "history floated", scene: "pane-float-history", panels: [".history-panel.floating", ".history", ".history-head .pane-float.on"] },

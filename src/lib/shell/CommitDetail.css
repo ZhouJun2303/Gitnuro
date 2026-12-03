@@ -230,3 +230,121 @@
 .blob-image { display: block; max-width: 100%; max-height: 100%; margin: 12px auto; object-fit: contain; }
 
 .diff-empty.slim { margin: 8px 16px; }
+
+.baseline-bar { gap: 10px; }
+
+.baseline-exit {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--detail-tab-font-size, 13px);
+    flex: none;
+  }
+
+.baseline-exit:hover { color: var(--detail-accent); }
+
+.baseline-base {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: var(--detail-meta-font-size, 12px);
+  }
+
+.baseline-chip {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--selection);
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+
+.baseline-history { display: flex; flex-direction: column; min-height: 100%; }
+
+.baseline-history-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--elevated);
+  }
+
+.baseline-back {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+  }
+
+.baseline-back:hover { background: var(--hover); color: var(--text); }
+
+.baseline-history-file {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+.baseline-entry {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 6px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+  }
+
+.baseline-entry:hover:not(.selected) { background: var(--hover); }
+
+.baseline-entry.selected { background: var(--selection); }
+
+.baseline-entry-title,
+.baseline-entry-meta {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+.baseline-entry-meta { color: var(--text-secondary); font-size: var(--detail-meta-font-size, 12px); }
+
+.baseline-entry-head {
+    height: 28px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+  }
+
+.baseline-entry-head > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }

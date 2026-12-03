@@ -92,6 +92,7 @@ export function sampleSplitOf(shell: ShellState, lines: string[]) {
   }
 
 export function pickSplitSide(shell: ShellState, event: MouseEvent) {
+    if (shell.baseline) return;
     const side = (event.target as HTMLElement).closest("[data-side]")?.getAttribute("data-side");
     if (side === "left" || side === "right") shell.splitPick = side;
   }
@@ -108,7 +109,10 @@ export function splitColumnsOf(shell: ShellState, rows: SplitRow[]) {
   }
 
 export function cachedSplit(shell: ShellState, file: string, lines: DiffLine[]) {
-    const key = `${shell.selectedCommit ?? ""}:${file}`;
+    const context = shell.baseline
+      ? `${shell.baseline.id}:${shell.baselineHistory ? (shell.baselineEntry ? (shell.baselineEntry.kind === "commit" ? `commit:${shell.baselineEntry.id}` : "worktree") : "cumulative") : "files"}`
+      : (shell.selectedCommit ?? "");
+    const key = `${context}:${file}`;
     const whitespace = shell.settings.showWhitespace;
     const marks = shell.settings.showDiffMarks;
     const hit = shell.patchSplits.get(key);
@@ -1442,6 +1446,7 @@ export function toggleDiffLine(shell: ShellState, index: number) {
   }
 
 export function clickDiffLine(shell: ShellState, index: number, event: MouseEvent) {
+    if (shell.baseline) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(".gutter, .split-no")) return;
     const selection = window.getSelection();
@@ -1455,7 +1460,7 @@ export function clickDiffLine(shell: ShellState, index: number, event: MouseEven
   }
 
 export function dragDiffLine(shell: ShellState, index: number, event: MouseEvent) {
-    if (event.button !== 0) return;
+    if (shell.baseline || event.button !== 0) return;
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       shell.toggleDiffLine(index);

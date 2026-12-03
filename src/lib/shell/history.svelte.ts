@@ -25,6 +25,7 @@ import {
 import type { StoredError } from "./types";
 import type { ShellState } from "./state.svelte";
 import type { CommitSelectionEvent } from "./commitSelection.svelte";
+import { closeBaseline } from "./baseline.svelte";
 
 const ERROR_KEY = "awegit-errors";
 const PATCH_CACHE_LIMIT = 100;
@@ -662,6 +663,7 @@ export async function openTreeFile(shell: ShellState, file: string) {
 
 export async function compareDrops(shell: ShellState) {
     if (shell.drops.length !== 2) return;
+    closeBaseline(shell);
     const [from, to] = shell.drops;
     const path = shell.repoPath();
     const openGen = shell.openGen;
@@ -684,6 +686,7 @@ export async function compareDrops(shell: ShellState) {
   }
 
 export async function selectCommit(shell: ShellState, id: string, event?: CommitSelectionEvent) {
+    closeBaseline(shell);
     const next = shell.commitSelection.select(id, shell.selectedCommit, shell.historyItems, event);
     if (event?.shiftKey) shell.drops = [...(shell.commitSelection.ids ?? [])];
     if (!next) {
@@ -990,6 +993,7 @@ export function linkParts(shell: ShellState, text: string) {
   }
 
 export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes" | "tree") {
+    if (shell.baseline) closeBaseline(shell);
     shell.historyTab = tab;
     shell.saveLayoutState({ historyTab: tab });
     if (!shell.selectedCommit) return;
@@ -1026,6 +1030,7 @@ export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes
   }
 
 export function selectSample(shell: ShellState, id: string, event?: CommitSelectionEvent) {
+    closeBaseline(shell);
     const next = shell.commitSelection.select(id, shell.selectedCommit, shell.sampleShown, event);
     if (!next) {
       shell.selectedCommit = null;

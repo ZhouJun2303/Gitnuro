@@ -1894,7 +1894,7 @@ fn revision(repo: &Path, rev: &str) -> Option<String> {
 }
 
 /// A non-zero exit means "not an ancestor"; any failure here is treated as unsafe.
-fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
+pub(crate) fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
     run(repo, &["merge-base", "--is-ancestor", ancestor, descendant]).is_ok()
 }
 

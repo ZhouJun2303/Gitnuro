@@ -2735,6 +2735,30 @@ fn compare_file(path: Option<String>, from: String, to: String, file: String, un
 }
 
 #[tauri::command]
+fn commit_on_branch(path: Option<String>, id: String) -> Result<bool, String> {
+    let repo = repo_from(path)?;
+    awegit_git::commit_on_branch(&repo, &id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn baseline_files(path: Option<String>, base: String) -> Result<Vec<awegit_git::FileChange>, String> {
+    let repo = repo_from(path)?;
+    awegit_git::baseline_files(&repo, &base).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn baseline_file(path: Option<String>, base: String, file: String, unified: Option<u32>) -> Result<awegit_git::FileDiff, String> {
+    let repo = repo_from(path)?;
+    awegit_git::baseline_file(&repo, &base, &file, unified.unwrap_or(3)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn baseline_file_history(path: Option<String>, base: String, file: String) -> Result<Vec<awegit_git::CommitRow>, String> {
+    let repo = repo_from(path)?;
+    awegit_git::baseline_file_history(&repo, &base, &file).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn revision_preview(path: Option<String>, rev: String, file: String) -> Result<Option<awegit_git::FilePreview>, String> {
     let repo = repo_from(path)?;
     awegit_git::blob_preview(&repo, &rev, &file).map_err(|error| error.to_string())
@@ -3729,6 +3753,10 @@ pub fn run() {
             conflict_view,
             compare_files,
             compare_file,
+            commit_on_branch,
+            baseline_files,
+            baseline_file,
+            baseline_file_history,
             set_repo_author,
             revision_preview,
             blob_view,

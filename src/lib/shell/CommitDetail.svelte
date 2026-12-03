@@ -32,15 +32,20 @@
 </script>
 
 <section class="detail" class:maximized={shell.maximizedPane === "detail"} class:floating={shell.detachedPane === "detail"} style:left={shell.detachedPane === "detail" ? `${shell.floatBox.x}px` : undefined} style:top={shell.detachedPane === "detail" ? `${shell.floatBox.y}px` : undefined} style:width={shell.detachedPane === "detail" ? `${shell.floatBox.w}px` : undefined} style:height={shell.detachedPane === "detail" ? `${shell.floatBox.h}px` : shell.maximizedPane === "detail" || shell.detachedPane === "history" ? undefined : `${shell.historyDetailHeight}px`}>
-          <div class="detail-tabs" role="tablist">
+          <div class="detail-tabs" class:baseline-bar={!!shell.baseline} role={shell.baseline ? "presentation" : "tablist"}>
             {#if shell.detachedPane === "detail"}
               <button class="float-grip" type="button" aria-label={shell.tr("chrome.movePane")} title={shell.tr("chrome.movePane")} onpointerdown={(event) => dragFloatPane(shell, event, "move")}>
                 <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.1"/><circle cx="7" cy="4" r="1.1"/><circle cx="3" cy="8" r="1.1"/><circle cx="7" cy="8" r="1.1"/><circle cx="3" cy="12" r="1.1"/><circle cx="7" cy="12" r="1.1"/></svg>
               </button>
             {/if}
-            <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
-            <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
-            <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
+            {#if shell.baseline}
+              <button class="baseline-exit" type="button" title={shell.tr("chrome.baselineExit")} onclick={() => shell.exitBaseline()}>← {shell.tr("chrome.baselineTitle")}</button>
+              <span class="baseline-base" title={shell.baseline.summary}>{shell.tr("chrome.baselineToWorktree", { sha: shell.baseline.shortId })}</span>
+            {:else}
+              <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
+              <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
+              <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
+            {/if}
             <div class="detail-tools" role="presentation">
               {#if shell.selectedCommit || shell.commitDetail}
                 {#if shell.searchOpen.detail}
@@ -66,6 +71,7 @@
               <span class="strip-author" title={name}>{name}</span>
               <span class="strip-sha">{(shell.selectedCommit ?? "").slice(0, 7)}</span>
               <span class="strip-when">{shell.commitWhenShort()}</span>
+              {#if shell.baseline}<span class="baseline-chip">{shell.tr("chrome.baselineChip")}</span>{/if}
               {#if plate}
                 <StashPlates branch={plate.branch} message={plate.message} />
               {:else}
@@ -74,7 +80,9 @@
             </div>
           {/if}
           <div class="detail-body">
-            {#if !shell.selectedCommit && !shell.commitDetail}
+            {#if shell.baseline}
+              {@render baselineBody()}
+            {:else if !shell.selectedCommit && !shell.commitDetail}
               <p class="empty">{shell.tr("chrome.selectCommitFile")}</p>
             {:else if shell.historyTab === "commit"}
               {@const plate = shell.stashParts(shell.commitSubject(), shell.commitRefs())}
@@ -317,11 +325,65 @@
           {@render treeLine(true, !collapsed.includes(entry.path), entry.path, "")}
         </button>
       {:else if entry.file}
-        <button class="tree-row" class:selected={shell.historyFile === entry.file.path} type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onFile(entry.file?.path ?? "")} oncontextmenu={(event) => shell.openMenu(event, shell.revisionFileMenu(entry.file?.path ?? ""))}>
+        <button class="tree-row" class:selected={shell.historyFile === entry.file.path} type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onFile(entry.file?.path ?? "")} oncontextmenu={(event) => shell.openMenu(event, shell.baseline ? shell.baselineFileMenu(entry.file?.path ?? "") : shell.revisionFileMenu(entry.file?.path ?? ""))}>
           {@render treeLine(false, false, entry.file.path, entry.file.letter)}
         </button>
       {/if}
     {/each}
+  {/snippet}
+
+  {#snippet baselineBody()}
+    <div class="detail-split">
+      <div class="detail-tree" style:width="{shell.detailTreeWidth}px">
+        {#if shell.baselineHistory}
+          <div class="baseline-history">
+            <div class="baseline-history-head">
+              <button class="baseline-back" type="button" title={shell.tr("chrome.baselineBack")} aria-label={shell.tr("chrome.baselineBack")} onclick={() => shell.closeBaselineFileHistory()}>←</button>
+              <span class="baseline-history-file" title={shell.baselineHistory.file}>{shell.fileName(shell.baselineHistory.file)}</span>
+            </div>
+            <button class="baseline-entry" class:selected={!shell.baselineEntry} type="button" onclick={() => void shell.selectBaselineEntry(null)}>
+              <span class="baseline-entry-title">{shell.tr("chrome.baselineCumulative")}</span>
+            </button>
+            {#if shell.baselineLocalChange(shell.baselineHistory.file)}
+              <button class="baseline-entry" class:selected={shell.baselineEntry?.kind === "worktree"} type="button" onclick={() => void shell.selectBaselineEntry({ kind: "worktree" })}>
+                <span class="baseline-entry-title">{shell.tr("chrome.baselineWorktree")}</span>
+              </button>
+            {/if}
+            {#each shell.baselineHistory.commits as commit (commit.id)}
+              <button class="baseline-entry" class:selected={shell.baselineEntry?.kind === "commit" && shell.baselineEntry.id === commit.id} type="button" onclick={() => void shell.selectBaselineEntry({ kind: "commit", id: commit.id, shortId: commit.shortId, summary: commit.summary })}>
+                <span class="baseline-entry-title" title={commit.summary}>{commit.summary}</span>
+                <span class="baseline-entry-meta">{commit.shortId} · {commit.when}</span>
+              </button>
+            {/each}
+            {#if shell.baselineHistory.commits.length === 0 && !shell.baselineLocalChange(shell.baselineHistory.file)}
+              <p class="empty">{shell.tr("chrome.noChanges")}</p>
+            {/if}
+          </div>
+        {:else if shell.changeTree.length === 0}
+          <p class="empty">{shell.commitFiles.length === 0 ? shell.tr("chrome.noChanges") : shell.tr("chrome.noMatch")}</p>
+        {:else}
+          {@render detailTree(shell.changeTree, shell.detailFiltering ? [] : shell.commitCollapsed, shell.toggleCommitDir.bind(shell), shell.selectBaselineFile.bind(shell))}
+        {/if}
+      </div>
+      <SplitHandle direction="vertical" bind:size={shell.detailTreeWidth} min={160} max={560} defaultSize={280} label={shell.tr("chrome.resizeTree")} onchange={shell.handleLayoutChange.bind(shell)} />
+      <div class="detail-pane">
+        {#if shell.baselineHistory && shell.baselineEntry}
+          <div class="baseline-entry-head">
+            {#if shell.baselineEntry.kind === "worktree"}
+              <span>{shell.tr("chrome.baselineWorktree")}</span>
+            {:else}
+              <span class="baseline-entry-meta">{shell.baselineEntry.shortId}</span>
+              <span title={shell.baselineEntry.summary}>{shell.baselineEntry.summary}</span>
+            {/if}
+          </div>
+        {/if}
+        {#if shell.historyFile}
+          {@render filePatch(shell.historyFile, false)}
+        {:else}
+          <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>
+        {/if}
+      </div>
+    </div>
   {/snippet}
 
 {#snippet splitCell(row: SplitRow, side: "left" | "right", file: string, key: string, lineIndex: number | null = null)}
@@ -332,10 +394,10 @@
     {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
     {@const picked = lineIndex != null && shell.diffPicked.has(lineIndex)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
+    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && !shell.baseline && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && !shell.baseline && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
+    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && !shell.baseline && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
   {/snippet}
 
 {#snippet splitBar(actions = false)}
@@ -380,15 +442,16 @@
 {/snippet}
 
 {#snippet filePatch(file: string, embedded: boolean)}
+    {@const sides = shell.patchSides(file)}
     {#if shell.mode === "live"}
       {@const live = shell.patchOf(file)}
       {#if !live}
         <p class="diff-empty slim">{shell.tr("chrome.reading")}</p>
       {:else if live.binary}
         {#if isExcelPreviewPath(file)}
-          <RevisionExcel {file} diff={live} />
+          <RevisionExcel {file} diff={live} sides={sides} />
         {:else if fileMarkKind(file) === "image"}
-          <RevisionImages {file} diff={live} compact />
+          <RevisionImages {file} diff={live} compact sides={sides} />
         {:else}
           <BinaryDiff path={file} oldBytes={live.oldBytes} newBytes={live.newBytes} compact />
         {/if}

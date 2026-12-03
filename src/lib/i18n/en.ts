@@ -563,6 +563,14 @@ export const en: Messages = {
     dockPane: "Dock panel",
     movePane: "Move panel",
     resizePane: "Resize panel",
+    baselineTitle: "Cumulative diff",
+    baselineExit: "Exit cumulative diff",
+    baselineToWorktree: "Baseline {sha} → working tree",
+    baselineWorktree: "Working tree (uncommitted)",
+    baselineCumulative: "Cumulative",
+    baselineBack: "Back to files",
+    baselineOffBranch: "This commit is not on the current branch",
+    baselineChip: "Baseline",
   },
   menu: {
     checkout: "Checkout",
@@ -701,6 +709,8 @@ export const en: Messages = {
     revealMain: "Reveal in AweGit",
     copyCommitInfo: "Copy Commit Info",
     resetAtCommit: "Reset File to State at Commit…",
+    cumulativeDiff: "Cumulative diff from here",
+    baselineFileHistory: "Commits touching this file",
   },
   dialog: {
     fonts: "Fonts",

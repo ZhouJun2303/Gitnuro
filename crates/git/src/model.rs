@@ -11,7 +11,7 @@ use std::thread::ScopedJoinHandle;
 
 use serde::{Deserialize, Serialize};
 
-use crate::change::{parse_diff, spec_size, FileDiff};
+use crate::change::{parse_diff, porcelain_z_paths, spec_size, FileDiff};
 use crate::cli::{check_path, check_rev, run, run_capped, run_output, run_stdin_output, with_read};
 use crate::worktree::{self, WorktreeRow};
 use crate::{ChangeKind, Error, FileChange};
@@ -2034,6 +2034,78 @@ pub fn compare_file(
         parsed.new_bytes = spec_size(repo, &format!("{to}:{path}"));
     }
     Ok(parsed)
+}
+
+/// Whether `id` really exists and is reachable from the current HEAD.
+pub fn commit_on_branch(repo: &Path, id: &str) -> Result<bool, Error> {
+    let id = check_rev(id)?;
+    if !has_head(repo)? {
+        return Ok(false);
+    }
+    Ok(with_read(|| crate::ops::is_ancestor(repo, id, "HEAD")))
+}
+
+/// Net changes from `base` to the working tree, including staged, unstaged, and untracked files.
+pub fn baseline_files(repo: &Path, base: &str) -> Result<Vec<FileChange>, Error> {
+    let base = check_rev(base)?;
+    if !commit_on_branch(repo, base)? {
+        return Err(Error::Git("baseline is not on the current branch".into()));
+    }
+    with_read(|| {
+        let (output, truncated) = run_capped(
+            repo,
+            &["diff", "--name-status", "-z", "-r", "-M", base],
+            8_000_000,
+        )?;
+        if truncated {
+            return Err(capped_output_error(8_000_000));
+        }
+        let mut files = parse_name_status(&output.stdout);
+        let mut known: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+        known.extend(files.iter().filter_map(|file| file.previous_path.clone()));
+        let output = run(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        for path in porcelain_z_paths(&output.stdout)? {
+            if !known.contains(&path) {
+                files.push(FileChange {
+                    path,
+                    kind: ChangeKind::Untracked,
+                    previous_path: None,
+                    submodule_dirty: None,
+                });
+            }
+        }
+        Ok(files)
+    })
+}
+
+/// Commits from `base` to HEAD that touched `file`, newest first.
+pub fn baseline_file_history(repo: &Path, base: &str, file: &str) -> Result<Vec<CommitRow>, Error> {
+    let base = check_rev(base)?;
+    if !commit_on_branch(repo, base)? {
+        return Err(Error::Git("baseline is not on the current branch".into()));
+    }
+    let file = check_path(file)?;
+    let range = format!("{base}..HEAD");
+    with_read(|| {
+        let (output, truncated) = run_capped(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "log",
+                "-z",
+                "--date-order",
+                "--pretty=format:%H%x1f%P%x1f%an%x1f%ar%x1f%s%x1f%D%x1f%at%x1f%ae",
+                &range,
+                "--",
+                file,
+            ],
+            16_000_000,
+        )?;
+        if truncated {
+            return Err(capped_output_error(16_000_000));
+        }
+        Ok(parse_commits(&String::from_utf8_lossy(&output.stdout)))
+    })
 }
 
 pub fn in_progress(repo: &Path) -> Result<Option<InProgress>, Error> {

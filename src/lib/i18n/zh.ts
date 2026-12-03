@@ -564,6 +564,14 @@ export const zh: Messages = {
     dockPane: "还原面板",
     movePane: "拖动面板",
     resizePane: "调整面板大小",
+    baselineTitle: "累计差异",
+    baselineExit: "退出累计差异",
+    baselineToWorktree: "基线 {sha} → 工作区",
+    baselineWorktree: "工作区（未提交）",
+    baselineCumulative: "累计差异",
+    baselineBack: "返回文件列表",
+    baselineOffBranch: "该提交不在当前分支上",
+    baselineChip: "基线",
   },
   menu: {
     checkout: "检出",
@@ -702,6 +710,8 @@ export const zh: Messages = {
     revealMain: "在主窗口显示",
     copyCommitInfo: "复制提交信息",
     resetAtCommit: "将文件恢复到该提交…",
+    cumulativeDiff: "查看后续累计差异",
+    baselineFileHistory: "查看该文件的后续提交",
   },
   dialog: {
     fonts: "字体",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-commit-on-branch"
+description = "Enables the commit_on_branch command without any pre-configured scope."
+commands.allow = ["commit_on_branch"]
+
+[[permission]]
+identifier = "deny-commit-on-branch"
+description = "Denies the commit_on_branch command without any pre-configured scope."
+commands.deny = ["commit_on_branch"]

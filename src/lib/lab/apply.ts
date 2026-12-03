@@ -248,6 +248,22 @@ async function fillSurface(shell: ShellState, id: string) {
     return;
   }
   if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
+  if (id === "history-baseline" || id === "history-baseline-details") {
+    await showHistory(shell);
+    const base = shell.commitsLive[1] ?? shell.commitsLive[0];
+    if (base) await shell.openBaseline(base);
+    if (id === "history-baseline-details") {
+      const file = shell.commitFiles.find((item) => item.path)?.path;
+      if (file) await shell.openBaselineFileHistory(file);
+    }
+    return;
+  }
+  if (id === "history-baseline-menu") {
+    await showHistory(shell);
+    const base = shell.commitsLive[1] ?? shell.commitsLive[0];
+    if (base) shell.menu = { x: 320, y: 120, items: shell.commitMenu(base) };
+    return;
+  }
   if (id.startsWith("pane-max-")) {
     await showHistory(shell);
     shell.toggleMaximizedPane(id.slice("pane-max-".length) as PaneId);
