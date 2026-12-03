@@ -34,6 +34,8 @@ const pages: PanelPage[] = [
   { name: "history", scene: "history", history: true, panels: [".history-stage", ".history", ".commit-row"] },
   { name: "history maximized", scene: "pane-max-history", panels: [".history-stage", ".history", ".history-head .pane-max.on"] },
   { name: "detail maximized", scene: "pane-max-detail", panels: [".history-stage", ".detail", ".detail-tabs .pane-max.on"] },
+  { name: "history floated", scene: "pane-float-history", panels: [".history-panel.floating", ".history", ".history-head .pane-float.on"] },
+  { name: "detail floated", scene: "pane-float-detail", panels: [".detail.floating", ".detail-tabs", ".detail-tabs .pane-float.on"] },
   { name: "sidebar maximized", scene: "pane-max-sidebar", panels: [".sidebar", ".sidebar .pane-max.on"] },
   { name: "history remote", scene: "history-remote", remote: true, panels: [".history", ".commit-row.remote-only"] },
   { name: "commit detail", scene: "commit", panels: [".detail", ".detail-tabs", ".detail-message"] },

@@ -1172,3 +1172,43 @@ input[type="checkbox"]:disabled,
 .twist { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary); }
 
 .summary-input.over { color: var(--deleted); }
+
+/* A pane lifted out of the split keeps its own header as the drag handle. */
+.float-grip {
+    width: 18px;
+    height: 24px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: move;
+    touch-action: none;
+  }
+
+.float-grip:hover { background: var(--hover); color: var(--text); }
+
+.float-grip svg { width: 10px; height: 16px; }
+
+.float-resize {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    color: var(--text-secondary);
+    cursor: nwse-resize;
+    touch-action: none;
+    opacity: 0.75;
+  }
+
+.float-resize:hover,
+  .float-resize:focus-visible { color: var(--text); opacity: 1; outline: none; }
+
+.float-resize svg { width: 12px; height: 12px; }

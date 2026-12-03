@@ -131,6 +131,8 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "pane-max-sidebar", group: "主界面", title: "区域最大化 · 侧栏", repo: "full", ready: ".sidebar .pane-max.on" }),
   scene({ id: "pane-max-history", group: "主界面", title: "区域最大化 · 提交列表", repo: "full", ready: ".history-head .pane-max.on" }),
   scene({ id: "pane-max-detail", group: "主界面", title: "区域最大化 · 提交详情", repo: "full", ready: ".detail-tabs .pane-max.on" }),
+  scene({ id: "pane-float-history", group: "主界面", title: "独立面板 · 提交列表", repo: "full", ready: ".history-panel.floating .pane-float.on" }),
+  scene({ id: "pane-float-detail", group: "主界面", title: "独立面板 · 提交详情", repo: "full", ready: ".detail.floating .pane-float.on" }),
   scene({ id: "commit-tab-sticky", group: "主界面", title: "提交详情 · 记住上次的标签", repo: "full", ready: '.detail-tabs [data-tab="changes"][aria-selected="true"]' }),
   scene({ id: "history-graph", group: "主界面", title: "提交图与合并折叠", repo: "full", ready: ".graph-toggle" }),
   scene({ id: "history-multiselect", group: "主界面", title: "全部提交 · 多选与批量拣选", repo: "full", ready: ".commit-row.selected" }),

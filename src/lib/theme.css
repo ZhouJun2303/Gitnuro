@@ -100,6 +100,7 @@
   --image-checker-a: #e6e6e6;
   --image-checker-b: #ffffff;
   /* Overlay layers */
+  --z-float: 20;
   --z-popover: 31;
   --z-palette: 40;
   --z-dialog: 50;

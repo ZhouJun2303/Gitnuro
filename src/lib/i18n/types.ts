@@ -456,6 +456,10 @@ export type Messages = {
     resizeDetail: string;
     maximizePane: string;
     restorePane: string;
+    floatPane: string;
+    dockPane: string;
+    movePane: string;
+    resizePane: string;
   };
   menu: {
     checkout: string;

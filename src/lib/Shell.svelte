@@ -71,6 +71,17 @@
     if (shell.section !== "history" && (shell.maximizedPane === "history" || shell.maximizedPane === "detail")) {
       shell.maximizedPane = null;
     }
+    if (shell.section !== "history" && shell.detachedPane) {
+      shell.detachedPane = null;
+    }
+  });
+
+  $effect(() => {
+    const onResize = () => {
+      if (shell.detachedPane) shell.clampFloatBox();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   });
 
   $effect(() => {

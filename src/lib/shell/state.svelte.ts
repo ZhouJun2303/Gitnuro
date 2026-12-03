@@ -59,7 +59,7 @@ import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide,
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId } from "./types";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, FloatingPaneId } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
@@ -1631,6 +1631,14 @@ export class ShellState {
   maximizedPane = $state<PaneId | null>(null);
 
 
+  /** The commit pane floating above the app, or null when both are docked. */
+  detachedPane = $state<FloatingPaneId | null>(null);
+
+
+  /** Viewport box of the floating pane, in pixels. */
+  floatBox = $state({ x: 120, y: 120, w: 720, h: 420 });
+
+
   /** The region the pointer or keyboard last touched; Ctrl+M maximizes it. */
   activePane: PaneId = "history";
 
@@ -1650,7 +1658,57 @@ export class ShellState {
       return;
     }
     if (target === "sidebar") this.sidebarCollapsed = false;
+    this.detachedPane = null;
     this.maximizedPane = target;
+  }
+
+
+  toggleDetachedPane(pane: FloatingPaneId, rect?: { left: number; top: number; width: number; height: number }) {
+    if (this.detachedPane === pane) {
+      this.detachedPane = null;
+      return;
+    }
+    this.maximizedPane = null;
+    this.detachedPane = pane;
+    this.seedFloatBox(rect);
+  }
+
+
+  /** Place the floating pane over the box the pane had while docked. */
+  seedFloatBox(rect?: { left: number; top: number; width: number; height: number }) {
+    if (typeof window === "undefined") return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const source = rect ?? { left: vw * 0.16, top: vh * 0.16, width: vw * 0.62, height: vh * 0.52 };
+    const minW = 360;
+    const minH = 200;
+    // Inset from the docked pane so the float reads as a card and has room to grow.
+    const w = Math.round(Math.min(Math.max(source.width, minW), Math.max(minW, Math.min(vw * 0.68, vw - 24))));
+    const h = Math.round(Math.min(Math.max(source.height, minH), Math.max(minH, Math.min(vh * 0.62, vh - 24))));
+    const x = Math.round(source.left + (source.width - w) / 2);
+    const y = Math.round(source.top + (source.height - h) / 2);
+    this.floatBox = {
+      x: Math.min(Math.max(x, 8), Math.max(8, vw - w - 8)),
+      y: Math.min(Math.max(y, 8), Math.max(8, vh - h - 8)),
+      w,
+      h,
+    };
+  }
+
+
+  /** Keep a floating pane reachable after the window shrinks. */
+  clampFloatBox() {
+    if (typeof window === "undefined") return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = Math.min(this.floatBox.w, Math.max(360, vw - 16));
+    const h = Math.min(this.floatBox.h, Math.max(200, vh - 16));
+    this.floatBox = {
+      w,
+      h,
+      x: Math.round(Math.min(Math.max(this.floatBox.x, 8), Math.max(8, vw - w - 8))),
+      y: Math.round(Math.min(Math.max(this.floatBox.y, 8), Math.max(8, vh - h - 8))),
+    };
   }
 
 
@@ -1663,6 +1721,7 @@ export class ShellState {
     this.historyDetailHeight = 280;
     this.detailTreeWidth = 280;
     this.maximizedPane = null;
+    this.detachedPane = null;
     this.handleLayoutChange();
   }
 

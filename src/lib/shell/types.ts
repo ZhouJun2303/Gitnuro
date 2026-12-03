@@ -8,6 +8,9 @@ export type Side = "staged" | "unstaged";
 /** A main-window region that can take over the body: the sidebar, the history list, or the commit detail. */
 export type PaneId = "sidebar" | "history" | "detail";
 
+/** A commit pane that can leave the split and float above the app. */
+export type FloatingPaneId = "history" | "detail";
+
 export type Row = { path: string; letter: string; tone: "added" | "modified" | "deleted" };
 
 export type Dialog =

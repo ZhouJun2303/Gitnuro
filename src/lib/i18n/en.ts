@@ -559,6 +559,10 @@ export const en: Messages = {
     resizeDetail: "Resize commit details",
     maximizePane: "Maximize this pane",
     restorePane: "Restore layout",
+    floatPane: "Float as panel",
+    dockPane: "Dock panel",
+    movePane: "Move panel",
+    resizePane: "Resize panel",
   },
   menu: {
     checkout: "Checkout",

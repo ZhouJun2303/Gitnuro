@@ -11,6 +11,8 @@
   import "./CommitDetail.css";
   import SplitHandle from "../SplitHandle.svelte";
   import PaneMaxButton from "./PaneMaxButton.svelte";
+  import PaneFloatButton from "./PaneFloatButton.svelte";
+  import { dragFloatPane, resizeFloatPaneWithKeys } from "./float";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { diffs } from "../sample";
   import { onVirtualScroll, type SplitRow } from "../view";
@@ -29,8 +31,13 @@
   const loadCommitPatch = (node: HTMLElement, path: string) => shell.loadCommitPatch(node, path);
 </script>
 
-<section class="detail" class:maximized={shell.maximizedPane === "detail"} style:height={shell.maximizedPane === "detail" ? undefined : `${shell.historyDetailHeight}px`}>
+<section class="detail" class:maximized={shell.maximizedPane === "detail"} class:floating={shell.detachedPane === "detail"} style:left={shell.detachedPane === "detail" ? `${shell.floatBox.x}px` : undefined} style:top={shell.detachedPane === "detail" ? `${shell.floatBox.y}px` : undefined} style:width={shell.detachedPane === "detail" ? `${shell.floatBox.w}px` : undefined} style:height={shell.detachedPane === "detail" ? `${shell.floatBox.h}px` : shell.maximizedPane === "detail" || shell.detachedPane === "history" ? undefined : `${shell.historyDetailHeight}px`}>
           <div class="detail-tabs" role="tablist">
+            {#if shell.detachedPane === "detail"}
+              <button class="float-grip" type="button" aria-label={shell.tr("chrome.movePane")} title={shell.tr("chrome.movePane")} onpointerdown={(event) => dragFloatPane(shell, event, "move")}>
+                <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.1"/><circle cx="7" cy="4" r="1.1"/><circle cx="3" cy="8" r="1.1"/><circle cx="7" cy="8" r="1.1"/><circle cx="3" cy="12" r="1.1"/><circle cx="7" cy="12" r="1.1"/></svg>
+              </button>
+            {/if}
             <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
             <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
             <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
@@ -48,6 +55,7 @@
                 </button>
               {/if}
               <PaneMaxButton pane="detail" />
+              <PaneFloatButton pane="detail" />
             </div>
           </div>
           {#if shell.selectedCommit || shell.commitDetail}
@@ -213,6 +221,14 @@
               </div>
             {/if}
           </div>
+          {#if shell.detachedPane === "detail"}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="float-resize" role="separator" aria-label={shell.tr("chrome.resizePane")} tabindex="0" onpointerdown={(event) => dragFloatPane(shell, event, "resize")} onkeydown={(event) => resizeFloatPaneWithKeys(shell, event)}>
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M11 5v6H5M11 8.5v2.5H8.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+            </div>
+          {/if}
         </section>
 {#snippet personBlock(label: string, name: string, email: string, at: number)}
     <div class="fork-person-wrap">

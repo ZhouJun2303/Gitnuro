@@ -560,6 +560,10 @@ export const zh: Messages = {
     resizeDetail: "调整提交详情高度",
     maximizePane: "最大化此区域",
     restorePane: "恢复布局",
+    floatPane: "独立成面板",
+    dockPane: "还原面板",
+    movePane: "拖动面板",
+    resizePane: "调整面板大小",
   },
   menu: {
     checkout: "检出",

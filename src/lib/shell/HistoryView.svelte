@@ -7,6 +7,8 @@
   import SplitHandle from "../SplitHandle.svelte";
   import CommitDetail from "./CommitDetail.svelte";
   import PaneMaxButton from "./PaneMaxButton.svelte";
+  import PaneFloatButton from "./PaneFloatButton.svelte";
+  import { dragFloatPane, resizeFloatPaneWithKeys } from "./float";
   import WorktreeHistoryBar from "./WorktreeHistoryBar.svelte";
   import { worktreeName } from "./worktrees";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -54,8 +56,9 @@
   }
 </script>
 
-<div class="history-stage flex-fill">
+<div class="history-stage flex-fill" class:history-floating={shell.detachedPane === "history"} class:detail-floating={shell.detachedPane === "detail"}>
         {#if shell.maximizedPane !== "detail"}
+        <div class="history-panel" class:floating={shell.detachedPane === "history"} style:left="{shell.floatBox.x}px" style:top="{shell.floatBox.y}px" style:width="{shell.floatBox.w}px" style:height="{shell.floatBox.h}px">
         <div class="history-head">
           {#if shell.worktreeHistory}
             {#key shell.worktreeHistory.path}<WorktreeHistoryBar />{/key}
@@ -66,6 +69,11 @@
             </div>
           {/if}
           <div class="pane-head">
+            {#if shell.detachedPane === "history"}
+              <button class="float-grip" type="button" aria-label={shell.tr("chrome.movePane")} title={shell.tr("chrome.movePane")} onpointerdown={(event) => dragFloatPane(shell, event, "move")}>
+                <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.1"/><circle cx="7" cy="4" r="1.1"/><circle cx="3" cy="8" r="1.1"/><circle cx="7" cy="8" r="1.1"/><circle cx="3" cy="12" r="1.1"/><circle cx="7" cy="12" r="1.1"/></svg>
+              </button>
+            {/if}
             {#if shell.searchOpen.commit}
               <input class="search" placeholder={shell.tr("chrome.findCommits")} aria-label={shell.tr("chrome.findCommits")} bind:this={shell.searchEl} bind:value={shell.commitQuery} use:focusOnMount oninput={onCommitQuery} oncompositionend={onCommitQuery} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); shell.commitSearchEnter(event); return; } if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); shell.stepCommitMatch(event.key === "ArrowDown" ? 1 : -1); return; } shell.searchKeys("commit", event); }} onblur={() => shell.searchBlur("commit")} />
               {#if shell.commitQuery.trim() && !/^[sg]:/i.test(shell.commitQuery.trim())}
@@ -87,6 +95,7 @@
               <button class="text-button" type="button" onclick={() => { shell.historyFilter = ""; void shell.loadContext(); }}>{shell.tr("chrome.allCommits")}</button>
             {/if}
             <PaneMaxButton pane="history" />
+            <PaneFloatButton pane="history" />
           </div>
         </div>
         <section class="history flex-fill" bind:this={shell.historyEl} bind:clientHeight={shell.historyHeight} use:syncVirtualScroll={{ ...historyScrollSync, contentKey: historyContentKey }} onscroll={onHistoryScroll}>
@@ -253,9 +262,18 @@
             {/if}
           {/if}
         </section>
+        {#if shell.detachedPane === "history"}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="float-resize" role="separator" aria-label={shell.tr("chrome.resizePane")} tabindex="0" onpointerdown={(event) => dragFloatPane(shell, event, "resize")} onkeydown={(event) => resizeFloatPaneWithKeys(shell, event)}>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M11 5v6H5M11 8.5v2.5H8.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          </div>
+        {/if}
+        </div>
         {/if}
 
-        {#if !shell.maximizedPane}
+        {#if !shell.maximizedPane && !shell.detachedPane}
         <SplitHandle
           direction="horizontal"
           bind:size={shell.historyDetailHeight}
