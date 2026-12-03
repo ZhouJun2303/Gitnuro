@@ -70,7 +70,16 @@ export function readErrorLog(): StoredError[] {
 
 export function writeErrorLog(items: StoredError[]) {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(ERROR_KEY, JSON.stringify(items.slice(0, 200)));
+    // A full quota must not surface as an unhandled rejection or break the banner
+    // that just recorded the error. Keep fewer entries until one write fits.
+    for (const limit of [200, 50, 10, 1]) {
+      try {
+        localStorage.setItem(ERROR_KEY, JSON.stringify(items.slice(0, limit)));
+        return;
+      } catch {
+        /* try a smaller history */
+      }
+    }
   }
 
 /** A configured upstream survives on a local branch after the remote branch is pruned. */
@@ -693,7 +702,6 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
     const rowAt = shell.historyItems.findIndex((row) => row.id === id);
     if (rowAt >= 0) shell.selectedIndex = rowAt;
     shell.blameLines = null;
-    shell.historyTab = "commit";
     shell.resetCommitView();
     const gen = shell.patchGen;
     const row = shell.commitsLive.find((commit) => commit.id === id);
@@ -754,6 +762,8 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
       if (current()) shell.actionError = shell.message(error);
     }
     });
+    // Keep the tab the user last chose: load its data for the new commit.
+    if (current() && (shell.historyTab === "changes" || shell.historyTab === "tree")) await openHistoryTab(shell, shell.historyTab);
   }
 
 export async function pickCommitFile(shell: ShellState, file: string, select = true) {
@@ -981,6 +991,7 @@ export function linkParts(shell: ShellState, text: string) {
 
 export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes" | "tree") {
     shell.historyTab = tab;
+    shell.saveLayoutState({ historyTab: tab });
     if (!shell.selectedCommit) return;
     if (tab === "changes" && shell.historyFile) shell.commitCollapsed = shell.expandParents(shell.historyFile, shell.commitCollapsed);
     if (tab === "changes") {
@@ -1028,7 +1039,6 @@ export function selectSample(shell: ShellState, id: string, event?: CommitSelect
     const commit = shell.sampleRows.find((row) => row.id === id);
     shell.selectedCommit = id;
     shell.selectedPath = id;
-    shell.historyTab = "commit";
     shell.resetCommitView();
     shell.historyFile = commit?.files[0]?.path ?? null;
     shell.commitFiles = (commit?.files ?? []).map((file) => ({ path: file.path, kind: file.kind === "A" ? "added" : file.kind === "D" ? "deleted" : "modified", previousPath: null }));
@@ -1046,6 +1056,7 @@ export function selectSample(shell: ShellState, id: string, event?: CommitSelect
       parents: commit?.parents ?? [],
     };
     shell.openPatches = [];
+    if (shell.selectedCommit === id && (shell.historyTab === "changes" || shell.historyTab === "tree")) void openHistoryTab(shell, shell.historyTab);
   }
 
 export function whenLabel(shell: ShellState, commit: CommitRow) {
@@ -1431,7 +1442,8 @@ export function trackPatch(shell: ShellState, node: HTMLElement, spec: { file: s
     const rowHeight = current.rowHeight || 18;
     const count = current.count;
     const prefix = current.prefix;
-    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    // A node that scrolls itself starts its content at 0; only a nested node has an offset inside the scroller.
+    const top = scroller === node ? 0 : node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const viewTop = scroller.scrollTop;
     const viewBottom = viewTop + (scroller.clientHeight || 600);
     let start: number;

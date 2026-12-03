@@ -6,6 +6,7 @@
   import "./HistoryView.css";
   import SplitHandle from "../SplitHandle.svelte";
   import CommitDetail from "./CommitDetail.svelte";
+  import PaneMaxButton from "./PaneMaxButton.svelte";
   import WorktreeHistoryBar from "./WorktreeHistoryBar.svelte";
   import { worktreeName } from "./worktrees";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -54,6 +55,7 @@
 </script>
 
 <div class="history-stage flex-fill">
+        {#if shell.maximizedPane !== "detail"}
         <div class="history-head">
           {#if shell.worktreeHistory}
             {#key shell.worktreeHistory.path}<WorktreeHistoryBar />{/key}
@@ -84,6 +86,7 @@
             {#if shell.historyFilter}
               <button class="text-button" type="button" onclick={() => { shell.historyFilter = ""; void shell.loadContext(); }}>{shell.tr("chrome.allCommits")}</button>
             {/if}
+            <PaneMaxButton pane="history" />
           </div>
         </div>
         <section class="history flex-fill" bind:this={shell.historyEl} bind:clientHeight={shell.historyHeight} use:syncVirtualScroll={{ ...historyScrollSync, contentKey: historyContentKey }} onscroll={onHistoryScroll}>
@@ -250,7 +253,9 @@
             {/if}
           {/if}
         </section>
+        {/if}
 
+        {#if !shell.maximizedPane}
         <SplitHandle
           direction="horizontal"
           bind:size={shell.historyDetailHeight}
@@ -261,8 +266,11 @@
           label={shell.tr("chrome.resizeDetail")}
           onchange={shell.handleLayoutChange.bind(shell)}
         />
+        {/if}
 
+        {#if shell.maximizedPane !== "history"}
         <CommitDetail />
+        {/if}
 
       </div>
 

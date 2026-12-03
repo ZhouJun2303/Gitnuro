@@ -42,15 +42,42 @@ pub struct StagedFileSize {
     pub bytes: u64,
 }
 
+/// `git ls-files` has no `--pathspec-from-file`, so long selections stay on the
+/// command line in batches that fit Windows' limit.
+fn ls_files_batches(repo: &Path, paths: &[String]) -> Result<Vec<u8>, Error> {
+    let mut stdout = Vec::new();
+    let mut start = 0;
+    while start < paths.len() {
+        let mut end = start;
+        let mut bytes = 0;
+        while end < paths.len() && end - start < 40 {
+            let next = paths[end].len() + 1;
+            if end > start && bytes + next > 4_000 {
+                break;
+            }
+            bytes += next;
+            end += 1;
+        }
+        let mut args: Vec<&str> = vec!["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
+        args.extend(paths[start..end].iter().map(String::as_str));
+        stdout.extend_from_slice(&run(repo, &args)?.stdout);
+        start = end;
+    }
+    Ok(stdout)
+}
+
 /// Index blob sizes for the given staged paths. A staged deletion and a gitlink
 /// have no blob, so they are omitted; the caller treats a missing path as zero.
 pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>, Error> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let list = run_paths(repo, &["ls-files", "-s", "-z"], paths)?;
+    for path in paths {
+        check_path(path)?;
+    }
+    let listing = ls_files_batches(repo, paths)?;
     let mut entries: Vec<(String, String)> = Vec::new();
-    for record in list.stdout.split(|byte| *byte == 0) {
+    for record in listing.split(|byte| *byte == 0) {
         if record.is_empty() {
             continue;
         }
@@ -2295,7 +2322,7 @@ pub fn launch_diff_tool(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
-        false,
+        None,
     )
 }
 
@@ -2323,7 +2350,7 @@ pub fn launch_diff_pair(
             ("{right}", &right),
             ("{file}", &absolute),
         ],
-        false,
+        None,
     )
 }
 
@@ -2348,13 +2375,28 @@ pub fn launch_merge_tool(repo: &Path, template: &str, file: &str) -> Result<(), 
             ("{working}", &working),
             ("{file}", &working),
         ],
-        false,
+        None,
     )
+}
+
+/// How a text editor opens a file: in the project window or a separate one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditorWindow {
+    /// Focus the window that already has the project open, or open the project.
+    Project,
+    /// A fresh window with a temporary profile, independent of Agent sessions.
+    Separate,
 }
 
 /// Open a work-tree file in an editor, expanding `{file}` to the full path
 /// and `{line}` to the line to reveal. Line 0 means the top of the file.
-pub fn launch_editor(repo: &Path, template: &str, file: &str, line: u32) -> Result<(), Error> {
+pub fn launch_editor(
+    repo: &Path,
+    template: &str,
+    file: &str,
+    line: u32,
+    window: EditorWindow,
+) -> Result<(), Error> {
     let path = check_path(file)?;
     let absolute = repo.join(path).display().to_string();
     let line = line.max(1).to_string();
@@ -2363,13 +2405,13 @@ pub fn launch_editor(repo: &Path, template: &str, file: &str, line: u32) -> Resu
         template,
         path,
         &[("{file}", &absolute), ("{line}", &line)],
-        true,
+        Some(window),
     )
 }
 
 pub fn launch_folder_editor(repo: &Path, template: &str) -> Result<(), Error> {
     let absolute = repo.display().to_string();
-    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")], false)
+    launch_template(repo, template, ".", &[("{file}", &absolute), ("{line}", "1")], None)
 }
 
 fn stage_bytes(repo: &Path, path: &str, stage: u8) -> Vec<u8> {
@@ -2447,7 +2489,7 @@ fn launch_template(
     template: &str,
     file: &str,
     vars: &[(&str, &str)],
-    open_file: bool,
+    editor_window: Option<EditorWindow>,
 ) -> Result<(), Error> {
     let raw = template.trim();
     if raw.is_empty() {
@@ -2470,11 +2512,15 @@ fn launch_template(
         ));
     }
     let cursor_args;
-    let rest = if open_file && is_cursor_editor(program) {
-        cursor_args = cursor_file_arguments(rest);
-        cursor_args.as_slice()
-    } else {
-        rest
+    let rest = match editor_window {
+        Some(window) if is_cursor_editor(program) => {
+            cursor_args = match window {
+                EditorWindow::Project => cursor_project_arguments(cwd, rest),
+                EditorWindow::Separate => cursor_separate_arguments(rest),
+            };
+            cursor_args.as_slice()
+        }
+        _ => rest,
     };
     match classify_program(program) {
         ToolLaunch::Missing => Err(tool_failure("missing", program, raw, &command, file, None)),
@@ -2506,7 +2552,22 @@ fn is_cursor_editor(program: &str) -> bool {
     })
 }
 
-fn cursor_file_arguments(args: &[String]) -> Vec<String> {
+fn cursor_project_arguments(folder: &Path, args: &[String]) -> Vec<String> {
+    // Passing the project folder lets Cursor focus the window already open on it
+    // instead of opening the file on its own; a forced window would skip that match.
+    let mut rooted = vec![folder.display().to_string()];
+    rooted.extend(
+        args.iter()
+            .filter(|arg| {
+                let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+                !matches!(flag, "-r" | "--reuse-window" | "-n" | "--new-window")
+            })
+            .cloned(),
+    );
+    rooted
+}
+
+fn cursor_separate_arguments(args: &[String]) -> Vec<String> {
     // Open a separate IDE window so its editor state is independent of Agent sessions.
     let mut isolated = vec!["--classic".to_string(), "--new-window".to_string()];
     if !args.iter().any(|arg| arg == "--profile" || arg.starts_with("--profile=") || arg == "--profile-temp") {
@@ -2817,17 +2878,30 @@ mod porcelain_tests {
     };
 
     #[test]
-    fn cursor_file_open_uses_a_fresh_window_and_temporary_profile() {
+    fn cursor_file_open_targets_the_project_window() {
         let args = ["--reuse-window=true", "--glass", "-g", "D:/My Git/src/lib.rs:23"].map(str::to_string);
         assert!(super::is_cursor_editor("D:/My Cursor/Cursor.exe"));
         assert!(super::is_cursor_editor("D:/My Cursor/resources/app/bin/cursor.cmd"));
         assert!(!super::is_cursor_editor("D:/My Cursor/Code.exe"));
         assert_eq!(
-            super::cursor_file_arguments(&args),
+            super::cursor_project_arguments(std::path::Path::new("D:/My Git"), &args),
+            ["D:/My Git", "--glass", "-g", "D:/My Git/src/lib.rs:23"]
+        );
+        assert_eq!(
+            super::cursor_project_arguments(std::path::Path::new("D:/My Git"), &["--profile=Custom".into()]),
+            ["D:/My Git", "--profile=Custom"]
+        );
+    }
+
+    #[test]
+    fn cursor_file_open_can_use_a_separate_window() {
+        let args = ["--reuse-window=true", "--glass", "-g", "D:/My Git/src/lib.rs:23"].map(str::to_string);
+        assert_eq!(
+            super::cursor_separate_arguments(&args),
             ["--classic", "--new-window", "--profile-temp", "-g", "D:/My Git/src/lib.rs:23"]
         );
         assert_eq!(
-            super::cursor_file_arguments(&["--profile=Custom".into()]),
+            super::cursor_separate_arguments(&["--profile=Custom".into()]),
             ["--classic", "--new-window", "--profile=Custom"]
         );
     }

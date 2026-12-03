@@ -21,7 +21,7 @@ import {
   } from "../status";
 import type { Mode, Side, Row, Dialog, MergePiece, RepoFacts, MenuItem, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, RepoJob, PrefTab, LaunchItem, Place, SearchKey } from "./types";
 import type { ShellState } from "./state.svelte";
-import { launchExternal } from "./diff.svelte";
+import { changeDetailsText, changeInfoText, launchExternal } from "./diff.svelte";
 import { previewCherrySelection } from "./cherrySelection";
 import { loadMoreHistory } from "./history.svelte";
 import { openFile, openInEditor } from "./dialogs.svelte";
@@ -221,6 +221,8 @@ export function appearanceItems(shell: ShellState) {
       { label: `${mark("light")}${shell.tr("dialog.light")}`, run: pick("light") },
       { label: `${mark("dark")}${shell.tr("dialog.dark")}`, run: pick("dark") },
       { sep: true, label: "" },
+      { label: shell.tr("dialog.resetLayout"), run: () => shell.resetLayout() },
+      { sep: true, label: "" },
       { label: shell.tr("chrome.switchLanguage"), shortcut: shortcutLabel("switchLanguage"), run: () => shell.switchLanguage() },
       { label: shell.tr("chrome.preferences"), shortcut: shortcutLabel("settings"), run: () => (shell.dialog = "prefs") },
     ];
@@ -303,8 +305,15 @@ export function windowItems(shell: ShellState) {
     ];
   }
 
+function openPage(shell: ShellState, url: string) {
+  if (shell.inApp()) void openUrl(url).catch((error) => (shell.actionError = shell.message(error)));
+  else window.open(url, "_blank", "noopener");
+}
+
 export function helpItems(shell: ShellState) {
     return [
+      { label: shell.tr("chrome.feedback"), run: () => (shell.dialog = "feedback") },
+      { label: shell.tr("chrome.discussions"), run: () => openPage(shell, "https://github.com/ZhouJun2303/Gitnuro/discussions") },
       { label: shell.tr("chrome.about"), run: () => (shell.dialog = "about") },
       { label: shell.tr("chrome.checkUpdate"), run: () => shell.openUpdatePanel(true) },
       { label: shell.tr("chrome.performance"), shortcut: shortcutLabel("performance"), run: () => window.dispatchEvent(new CustomEvent("awegit-perf")) },
@@ -437,8 +446,12 @@ export function diffLineMenu(shell: ShellState, clicked: number) {
     const historyLine = shell.diffLines[clicked];
     const historyOk = !!historyLine && (historyLine.kind === "add" || historyLine.kind === "delete" || historyLine.kind === "context") && shell.lineText(historyLine).trim().length > 0;
     const hunkCount = shell.diffLines.reduce((count, line) => count + (line.kind === "hunk" ? 1 : 0), 0);
+    const changeInfo = changeInfoText(shell, clicked);
+    const changeDetails = changeDetailsText(shell, clicked);
     items.push(
       { label: shell.tr("menu.copyPatch"), disabled: indexes.length === 0, run: () => shell.copyPatch(indexes) },
+      { label: shell.tr("menu.copyChangeInfo"), disabled: !changeInfo, run: () => shell.copyText(changeInfo) },
+      { label: shell.tr("menu.copyChangeDetails"), disabled: !changeDetails, run: () => shell.copyText(changeDetails) },
       { label: shell.tr("menu.openInEditorAtLine", { line: String(shell.editorLineNo(clicked)) }), disabled: !shell.selectedPath, children: shell.selectedPath ? editorItems(shell, shell.selectedPath, shell.editorLineNo(clicked)) : [] },
       { label: shell.tr("menu.lineHistory"), disabled: !historyOk || !shell.selectedPath, run: () => void shell.showLineHistory(historyLine) },
       { label: shell.tr("menu.popBlame"), disabled: !shell.selectedPath, run: () => void invoke("open_window", { view: "blame", repo: shell.repoPath(), file: shell.selectedPath }) },
@@ -483,15 +496,32 @@ export function externalItems(shell: ShellState, kind: "diff" | "merge", file: s
     return items;
   }
 
+function isCursorEditor(tool: { name: string; path: string }) {
+    const named = tool.name.trim().toLowerCase();
+    if (named === "cursor") return true;
+    const leaf = tool.path.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+    return leaf === "cursor" || leaf === "cursor.exe" || leaf === "cursor.cmd";
+  }
+
 /** Editors for one file: exact suffix matches first, then the fallback editor. */
 export function editorItems(shell: ShellState, file: string, line = 0): MenuItem[] {
     const tools = shell.applicableTools("editor", file);
-    const items: MenuItem[] = tools.map((tool, index) => ({
-      label: `${index === 0 ? "✓ " : ""}${shell.toolLabel(tool)}`,
-      shortcut: shell.toolExtensionLabel(tool),
-      disabled: !tool.path.trim(),
-      run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args)),
-    }));
+    const items: MenuItem[] = tools.flatMap((tool, index) => {
+      const rows: MenuItem[] = [{
+        label: `${index === 0 ? "✓ " : ""}${shell.toolLabel(tool)}`,
+        shortcut: shell.toolExtensionLabel(tool),
+        disabled: !tool.path.trim(),
+        run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args)),
+      }];
+      if (isCursorEditor(tool)) {
+        rows.push({
+          label: shell.tr("menu.openInEditorSeparate", { name: shell.toolLabel(tool) }),
+          disabled: !tool.path.trim(),
+          run: () => void openInEditor(shell, file, line, shell.composeTool(tool.path, tool.args), true),
+        });
+      }
+      return rows;
+    });
     if (items.length === 0) items.push({ label: shell.tr("menu.noEditorTools"), disabled: true });
     if (!tools.some((tool) => tool.path.trim())) {
       items.push({ sep: true, label: "" });

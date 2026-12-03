@@ -109,7 +109,7 @@ test("Liquid Glass keeps history, navigation and preferences usable at 960px", a
   await expect(page.locator(".file-list").first()).toBeVisible();
   await expect(page.locator(".composer .summary-input")).toBeVisible();
   await info.attach("apple-changes-compact", { body: await page.screenshot(), contentType: "image/png" });
-  await page.locator(".side-brand .icon-btn").click();
+  await page.locator(".side-brand .prefs-btn").click();
   await expect(page.locator('[data-dialog="prefs"]')).toBeVisible();
   await expect(page.getByRole("button", { name: /Apple Liquid Glass/ })).toBeVisible();
   const layout = await page.evaluate(() => {

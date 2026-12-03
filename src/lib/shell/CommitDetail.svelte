@@ -10,6 +10,7 @@
   import { fileMarkKind } from "../fileType";
   import "./CommitDetail.css";
   import SplitHandle from "../SplitHandle.svelte";
+  import PaneMaxButton from "./PaneMaxButton.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { diffs } from "../sample";
   import { onVirtualScroll, type SplitRow } from "../view";
@@ -28,13 +29,13 @@
   const loadCommitPatch = (node: HTMLElement, path: string) => shell.loadCommitPatch(node, path);
 </script>
 
-<section class="detail" style:height="{shell.historyDetailHeight}px">
+<section class="detail" class:maximized={shell.maximizedPane === "detail"} style:height={shell.maximizedPane === "detail" ? undefined : `${shell.historyDetailHeight}px`}>
           <div class="detail-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
-            <button type="button" role="tab" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
-            <button type="button" role="tab" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
-            {#if shell.selectedCommit || shell.commitDetail}
-              <div class="detail-tools" role="presentation">
+            <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
+            <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
+            <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
+            <div class="detail-tools" role="presentation">
+              {#if shell.selectedCommit || shell.commitDetail}
                 {#if shell.searchOpen.detail}
                   <input class="search detail-filter" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />
                 {/if}
@@ -45,8 +46,9 @@
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25L13.5 13.5"/></svg>
                   {/if}
                 </button>
-              </div>
-            {/if}
+              {/if}
+              <PaneMaxButton pane="detail" />
+            </div>
           </div>
           {#if shell.selectedCommit || shell.commitDetail}
             {@const name = shell.commitAuthorName()}

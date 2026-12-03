@@ -42,7 +42,8 @@ export type Shortcut =
   | "pastePatch"
   | "selectAll"
   | "performance"
-  | "copy";
+  | "copy"
+  | "maximize";
 
 type Chord = { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean };
 
@@ -134,6 +135,7 @@ const base: Array<[Shortcut, Chord[]]> = [
   ["pastePatch", [{ key: "v", ctrl: true, shift: true }]],
   ["performance", [{ key: "p", ctrl: true, alt: true }]],
   ["copy", [{ key: "c", ctrl: true }]],
+  ["maximize", [{ key: "m", ctrl: true }]],
 ];
 
 function chords(action: Shortcut, items: Chord[]): Chord[] {

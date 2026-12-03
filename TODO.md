@@ -2,9 +2,23 @@
 
 ## 待处理
 
+- [ ] 用户反馈 2.0.21 界面卡死。Issue 日志显示主线程和 WebView 事件循环最长阻塞 13.5 秒（本次日志内 WebView 约 12 秒、主线程 7.5 秒），阻塞时没有 Git 命令在跑，Killer 推送未开启；同一日志还有 `staged_sizes` 长路径失败、未跟踪图片 `cat-file -s` 失败和 `awegit-errors` 超出 localStorage 配额。需要完整 `awegit-release.log` 或复现操作确认卡死时正在渲染的内容。
+
 - [ ] 在混合 DPI 的双屏环境复测原生窗口跨屏恢复，采集带身份验证的远端和在线 LFS 长尾。本轮通过了双屏均为 100% 时的窗口恢复，以及 Windows MSI 提取版的匿名 Fetch。 [本轮桌面和网络测量](dev-docs/fork-client-comparison.md#2026-11-27-状态刷新与自定义推送复测对照-b5510493)。
 
 ## 最近完成
+
+- [x] 帮助菜单新增「反馈」：先查看 GitHub Issues，确认没有重复后再新建；「一键反馈」自动填入版本、系统、Git、本次会话的卡顿统计，以及最近的慢命令和告警日志，并按预填 URL 的长度上限删减，完整日志路径写在正文里；「复制诊断信息」保留用于整份日志。实现见本条所在提交。回归见 `e2e/lab.spec.ts` 的 `feedback dialog opens the issue list and a prefilled report` 和三套主题的 `theme panel feedback`。
+
+- [x] 暂存文件超过 40 个或路径总长超过 4000 字节时，提交大小统计会给 `git ls-files` 传 `--pathspec-from-file`，但该命令不支持这个选项，每次暂存都会失败。改为按参数长度分批传入路径。错误日志写入超出 localStorage 配额时不再抛出未处理异常，按 200/50/10/1 条逐级回退。修复见本条所在提交。回归见 `staged_sizes_cover_selections_past_the_command_line_batch`。
+
+- [x] 切换项目再切回原项目时，提交详情「变更」页一直显示「正在读取…」，所选提交的文件差异不再加载；同时清掉上一个项目遗留的补丁和文件树缓存。修复见本条所在提交 `fix: 切换项目后重新加载提交文件差异`。回归见 `e2e/lab.spec.ts` 的 `switching back to a repository reloads its selected commit file`。
+
+- [x] 在 Cursor 中打开文件时带上所在项目目录并定位到文件和行：项目已在 Cursor 打开时复用该窗口，未打开时打开项目窗口。右键菜单另提供「独立窗口」选项，沿用临时编辑器配置另开窗口。修复见提交 `fix: 在 Cursor 中按项目打开文件并复用窗口` 和 `feat: 为 Cursor 提供两种打开方式`。回归见 `cursor_file_open_targets_the_project_window` 和 `cursor_file_open_can_use_a_separate_window`。
+
+- [x] 历史页的侧栏、提交列表和提交详情各加一个最大化按钮，再次点击或 `Ctrl+M` 恢复；提交详情记住上次选择的「提交 / 变更 / 文件树」页签，重新打开程序后保持；外观菜单新增「重置布局」，一键恢复各面板默认大小。实现见本条所在提交 `feat: 支持区域最大化、布局重置和记住详情页签`。回归见 `e2e/pane-layout.spec.ts`，以及 `e2e/scenes.spec.ts`、`e2e/theme-panels.spec.ts` 中的 `pane-max-*`、`commit-tab-sticky`、`appearance-menu` 场景，覆盖三套主题。
+
+- [x] 提交详情「变更」页签的 diff 在滚动后只渲染到初始视口附近的行，新增长文件的下半部分显示为空白。修复见本条所在提交 `fix: 修复提交变更页 diff 滚动后不再渲染后续行`。回归见 `e2e/lab.spec.ts` 的 `commit changes diff renders every row while scrolling` 和 `e2e/theme-panels.spec.ts` 的 `theme panel commit changes`，覆盖三套主题。
 
 - [x] 变更、提交详情和文件历史中的 Excel 和 OpenDocument 表格改为按单元格比较，并排标出新增、删除和修改的单元格；支持工作表切换、上一处 / 下一处变更、单元格详情、文件视图和大表格按需渲染。实现见本条所在提交 `feat: 支持 Excel 表格差异预览`。回归见 `excel_diff_pairs_rows_around_an_inserted_column`、`excel_diff_reads_index_and_worktree_sides`、`excel_diff_reports_inserted_and_deleted_sheets` 及 `e2e/excel-diff.spec.ts`，覆盖三套主题。
 
@@ -28,7 +42,7 @@
 
 - [x] 补齐桌面工作树状态命令的权限，侧栏显示主检出和关联工作树的「干净」或「未提交改动」。修复见本条所在提交 `fix: 修复桌面侧栏工作树状态未显示`。回归见 `command_acl::main_window_can_invoke_registered_commands`、`command_acl::worktree_statuses_is_only_allowed_in_local_workspace_windows` 和 `e2e/worktrees.spec.ts` 的 `worktree sidebar shows file status for each checkout`。
 
-- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口，普通文件用独立 IDE 窗口打开。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft`、`cursor_file_open_uses_a_fresh_window_and_temporary_profile` 和 `e2e/conflict-agent.spec.ts`。
+- [x] Windows 的 AI 合并和 AI 解决冲突为 Codex.exe 和 Cursor.exe 预填仓库及提示词。Cursor 使用有代码树的 IDE 窗口。AI 解决冲突从提示词预览直接交给 Agent。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `windows_codex_desktop_opens_a_draft_in_the_selected_checkout`、`windows_cursor_opens_an_ide_workspace_and_prefills_a_draft` 和 `e2e/conflict-agent.spec.ts`。
 
 - [x] 集成设置为每个 Agent 桌面端和 CLI 保存独立启用状态。右键菜单及 AI 工具选择仅显示已启用且检测到的条目。修复见本条所在提交 `fix: 修复桌面 Agent 交接与工作树状态提示`。回归见 `agent_profile_switches_round_trip_without_losing_detection` 和 `e2e/tool-detection.spec.ts` 的 `Agent switches persist and hide only disabled profiles`，覆盖三套主题。
 

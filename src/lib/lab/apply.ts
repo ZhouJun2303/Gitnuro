@@ -2,6 +2,7 @@ import { invoke } from "../perf";
 import { acceptTask } from "../tasks";
 import { recentWorkspaceId, type CommandRecord, type ToolRecord } from "../status";
 import type { ShellState } from "../shell/state.svelte";
+import type { PaneId } from "../shell/types";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
@@ -240,7 +241,25 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings = { ...shell.settings, showEntireFile: true };
     return showChange(shell, "README.md", "unstaged");
   }
+  if (id === "diff-line-menu") {
+    await showChange(shell, "README.md", "unstaged");
+    const header = shell.diffLines.findIndex((line) => line.kind === "hunk");
+    shell.menu = { x: 320, y: 150, items: shell.diffLineMenu(Math.max(header, 0)) };
+    return;
+  }
   if (id === "history" || id === "commit" || id === "history-remote" || id === "refspecs-patches") return showHistory(shell);
+  if (id.startsWith("pane-max-")) {
+    await showHistory(shell);
+    shell.toggleMaximizedPane(id.slice("pane-max-".length) as PaneId);
+    return;
+  }
+  if (id === "commit-tab-sticky") {
+    await showHistory(shell);
+    await shell.openHistoryTab("changes");
+    const second = shell.commitsLive[1];
+    if (second) await shell.selectCommit(second.id);
+    return;
+  }
   if (id === "history-graph") {
     const merge = await showCommitBySummary(shell, "merge graph");
     if (merge) shell.scrollToCommit(merge.id);
@@ -315,6 +334,14 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.historyFilter = "";
     shell.historyDetailHeight = 480;
     await shell.openHistoryTab("changes");
+    return;
+  }
+  if (id === "commit-changes-long") {
+    const commit = await showCommitBySummary(shell, "wrap note");
+    if (commit) {
+      await shell.openHistoryTab("changes");
+      shell.selectChangeFile("notes/wrap.txt");
+    }
     return;
   }
   if (id === "history-branches") {
@@ -765,6 +792,22 @@ async function fillSurface(shell: ShellState, id: string) {
       shell.menu = { x: 220, y: 120, items };
       shell.submenu = { x: 520, y: 250, items: external?.children ?? [] };
     }
+    return;
+  }
+  if (id === "editor-menu") {
+    shell.settings = { ...shell.settings, editorTools: editorFixtures() };
+    await showChange(shell, "src/staged.ts", "staged");
+    const file = shell.shownStaged.find((item) => item.path === "src/staged.ts") ?? shell.shownStaged[0];
+    if (file) {
+      const items = shell.fileMenu(file, "staged");
+      const editor = items.find((item) => item.label === shell.tr("menu.openInEditor"));
+      shell.menu = { x: 220, y: 120, items };
+      shell.submenu = { x: 520, y: 250, items: editor?.children ?? [] };
+    }
+    return;
+  }
+  if (id === "appearance-menu") {
+    shell.menu = { x: 72, y: 96, items: shell.appearanceItems() };
     return;
   }
   if (id === "menu") {

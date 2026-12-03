@@ -33,6 +33,29 @@ fn staged_sizes_report_index_blobs_and_skip_staged_deletions() {
 }
 
 #[test]
+fn staged_sizes_cover_selections_past_the_command_line_batch() {
+    let repo = common::TempRepo::new();
+    repo.git(&["init", "-b", "main"]);
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.git(&["config", "commit.gpgsign", "false"]);
+    repo.git(&["config", "user.name", "Test"]);
+    repo.git(&["config", "user.email", "test@example.com"]);
+    let mut paths = Vec::new();
+    for index in 0..50 {
+        let name = format!("asset-{index:02}.bin");
+        fs::write(repo.path.join(&name), vec![b'x'; index + 1]).unwrap();
+        paths.push(name);
+    }
+    stage_paths(&repo.path, &paths).unwrap();
+
+    let sizes = staged_sizes(&repo.path, &paths).unwrap();
+    assert_eq!(sizes.len(), paths.len());
+    let size = |path: &str| sizes.iter().find(|entry| entry.path == path).map(|entry| entry.bytes);
+    assert_eq!(size("asset-00.bin"), Some(1));
+    assert_eq!(size("asset-49.bin"), Some(50));
+}
+
+#[test]
 fn stage_commit_and_diff_round_trip() {
     let repo = common::TempRepo::new();
     repo.git(&["init", "-b", "main"]);

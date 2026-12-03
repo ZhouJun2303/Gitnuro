@@ -162,8 +162,21 @@ export async function enqueueStage(shell: ShellState, command: string, extra: Re
       if (current()) {
         if (report?.path && report.staged && report.unstaged) shell.applySnapshot(report);
         else shell.scheduleStageRefresh();
-        if (report?.staleLock && request) shell.confirmStaleLock(path, report.staleLock, { ...request, files }, source);
-        else shell.actionError = shell.message(error);
+        const text = shell.message(error);
+        const retry = () => request
+          ? shell.mutate({ ...request, files }, source)
+          : enqueueStage(shell, command, { ...extra, files }, source);
+        if (report?.staleLock) {
+          shell.confirmStaleLock(path, report.staleLock, retry);
+        } else if (/index\.lock/i.test(text)) {
+          // Direct stage commands return no mutation payload. Name the lock
+          // from the Git error so a submodule lock still offers removal.
+          const lock = await invoke<{ path: string; ageSecs: number } | null>("stale_index_lock", { path, error: text }).catch(() => null);
+          if (lock && current()) shell.confirmStaleLock(path, lock, retry);
+          else if (current()) shell.actionError = text;
+        } else {
+          shell.actionError = text;
+        }
       } else if (shell.viewing(path)) {
         shell.scheduleStageRefresh();
       }

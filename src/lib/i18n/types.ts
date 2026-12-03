@@ -60,6 +60,8 @@ export type Messages = {
     preferences: string;
     switchLanguage: string;
     about: string;
+    feedback: string;
+    discussions: string;
     performance: string;
     quickLaunch: string;
     launch: string;
@@ -406,6 +408,7 @@ export type Messages = {
     mergeRoute: string;
     stageConflictBinary: string;
     stashAndRetry: string;
+    removeIndexLock: string;
     stashBlockedMessage: string;
     stashBlockedMessageFor: string;
     bisect: string;
@@ -451,6 +454,8 @@ export type Messages = {
     resizeComposer: string;
     resizeTree: string;
     resizeDetail: string;
+    maximizePane: string;
+    restorePane: string;
   };
   menu: {
     checkout: string;
@@ -518,6 +523,7 @@ export type Messages = {
     configureTools: string;
     openInEditor: string;
     openInEditorAtLine: string;
+    openInEditorSeparate: string;
     noEditorTools: string;
     autoEditor: string;
     configureEditors: string;
@@ -551,6 +557,8 @@ export type Messages = {
     prevHunk: string;
     nextHunk: string;
     copyPatch: string;
+    copyChangeInfo: string;
+    copyChangeDetails: string;
     importPatch: string;
     exportPatch: string;
     editRefspecs: string;
@@ -680,10 +688,15 @@ export type Messages = {
     hardResetBody: string;
     staleIndexLock: string;
     staleIndexLockBody: string;
+    indexLockRemove: string;
+    indexLockRemoveBody: string;
+    noIndexLock: string;
+    removeLock: string;
     staleLockBlocked: string;
     staleLockBlockedBody: string;
     staleLockAge: string;
     removeLockAndRetry: string;
+    commitChangedBeforeRetry: string;
     softReset: string;
     softResetBody: string;
     mixedReset: string;
@@ -772,6 +785,7 @@ export type Messages = {
     themeCodeHint: string;
     themeAppleHint: string;
     themeLightHint: string;
+    resetLayout: string;
     url: string;
     folderName: string;
     cloneInto: string;
@@ -784,6 +798,12 @@ export type Messages = {
     featuresOpen: string;
     featuresLater: string;
     copyDiagnostics: string;
+    feedback: string;
+    feedbackBody: string;
+    feedbackIssues: string;
+    feedbackNew: string;
+    feedbackTitle: string;
+    feedbackTemplate: string;
     resetTo: string;
     imageSide: string;
     imageSwipe: string;

@@ -1018,6 +1018,18 @@ test("commit patch renders each hunk header once", async ({ page }) => {
   expect(await page.locator(".detail .split-row").count()).toBeGreaterThan(0);
 });
 
+test("commit changes diff renders every row while scrolling", async ({ page }) => {
+  await openLabScene(page, "commit-changes-long", ".detail-pane .diff-body", { diffStyle: "split" });
+  const body = page.locator(".detail-pane .diff-body");
+  const right = body.locator(".split-code[data-side='right']");
+  await expect(right.last()).not.toContainText("wrap90");
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(right.last()).toContainText("wrap90");
+  await expect(right.last()).toBeInViewport();
+});
+
 test("diff panes do not draw the ---/+++ file header", async ({ page }) => {
   await openLabScene(page, "diff-text", "section.diff .split-meta", { diffStyle: "split" });
   const changes = await page.locator("section.diff .split-meta").allTextContents();
@@ -1220,6 +1232,34 @@ test("dialogs focus the first field and fall back to the dialog", async ({ page 
   await expect(page.locator('[data-dialog="about"]')).toBeFocused();
 });
 
+test("feedback dialog opens the issue list and a prefilled report", async ({ page }) => {
+  await page.addInitScript(() => {
+    const opened: string[] = [];
+    (window as Window & { __awegitOpened?: string[] }).__awegitOpened = opened;
+    window.open = (url?: string | URL) => {
+      opened.push(String(url));
+      return null;
+    };
+  });
+  await openLabScene(page, "dialog-feedback", '[data-dialog="feedback"]', { locale: "en" });
+  await page.locator('[data-feedback-action="issues"]').click();
+  await page.locator('[data-feedback-action="new"]').click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __awegitOpened?: string[] }).__awegitOpened?.length ?? 0)).toBe(2);
+  const opened = await page.evaluate(() => (window as Window & { __awegitOpened?: string[] }).__awegitOpened ?? []);
+  expect(opened[0]).toBe("https://github.com/ZhouJun2303/Gitnuro/issues");
+  expect(opened[1]).toContain("https://github.com/ZhouJun2303/Gitnuro/issues/new?title=");
+  const report = decodeURIComponent(opened[1] ?? "");
+  expect(report).toContain("AweGit");
+  expect(report).toContain("### Environment");
+  expect(report).toContain("### Steps to reproduce");
+  expect(report).toMatch(/System: \w+ \w+/);
+  expect(report).toContain("### Diagnostics");
+  expect(report).toContain("---- issue log ----");
+  expect(report).toContain("Log: ");
+  expect(report).not.toContain("Copy diagnostics, then paste");
+  expect((opened[1] ?? "").length).toBeLessThanOrEqual(1800);
+});
+
 test("a coded error keeps the translated sentence and the detail", async ({ page }) => {
   await openLabScene(page, "action-error-coded", "text=sha256 mismatch");
   const floor = page.locator('.identity-floor[data-layer="error"]');
@@ -1273,6 +1313,29 @@ test("switching repositories clears the previous commit detail", async ({ page }
   await expect(page.locator(".history .commit-row").first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator(".history > .empty")).toHaveCount(0);
   expect(layout.even).not.toBe("");
+});
+
+test("switching back to a repository reloads its selected commit file", async ({ page }) => {
+  const layout = (await lab("lab_layout")) as { full: string; even: string };
+  await pinLabSettings(page, { tabLabels: [] });
+  await openLabScene(page, "history", ".commit-row", { locale: "en" });
+  await page.locator(".commit-row").nth(1).click();
+  await page.locator('.detail-tabs [data-tab="changes"]').click();
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible({ timeout: 30_000 });
+
+  await page.locator(".tab-add").click();
+  await page.locator(".repo-row").and(page.getByTitle(layout.even, { exact: true })).first().click();
+  await expect(page.locator(".chrome-side .tab.active")).toContainText("even", { timeout: 30_000 });
+  await expect(page.locator(".detail .empty")).toContainText(/Select a file|选择/, { timeout: 20_000 });
+  await expect(page.locator(".history .commit-row").first()).toBeVisible({ timeout: 20_000 });
+
+  await page.locator(".tab-add").click();
+  await page.locator(".repo-row").and(page.getByTitle(layout.full, { exact: true })).first().click();
+  const fullTab = page.locator(".chrome-tabs .tab").filter({ has: page.locator(".tab-name", { hasText: /^full$/ }) });
+  await expect(fullTab).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator(".detail-tabs [data-tab=\"changes\"]")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".detail-pane .diff-empty")).toHaveCount(0);
 });
 
 test("interactive rebase from HEAD explains there is nothing newer", async ({ page }) => {

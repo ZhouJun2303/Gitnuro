@@ -32,6 +32,42 @@ for (const theme of themes) {
       });
     });
 
+    test("a blocked commit confirms lock removal and retries the same draft", async ({ page }) => {
+      const lock = "D:/fixture/.git/worktrees/linked/index.lock";
+      const attempts: { summary: string; __task: string }[] = [];
+      let removals = 0;
+      await page.route("**/__lab/invoke", async (route) => {
+        const { cmd, args } = route.request().postDataJSON();
+        if (cmd === "commit_changes") {
+          attempts.push(args);
+          return route.fulfill({ json: { ok: false, error: removals
+            ? "fixture: commit hook rejected the message"
+            : `fatal: Unable to create '${lock}': File exists.` } });
+        }
+        if (cmd === "stale_index_lock") return route.fulfill({ json: { ok: true, value: { path: lock, ageSecs: 20 } } });
+        if (cmd === "remove_stale_lock") {
+          expect(args.lock).toBe(lock);
+          removals++;
+          return route.fulfill({ json: { ok: true, value: null } });
+        }
+        return route.fallback();
+      });
+      await openLabScene(page, "commit-too-long", "#commit-feedback");
+      const subject = page.locator(".composer .summary-input");
+      const commit = page.locator(".composer button.commit");
+      await subject.fill("retry the original draft");
+      await commit.click();
+      const confirm = page.locator('[data-layer="confirm"]');
+      await expect(confirm).toContainText(lock);
+      expect(removals).toBe(0);
+      await confirm.locator(".commit").click();
+      await expect.poll(() => attempts.length).toBe(2);
+      expect(removals).toBe(1);
+      expect(attempts[1].summary).toBe(attempts[0].summary);
+      expect(attempts[1].__task).not.toBe(attempts[0].__task);
+      await expect(subject).toHaveValue("retry the original draft");
+    });
+
     test(`commit validation explains the limit and preserves drafts (${theme.name})`, async ({ page }) => {
       const calls = await watchWrites(page);
       await openLabScene(page, "commit-too-long", "#commit-feedback");

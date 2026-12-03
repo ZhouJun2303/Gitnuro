@@ -1126,15 +1126,30 @@ pub fn stale_index_lock_for_error(repo: &Path, error: &str) -> Option<StaleIndex
     }
 }
 
+/// An index lock named by a failed Git command, whether or not it has aged far
+/// enough for an automatic prompt. A manual removal still asks the user to
+/// confirm; this lookup only names the file that blocked the command.
+pub fn index_lock_for_error(repo: &Path, error: &str) -> Option<StaleIndexLock> {
+    let candidates = lock_paths_from_error(error);
+    if candidates.is_empty() {
+        return index_lock_path(repo).and_then(|lock| lock_at(repo, &lock));
+    }
+    candidates
+        .iter()
+        .find_map(|candidate| resolve_lock_path(repo, candidate).and_then(|lock| lock_at(repo, &lock)))
+}
+
 fn stale_lock_at(repo: &Path, lock: &Path) -> Option<StaleIndexLock> {
+    let lock = lock_at(repo, lock)?;
+    (lock.age_secs >= STALE_LOCK_AGE.as_secs()).then_some(lock)
+}
+
+fn lock_at(repo: &Path, lock: &Path) -> Option<StaleIndexLock> {
     let meta = std::fs::symlink_metadata(lock).ok()?;
     if !meta.file_type().is_file() {
         return None;
     }
     let age = meta.modified().ok()?.elapsed().ok()?;
-    if age < STALE_LOCK_AGE {
-        return None;
-    }
     let shown = std::fs::canonicalize(repo)
         .ok()
         .and_then(|root| lock.strip_prefix(root).ok())
@@ -1154,7 +1169,21 @@ pub fn remove_stale_index_lock(repo: &Path, expected: &str) -> Result<(), Error>
         .ok_or_else(|| Error::Git("no stale index.lock to remove".into()))?;
     let _lock = stale_lock_at(repo, &path)
         .ok_or_else(|| Error::Git("no stale index.lock to remove".into()))?;
-    std::fs::remove_file(&path)
+    remove_lock_file(&path)
+}
+
+/// Remove the exact lock the user confirmed even when it is recent. The UI
+/// warns that another Git program may still be writing; this path exists so a
+/// lock the user can see is never impossible to clear from the app.
+pub fn remove_index_lock_at(repo: &Path, expected: &str) -> Result<(), Error> {
+    let path = resolve_lock_path(repo, Path::new(expected))
+        .ok_or_else(|| Error::Git("no index.lock to remove".into()))?;
+    let _lock = lock_at(repo, &path).ok_or_else(|| Error::Git("no index.lock to remove".into()))?;
+    remove_lock_file(&path)
+}
+
+fn remove_lock_file(path: &Path) -> Result<(), Error> {
+    std::fs::remove_file(path)
         .map_err(|source| Error::Git(format!("could not remove {}: {source}", path.display())))
 }
 

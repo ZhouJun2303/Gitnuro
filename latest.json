@@ -1,5 +1,5 @@
 {
-    "appVersion":  "2.1.1",
+    "appVersion": "2.1.2",
     "notes":  "✨ 新功能\n\n· 可直接查看 Excel 表格差异，支持常见表格格式\n· 表格差异支持切换工作表，并可跳转到变更单元格\n\n⚡ 体验优化\n\n· 打开表格差异时不再等待图片探测，显示更快\n\n🐛 问题修复\n\n· 修复提交列表中的表格预览没有高度、无法滚动的问题",
     "appCode":  48,
     "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.1/AweGit_2.1.1_x64-setup.exe",
