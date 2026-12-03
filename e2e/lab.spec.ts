@@ -1132,6 +1132,26 @@ test("commit detail filter narrows files in every tab", async ({ page }) => {
   await expect(page.locator(".detail-filter")).toHaveCount(0);
 });
 
+test("clearing the file filter keeps the selected file in the cumulative diff", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  const selected = page.locator(".detail-tree .tree-row.selected");
+  await page.locator(".detail-tree .tree-row", { hasText: "file-03.txt" }).first().click();
+  await expect(page.locator(".history-file-head span")).toHaveText("pending/file-03.txt");
+
+  // Fold the folder that holds the selected file, so clearing the filter has to
+  // reopen it instead of hiding the selection again.
+  await page.locator(".detail-tree .tree-row").filter({ has: page.locator(".tree-icon.folder") }).filter({ hasText: /pending/ }).first().click();
+  await expect(selected).toHaveCount(0);
+
+  await page.locator(".detail-tools .search-toggle").click();
+  await page.locator(".detail-filter").fill("file-03.txt");
+  await expect(selected).toBeVisible();
+
+  await page.locator(".detail-tools .search-toggle").click();
+  await expect(page.locator(".detail-filter")).toHaveCount(0);
+  await expect(selected.locator(".name")).toHaveText("file-03.txt");
+});
+
 test("history restores its scroll position after switching sections", async ({ page }) => {
   await openLabScene(page, "history", ".history .commit-row");
   await page.locator(".history").evaluate((node) => {

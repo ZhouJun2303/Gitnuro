@@ -100,6 +100,19 @@
     tree.scrollTop = baselineTreeScroll;
     tree.querySelector<HTMLElement>(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
   });
+
+  // Closing the file filter restores every folder's own state; the selected file
+  // must stay visible instead of disappearing into a collapsed folder.
+  let wasDetailFiltering = false;
+  $effect(() => {
+    const filtering = shell.detailFiltering;
+    const cleared = wasDetailFiltering && !filtering;
+    wasDetailFiltering = filtering;
+    if (!cleared || !shell.historyFile) return;
+    if (shell.baseline || shell.historyTab === "changes") shell.commitCollapsed = shell.expandParents(shell.historyFile, shell.commitCollapsed);
+    else if (shell.historyTab === "tree") shell.treeCollapsed = shell.expandParents(shell.historyFile, shell.treeCollapsed);
+    shell.revealSelectedRow();
+  });
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onBlobScroll = onVirtualScroll((top) => (shell.blobTop = top));

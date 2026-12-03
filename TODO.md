@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 累计差异里清空文件过滤后，选中的文件会随着目录折叠从列表里消失，或在长列表里滚出视野。现在关闭过滤时展开它所在的目录，并把选中的文件滚动到可见位置。修复见本条所在提交 `fix: 清空累计差异文件过滤后保持选中文件可见`。回归见 `e2e/lab.spec.ts` 的 `clearing the file filter keeps the selected file in the cumulative diff`。
+
 - [x] 累计差异从主窗口在独立窗口打开时保留基线视图：新窗口带上基线提交并直接进入累计差异，不再回落到普通提交详情；独立窗口已存在时也会切过去。累计差异面板新增文件筛选：可剔除 `.fakeignore` 中的文件，按文件后缀多选过滤，筛选按仓库记在本机，支持一键清除。实现见本条所在提交 `feat: 累计差异支持独立窗口与文件筛选`。回归见 `e2e/pane-layout.spec.ts` 的 `floating the detail from the cumulative diff keeps the baseline`、`the cumulative diff filters by extension, remembers and clears it`、`the cumulative diff can drop fakeignored files`，`baseline_can_hide_fakeignored_files`，以及三套主题的 `theme panel baseline filter`。
 
 - [x] 提交列表独立成窗口后，点击侧栏的分支筛选、「仅勾选分支」、清除筛选、文件历史或工作树历史，列表窗口仍停留在原来的历史。现在主窗口把这些筛选即时同步到提交列表窗口，并按新范围重新读取。实现见本条所在提交 `fix: 同步独立提交列表的分支筛选`。回归见 `e2e/branch-filter-memory.spec.ts` 的 `the detached commit list receives every branch filter change`。
