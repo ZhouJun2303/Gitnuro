@@ -21,6 +21,20 @@
   import type { Row, Side, TreeEntry } from "./types";
 
   const shell = getShell();
+  let baselineTree = $state<HTMLElement | null>(null);
+  let baselineTreeScroll = 0;
+
+  $effect(() => {
+    if (!shell.baseline) baselineTreeScroll = 0;
+  });
+
+  // Returning from a file's commit list rebuilds the tree; put the file back where it was.
+  $effect(() => {
+    const tree = baselineTree;
+    if (!tree || !shell.baseline || shell.baselineHistory) return;
+    tree.scrollTop = baselineTreeScroll;
+    tree.querySelector<HTMLElement>(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
+  });
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onBlobScroll = onVirtualScroll((top) => (shell.blobTop = top));
@@ -334,7 +348,7 @@
 
   {#snippet baselineBody()}
     <div class="detail-split">
-      <div class="detail-tree" style:width="{shell.detailTreeWidth}px">
+      <div class="detail-tree" bind:this={baselineTree} style:width="{shell.detailTreeWidth}px" onscroll={() => { if (!shell.baselineHistory && baselineTree) baselineTreeScroll = baselineTree.scrollTop; }}>
         {#if shell.baselineHistory}
           <div class="baseline-history">
             <div class="baseline-history-head">

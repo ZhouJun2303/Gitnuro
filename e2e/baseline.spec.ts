@@ -17,3 +17,21 @@ test("file detail switches commits and returns to the tree", async ({ page }) =>
   await page.locator(".baseline-back").click();
   await expect(page.locator(".detail-tree")).toBeVisible();
 });
+
+test("returning from a file's commits keeps the tree scroll", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  const tree = page.locator(".detail-tree");
+  const files = tree.locator(".tree-row:has(.tree-mark), .tree-row:has(.tree-icon.status)");
+  await expect(files.first()).toBeVisible();
+  const count = await files.count();
+  const target = files.nth(count - 1);
+  await target.scrollIntoViewIfNeeded();
+  const scrolled = await tree.evaluate((node) => node.scrollTop);
+  test.skip(scrolled < 1, "the lab tree is too short to scroll");
+  await target.click({ button: "right" });
+  await page.locator('[data-layer="menu"]').getByText("查看该文件的后续提交").click();
+  await expect(page.locator(".baseline-history")).toBeVisible();
+  await page.locator(".baseline-back").click();
+  await expect(tree.locator(".tree-row.selected")).toBeInViewport();
+  expect(await tree.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+});
