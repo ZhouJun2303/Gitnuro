@@ -441,8 +441,8 @@ export function moveHunk(shell: ShellState, delta: number) {
     if (shell.diffEl) shell.diffEl.scrollTop = top;
   }
 
-export function copyPatch(shell: ShellState, indexes?: number[]) {
-    const lines = shell.diff?.lines ?? [];
+export function copyPatch(shell: ShellState, indexes?: number[], source = shell.diff?.lines ?? []) {
+    const lines = source;
     const chosen = new Set(indexes && indexes.length > 0 ? indexes : lines.map((_, index) => index));
     if (indexes && indexes.length > 0) {
       for (const index of indexes) {
@@ -466,9 +466,9 @@ export function copyPatch(shell: ShellState, indexes?: number[]) {
 
 type ChangeHunk = { file: string; first: number; last: number; start: number; end: number };
 
-function changeHunkAt(shell: ShellState, index: number): ChangeHunk | null {
-    const lines = shell.diffLines;
-    const file = shell.selectedPath;
+function changeHunkAt(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath): ChangeHunk | null {
+    const lines = source;
+    const file = target;
     if (!file || index < 0 || index >= lines.length) return null;
     let start = -1;
     for (let cursor = index; cursor >= 0; cursor -= 1) {
@@ -503,16 +503,16 @@ function changeLocation(hunk: ChangeHunk) {
   }
 
 /** File and line range of the hunk around `index`, for an AI prompt. */
-export function changeInfoText(shell: ShellState, index: number) {
-    const hunk = changeHunkAt(shell, index);
+export function changeInfoText(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath) {
+    const hunk = changeHunkAt(shell, index, source, target);
     return hunk ? changeLocation(hunk) : "";
   }
 
 /** Location plus the hunk content around `index`, for an AI prompt. */
-export function changeDetailsText(shell: ShellState, index: number) {
-    const hunk = changeHunkAt(shell, index);
+export function changeDetailsText(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath) {
+    const hunk = changeHunkAt(shell, index, source, target);
     if (!hunk) return "";
-    const body = shell.diffLines.slice(hunk.start, hunk.end).map((line) => line.text).join("\n");
+    const body = source.slice(hunk.start, hunk.end).map((line) => line.text).join("\n");
     return body ? `${changeLocation(hunk)}\n${body}` : "";
   }
 
@@ -1655,12 +1655,12 @@ export async function applyLineOps(shell: ShellState, action: "stageLine" | "dis
     }
   }
 
-export async function showLineHistory(shell: ShellState, line: DiffLine | undefined) {
+export async function showLineHistory(shell: ShellState, line: DiffLine | undefined, target = shell.selectedPath) {
     const text = line ? shell.lineText(line).trim() : "";
-    if (!shell.selectedPath || !text) return;
-    const path = shell.repoPath(), file = shell.selectedPath, openGen = shell.openGen;
+    if (!target || !text) return;
+    const path = shell.repoPath(), file = target, openGen = shell.openGen;
     shell.commandOutput = shell.tr("chrome.reading");
     shell.dialog = "output";
     const result = await invoke<string>("pick_history", { path, file, text }).catch((error) => shell.message(error));
-    if (shell.dialog === "output" && shell.openGen === openGen && shell.viewing(path) && shell.selectedPath === file) shell.commandOutput = result;
+    if (shell.dialog === "output" && shell.openGen === openGen && shell.viewing(path) && (shell.selectedPath === file || shell.historyFile === file)) shell.commandOutput = result;
   }

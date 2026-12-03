@@ -21,7 +21,8 @@ import {
   } from "../status";
 import type { Mode, Side, Row, Dialog, MergePiece, RepoFacts, MenuItem, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, RepoJob, PrefTab, LaunchItem, Place, SearchKey } from "./types";
 import type { ShellState } from "./state.svelte";
-import { changeDetailsText, changeInfoText, launchExternal } from "./diff.svelte";
+import { changeDetailsText, changeInfoText, copyPatch, launchExternal, showLineHistory } from "./diff.svelte";
+import { numberedDiff } from "../view";
 import { previewCherrySelection } from "./cherrySelection";
 import { loadMoreHistory } from "./history.svelte";
 import { openFile, openInEditor } from "./dialogs.svelte";
@@ -89,6 +90,7 @@ export function fileMenu(shell: ShellState, file: Row, side: Side) {
       { label: shell.tr("menu.openFile"), disabled: locked, run: () => void openFile(shell, file.path) },
       { label: shell.tr("menu.copyPath"), run: () => shell.copyText(shell.fullPath(file.path)) },
       { label: shell.tr("menu.copyRelative"), run: () => shell.copyText(file.path) },
+      { label: shell.tr("menu.copyName"), run: () => shell.copyText(shell.fileName(file.path)) },
       { sep: true, label: "" },
       { label: many ? `${shell.tr(side === "staged" ? "chrome.unstageSelected" : "chrome.stageSelected")} (${count})` : shell.tr(side === "staged" ? "menu.unstage" : "menu.stage"), disabled: locked || shell.stageDisabled, shortcut: shortcutLabel("stageToggle"), run: () => shell.stageChosen(side, targets) },
       { label: many ? shell.tr("menu.discardSelected", { count }) : shell.tr("menu.discard"), disabled: locked || (side === "staged" && many), shortcut: shortcutLabel("discard"), run: () => shell.discardChosen(targets, false, (side === "staged" ? shell.shownStaged : shell.shownUnstaged).map((item) => item.path), side) },
@@ -482,6 +484,40 @@ export function diffLineMenu(shell: ShellState, clicked: number) {
     return items;
   }
 
+/** Line in the new file for a line of an arbitrary diff, for opening an editor. */
+function diffLineNumber(lines: DiffLine[], index: number) {
+    const row = numberedDiff(lines)[index];
+    const number = Number(row?.newNo || row?.oldNo || 0);
+    if (number > 0) return number;
+    for (let cursor = index; cursor >= 0; cursor -= 1) {
+      const line = lines[cursor];
+      if (line?.kind === "hunk") {
+        const match = line.text.match(/@@ -\d+(?:,\d+)? \+(\d+)/);
+        return match ? Math.max(1, Number(match[1])) : 1;
+      }
+      if (line?.kind === "meta") break;
+    }
+    return 1;
+  }
+
+/** Menu for a commit, compare or cumulative diff line: read-only actions only. */
+export function historyDiffLineMenu(shell: ShellState, file: string, clicked: number): MenuItem[] {
+    const lines: DiffLine[] = shell.patchOf(file)?.lines ?? [];
+    const line = lines[clicked];
+    const lineNo = diffLineNumber(lines, clicked);
+    const historyOk = !!line && (line.kind === "add" || line.kind === "delete" || line.kind === "context") && shell.lineText(line).trim().length > 0;
+    const changeInfo = changeInfoText(shell, clicked, lines, file);
+    const changeDetails = changeDetailsText(shell, clicked, lines, file);
+    return [
+      { label: shell.tr("menu.openInEditorAtLine", { line: String(lineNo) }), children: editorItems(shell, file, lineNo) },
+      { sep: true, label: "" },
+      { label: shell.tr("menu.copyPatch"), disabled: !line, run: () => copyPatch(shell, [clicked], lines) },
+      { label: shell.tr("menu.copyChangeInfo"), disabled: !changeInfo, run: () => shell.copyText(changeInfo) },
+      { label: shell.tr("menu.copyChangeDetails"), disabled: !changeDetails, run: () => shell.copyText(changeDetails) },
+      { label: shell.tr("menu.lineHistory"), disabled: !historyOk, run: () => void showLineHistory(shell, line, file) },
+    ];
+  }
+
 /** Tools for one file: exact suffix matches first, then all-files tools by priority. */
 export function externalItems(shell: ShellState, kind: "diff" | "merge", file: string): MenuItem[] {
     const tools = shell.applicableTools(kind, file);
@@ -580,6 +616,7 @@ export function revisionFileMenu(shell: ShellState, file: string): MenuItem[] {
       { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file }) },
       { label: shell.tr("menu.showInTree"), disabled: !rev, run: () => { shell.historyFile = file; shell.section = "history"; void shell.openHistoryTab("tree"); } },
       { label: shell.tr("menu.saveAs"), disabled: locked, run: () => void invoke("save_revision", { path: shell.repoPath(), rev, file }).catch((error) => (shell.actionError = shell.message(error))) },
+      { label: shell.tr("menu.copyName"), run: () => shell.copyText(shell.fileName(file)) },
       { label: shell.tr("menu.copyRepoPath"), run: () => shell.copyText(file) },
       { label: shell.tr("menu.copyFullPath"), run: () => shell.copyText(shell.fullPath(file)) },
     ];
@@ -594,6 +631,7 @@ export function baselineFileMenu(shell: ShellState, file: string): MenuItem[] {
       { label: shell.tr("menu.openInEditor"), disabled: locked, children: editorItems(shell, file, 0) },
       { label: shell.tr("menu.showInExplorer"), disabled: locked, run: () => void shell.openLocal(shell.fullPath(file)) },
       { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file }) },
+      { label: shell.tr("menu.copyName"), run: () => shell.copyText(shell.fileName(file)) },
       { label: shell.tr("menu.copyRepoPath"), run: () => shell.copyText(file) },
       { label: shell.tr("menu.copyFullPath"), run: () => shell.copyText(shell.fullPath(file)) },
     ];

@@ -1,10 +1,11 @@
 import { invoke } from "../perf";
 import { acceptTask } from "../tasks";
-import { recentWorkspaceId, type CommandRecord, type ToolRecord } from "../status";
+import { recentWorkspaceId, type CommandRecord, type DiffLine, type ToolRecord } from "../status";
 import type { ShellState } from "../shell/state.svelte";
 import type { PaneId, DetachedPaneId } from "../shell/types";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
+import { historyDiffLineMenu } from "../shell/menus";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
 import { beginAiMerge } from "../shell/ai-merge";
 
@@ -269,6 +270,33 @@ async function fillSurface(shell: ShellState, id: string) {
     await showHistory(shell);
     const base = shell.commitsLive[1] ?? shell.commitsLive[0];
     if (base) shell.menu = { x: 320, y: 120, items: shell.commitMenu(base) };
+    return;
+  }
+  if (id === "history-baseline-line-menu") {
+    const cursor = editorFixtures().find((tool) => tool.name === "Cursor");
+    shell.settings = { ...shell.settings, editorTools: cursor ? [{ ...cursor, extensions: [], fallback: true }] : editorFixtures() };
+    await showHistory(shell);
+    const base = shell.commitsLive[1] ?? shell.commitsLive[0];
+    if (base) await shell.openBaseline(base);
+    const changedLine = (list: DiffLine[]) => list.findIndex((line) => line.kind === "add" || line.kind === "delete");
+    const paths = shell.commitFiles.map((item) => item.path);
+    let file: string | null = null;
+    let lines: DiffLine[] = [];
+    for (const path of paths) {
+      if (path !== shell.historyFile) await shell.selectBaselineFile(path);
+      const next = shell.patchOf(path)?.lines ?? [];
+      if (changedLine(next) >= 0) {
+        file = path;
+        lines = next;
+        break;
+      }
+    }
+    const changed = changedLine(lines);
+    if (file && changed >= 0) {
+      const items = historyDiffLineMenu(shell, file, changed);
+      shell.menu = { x: 320, y: 150, items };
+      shell.submenu = { x: 720, y: 150, items: items[0]?.children ?? [] };
+    }
     return;
   }
   if (id.startsWith("pane-max-")) {

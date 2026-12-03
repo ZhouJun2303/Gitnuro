@@ -16,6 +16,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { diffs } from "../sample";
   import { onVirtualScroll, type SplitRow } from "../view";
+  import { historyDiffLineMenu } from "./menus";
   import WrappedRows from "../WrappedRows.svelte";
   import type { DiffLine } from "../status";
   import type { Row, Side, TreeEntry } from "./types";
@@ -281,6 +282,10 @@
                 <div class="detail-pane">
                   {#if shell.historyFile}
                     {@const historyPatch = shell.patchOf(shell.historyFile)}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <header class="history-file-head" title={shell.historyFile} oncontextmenu={(event) => shell.openMenu(event, shell.revisionFileMenu(shell.historyFile ?? ""))}>
+                      <span>{shell.historyFile}</span>
+                    </header>
                     {#if !historyPatch?.binary && !isExcelPreviewPath(shell.historyFile) && fileMarkKind(shell.historyFile) !== "image"}
                       <div data-detail-diff-toolbar><DiffToolbar /></div>
                     {/if}
@@ -479,6 +484,10 @@
         {/if}
         {#if shell.historyFile}
           {@const historyPatch = shell.mode === "live" ? shell.patchOf(shell.historyFile) : null}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <header class="history-file-head" title={shell.historyFile} oncontextmenu={(event) => shell.openMenu(event, shell.baselineFileMenu(shell.historyFile ?? ""))}>
+            <span>{shell.historyFile}</span>
+          </header>
           {#if !historyPatch?.binary && !isExcelPreviewPath(shell.historyFile) && fileMarkKind(shell.historyFile) !== "image"}
             <div data-detail-diff-toolbar><DiffToolbar /></div>
           {/if}
@@ -496,12 +505,10 @@
     {@const text = side === "left" ? row.left : row.right}
     {@const other = side === "left" ? row.right : row.left}
     {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
-    {@const picked = lineIndex != null && shell.diffPicked.has(lineIndex)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && !shell.baseline && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && !shell.baseline && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} data-line={lineIndex ?? undefined} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, historyDiffLineMenu(shell, file, lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && !shell.baseline && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
+    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, historyDiffLineMenu(shell, file, lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
   {/snippet}
 
 {#snippet splitBar(actions = false)}
@@ -535,14 +542,15 @@
     <div class="split-meta" data-line={row.lineIndex}>{row.left}</div>
   {:else}
     <div class="split-row">
-      {@render splitCell(row, "left", file, `${file}-sl-${index}`)}
-      {@render splitCell(row, "right", file, `${file}-sr-${index}`)}
+      {@render splitCell(row, "left", file, `${file}-sl-${index}`, shell.splitLineAt(row, "left"))}
+      {@render splitCell(row, "right", file, `${file}-sr-${index}`, shell.splitLineAt(row, "right"))}
     </div>
   {/if}
 {/snippet}
 
 {#snippet patchUnifiedRow(line: DiffLine, file: string, index: number)}
-  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} style:top="{index * shell.diffRowHeight}px"><span class="diff-line-text">{#each shell.paint(line.text, file) as token, tokenIndex (`ut-${index}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span></span>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} style:top="{index * shell.diffRowHeight}px" oncontextmenu={(event) => shell.openMenu(event, historyDiffLineMenu(shell, file, index))}><span class="diff-line-text">{#each shell.paint(line.text, file) as token, tokenIndex (`ut-${index}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span></span>
 {/snippet}
 
 {#snippet filePatch(file: string, embedded: boolean)}
