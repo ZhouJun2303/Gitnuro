@@ -505,7 +505,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "ignore_space")?,
         )),
         "commit_on_branch" => done_result(super::commit_on_branch(req(args, "path")?, req(args, "id")?)),
-        "baseline_files" => done_result(super::baseline_files(req(args, "path")?, req(args, "base")?)),
+        "baseline_files" => done_result(super::baseline_files(req(args, "path")?, req(args, "base")?, req(args, "fakeIgnore")?)),
         "baseline_file" => done_result(super::baseline_file(
             req(args, "path")?,
             req(args, "base")?,

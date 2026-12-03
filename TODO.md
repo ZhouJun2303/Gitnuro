@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 累计差异从主窗口在独立窗口打开时保留基线视图：新窗口带上基线提交并直接进入累计差异，不再回落到普通提交详情；独立窗口已存在时也会切过去。累计差异面板新增文件筛选：可剔除 `.fakeignore` 中的文件，按文件后缀多选过滤，筛选按仓库记在本机，支持一键清除。实现见本条所在提交 `feat: 累计差异支持独立窗口与文件筛选`。回归见 `e2e/pane-layout.spec.ts` 的 `floating the detail from the cumulative diff keeps the baseline`、`the cumulative diff filters by extension, remembers and clears it`、`the cumulative diff can drop fakeignored files`，`baseline_can_hide_fakeignored_files`，以及三套主题的 `theme panel baseline filter`。
+
 - [x] 侧栏和「管理工作树」列表把主工作树留在首位，其余检出按最近 Git 活动（HEAD、索引和检出目录的修改时间）从新到旧排列，缺失的检出排在最后。实现见本条所在提交 `feat: 按最近活动排序工作树`。回归见 `worktree_list_orders_linked_checkouts_by_latest_activity`。
 
 - [x] 提交历史右键新增「查看后续累计差异」：以所选提交为基线，把后续提交、已暂存、未暂存和未跟踪文件合并成净差异，复用提交详情「变更」页；右键文件可切换到该文件的后续提交列表，逐条查看每次提交的 diff，并随工作区实时刷新。实现见本条所在提交 `feat: 增加基线累计差异面板`。回归见 `crates/git/tests/baseline.rs`、`e2e/baseline.spec.ts`，以及三套主题的 `theme panel baseline diff` 和 `scene history-baseline*`。逐文件详情按当前路径查询提交，重命名前的历史暂不回溯。

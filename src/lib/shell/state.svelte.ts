@@ -57,7 +57,8 @@ import {
 import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, baselineFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
 import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, reloadHistoryPatches, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
-import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, reloadBaselineDiff, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit } from "./baseline.svelte";
+import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, refreshBaseline as refreshBaselineView, reloadBaselineDiff, readBaselineFilter, saveBaselineFilter, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit, type BaselineFilter } from "./baseline.svelte";
+import { fileExtension } from "../fileType";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
 import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, DetachedPaneId, PatchSides } from "./types";
@@ -645,6 +646,11 @@ export class ShellState {
 
   /** Null means the cumulative diff; a commit or the uncommitted worktree selects one detail row. */
   baselineEntry = $state.raw<BaselineEntry | null>(null);
+
+  /** File filters for the cumulative diff, remembered per repository. */
+  baselineFilter = $state.raw<BaselineFilter>({ hideFakeignore: false, extensions: [] });
+
+  baselineFilterOpen = $state(false);
 
   baselineTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1708,7 +1714,7 @@ export class ShellState {
     this.detachedPane = target;
     this.lastDetachedSync = `${target}\0${repo}`;
     try {
-      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "" });
+      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", base: this.baseline?.id ?? "" });
     } catch (error) {
       this.detachedPane = null;
       this.lastDetachedSync = "";
@@ -1739,12 +1745,24 @@ export class ShellState {
       if (this.lastDetachedSync === key) return;
       this.lastDetachedSync = key;
       try {
-        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", focus: false });
+        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", focus: false, base: this.baseline?.id ?? "" });
       } catch (error) {
         this.lastDetachedSync = "";
         this.actionError = this.message(error);
       }
     })();
+  }
+
+
+  /** The detail pane lives in another window, so the cumulative diff has to go there. */
+  async showBaselineInDetachedPane(id: string) {
+    const repo = this.repoPath();
+    if (this.standalone || this.detachedPane !== "detail" || !repo || !this.inApp() || !id) return;
+    try {
+      await invoke("open_window", { view: "commit", repo, rev: this.selectedCommit ?? id, base: id });
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
   }
 
 
@@ -2454,7 +2472,26 @@ export class ShellState {
   commitShown = $derived(this.detailFiltering ? this.commitFiles.filter((file) => this.matchesQuery(file.path, this.detailQuery)) : this.commitFiles);
 
 
-  changeTree = $derived(this.asTree(this.commitShown.map((file) => this.toRow(file)), this.detailFiltering ? [] : this.commitCollapsed));
+  /** The cumulative diff narrows the search results by the picked file extensions. */
+  baselineShown = $derived.by(() => {
+    if (!this.baseline || this.baselineFilter.extensions.length === 0) return this.commitShown;
+    const picked = new Set(this.baselineFilter.extensions);
+    return this.commitShown.filter((file) => picked.has(fileExtension(file.path)));
+  });
+
+
+  baselineExtensions = $derived.by(() => {
+    const seen = new Set<string>();
+    for (const file of this.commitFiles) seen.add(fileExtension(file.path));
+    for (const extension of this.baselineFilter.extensions) seen.add(extension);
+    return [...seen].sort((left, right) => (left || "￿").localeCompare(right || "￿"));
+  });
+
+
+  baselineFiltering = $derived(this.baselineFilter.hideFakeignore || this.baselineFilter.extensions.length > 0);
+
+
+  changeTree = $derived(this.asTree(this.baselineShown.map((file) => this.toRow(file)), this.detailFiltering || (!!this.baseline && this.baselineFilter.extensions.length > 0) ? [] : this.commitCollapsed));
 
 
   repoTree = $derived(this.asTree((this.mode === "live" ? this.treePaths : this.sampleTree).filter((path) => this.matchesQuery(path, this.detailQuery)).map((path) => ({ path, letter: "", tone: "modified" as const })), this.detailFiltering ? [] : this.treeCollapsed));
@@ -3276,7 +3313,7 @@ export class ShellState {
   }
 
 
-  async applyWindowNav(nav: { view: string; repo: string; file: string; rev: string }) {
+  async applyWindowNav(nav: { view: string; repo: string; file: string; rev: string; base?: string }) {
     const label = this.inApp() ? getCurrentWindow().label : "";
     if (nav.view === "history") {
       if (label && label !== "history") return;
@@ -3308,7 +3345,13 @@ export class ShellState {
       this.standalone = "commit";
       this.section = "history";
       if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
-      if (nav.rev) await this.applyCommitFocus(nav.repo, nav.rev);
+      if (nav.base) {
+        await this.openBaseline({ id: nav.base });
+      } else if (this.baseline && (!nav.rev || nav.rev === this.baseline.id)) {
+        this.exitBaseline();
+      } else if (nav.rev) {
+        await this.applyCommitFocus(nav.repo, nav.rev);
+      }
       return;
     }
     if (nav.view === "merge") {
@@ -6456,6 +6499,41 @@ export class ShellState {
     return scheduleBaselineRefreshView(this);
   }
 
+  /** Change the cumulative-diff file filters; hiding `.fakeignore` matches needs a fresh list. */
+  setBaselineFilter(next: BaselineFilter) {
+    const path = this.repoPath();
+    const hideChanged = next.hideFakeignore !== this.baselineFilter.hideFakeignore;
+    this.baselineFilter = next;
+    if (path) saveBaselineFilter(path, next);
+    if (hideChanged) {
+      void refreshBaselineView(this);
+      return;
+    }
+    if (!this.baseline) return;
+    const current = this.historyFile;
+    if (current && this.baselineShown.some((file) => file.path === current)) return;
+    const first = this.baselineShown[0]?.path ?? null;
+    this.historyFile = first;
+    if (first) void loadBaselineFileView(this, first);
+    else {
+      this.historyDiff = null;
+      this.patchCache = {};
+      this.patchVersion += 1;
+    }
+  }
+
+  toggleBaselineExtension(extension: string) {
+    const picked = this.baselineFilter.extensions;
+    this.setBaselineFilter({
+      ...this.baselineFilter,
+      extensions: picked.includes(extension) ? picked.filter((item) => item !== extension) : [...picked, extension],
+    });
+  }
+
+  clearBaselineFilter() {
+    this.setBaselineFilter({ hideFakeignore: false, extensions: [] });
+  }
+
 
 
   async selectCommit(id: string, event?: CommitSelectionEvent) {
@@ -8920,7 +8998,7 @@ export class ShellState {
     }
     if (this.standalone === "commits") parts.push(this.tr("chrome.allCommits"));
     if (this.standalone === "commit") {
-      parts.push(this.tr("chrome.commit"));
+      parts.push(this.tr(this.baseline ? "chrome.baselineTitle" : "chrome.commit"));
       if (this.selectedCommit) parts.push(this.selectedCommit.slice(0, 7));
     }
     if (this.settings.workspaceShowTitle && this.currentWorkspace) parts.push(this.workspaceName(this.currentWorkspace));
@@ -9185,7 +9263,7 @@ export class ShellState {
     /* placement events are optional */
     }
     try {
-    unnav = await listen<{ view: string; repo: string; file: string; rev: string }>("awegit-navigate", (event) => {
+    unnav = await listen<{ view: string; repo: string; file: string; rev: string; base?: string }>("awegit-navigate", (event) => {
       void this.applyWindowNav(event.payload);
     });
     unfocus = await listen<{ repo?: string; id?: string }>("awegit-commit-focus", (event) => {
@@ -9228,6 +9306,7 @@ export class ShellState {
     const queryFile = params.get("file");
     const queryView = params.get("view");
     const queryRev = params.get("rev") ?? "";
+    const queryBase = params.get("base") ?? "";
     if (queryRepo) {
     targeted = true;
     await this.openRepo(queryRepo, { file: queryView === "history" ? queryFile : null });
@@ -9241,7 +9320,8 @@ export class ShellState {
     if (queryView === "merge" && queryFile) await this.openTextMerge(queryFile);
     if (queryView === "commits" || queryView === "commit") {
       this.section = "history";
-      if (queryRev) {
+      if (queryView === "commit" && queryBase) await this.openBaseline({ id: queryBase });
+      else if (queryRev) {
         if (queryView === "commit") await this.selectCommit(queryRev);
         else this.highlightCommit(queryRev);
       }

@@ -258,6 +258,13 @@ async function fillSurface(shell: ShellState, id: string) {
     }
     return;
   }
+  if (id === "history-baseline-filter") {
+    await showHistory(shell);
+    const base = shell.commitsLive[1] ?? shell.commitsLive[0];
+    if (base) await shell.openBaseline(base);
+    shell.baselineFilterOpen = true;
+    return;
+  }
   if (id === "history-baseline-menu") {
     await showHistory(shell);
     const base = shell.commitsLive[1] ?? shell.commitsLive[0];

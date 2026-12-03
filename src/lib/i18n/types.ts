@@ -468,6 +468,11 @@ export type Messages = {
     baselineBack: string;
     baselineOffBranch: string;
     baselineChip: string;
+    baselineFilter: string;
+    baselineFilterClear: string;
+    baselineFilterFakeignore: string;
+    baselineFilterExtensions: string;
+    baselineNoExtension: string;
   };
   menu: {
     checkout: string;

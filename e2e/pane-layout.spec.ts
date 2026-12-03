@@ -92,6 +92,56 @@ test("the commit list and detail open in their own windows and dock back", async
   await expect(page.locator(".detail-tabs .pane-float")).toHaveAttribute("aria-pressed", "false");
 });
 
+test("floating the detail from the cumulative diff keeps the baseline", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  const opened = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "open_window" && body.args?.view === "commit" && !!body.args?.base;
+  });
+  await page.locator(".detail-tabs .pane-float").click();
+  const body = (await opened).request().postDataJSON();
+  expect(body.args.base).toMatch(/^[0-9a-f]{40}$/);
+  expect(body.args.rev).toBe(body.args.base);
+});
+
+test("the cumulative diff filters by extension, remembers and clears it", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  await page.locator(".baseline-filter .filter-toggle").click();
+  await expect(page.locator(".baseline-filter-menu")).toBeVisible();
+
+  const option = page.locator(".baseline-filter-menu .filter-options .filter-check")
+    .filter({ has: page.locator(".filter-ext", { hasText: /^\./ }) })
+    .first();
+  const label = ((await option.locator(".filter-ext").textContent()) ?? "").trim();
+  expect(label.startsWith(".")).toBe(true);
+  await option.locator("input").check();
+
+  const files = page.locator(".detail-tree .tree-row:has(.tree-icon.type) .name");
+  await expect.poll(async () => files.count()).toBeGreaterThan(0);
+  const visible = await files.allTextContents();
+  expect(visible.every((name) => name.endsWith(label))).toBe(true);
+  await expect(page.locator(".baseline-filter .filter-toggle")).toHaveClass(/\bon\b/);
+  expect(await page.evaluate(() => localStorage.getItem("awegit.baseline.filters") ?? "")).toContain(`"${label.slice(1)}"`);
+
+  await page.locator(".filter-clear").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".baseline-filter .filter-toggle")).not.toHaveClass(/\bon\b/);
+  expect(await page.evaluate(() => localStorage.getItem("awegit.baseline.filters") ?? "")).not.toContain(`"${label.slice(1)}"`);
+});
+
+test("the cumulative diff can drop fakeignored files", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  const refreshed = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "baseline_files" && body.args?.fakeIgnore === true;
+  });
+  await page.locator(".baseline-filter .filter-toggle").click();
+  await page.locator(".baseline-filter-menu .filter-check").first().locator("input").check();
+  await refreshed;
+});
+
 test("Ctrl+D toggles the detached window and reset layout docks it", async ({ page }) => {
   await openLabScene(page, "history", ".commit-row", { locale: "zh" });
   await page.locator(".history .commit-row").first().click();

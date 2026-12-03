@@ -129,6 +129,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "diff-whole-file", group: "主界面", title: "差异 · 显示整个文件", repo: "full", ready: "[data-diff-toolbar]" }),
   scene({ id: "history", group: "主界面", title: "历史", repo: "full", ready: ".commit-row" }),
   scene({ id: "history-baseline", group: "主界面", title: "累计差异 · 基线到工作区", repo: "full", ready: ".baseline-bar" }),
+  scene({ id: "history-baseline-filter", group: "主界面", title: "累计差异 · 文件筛选", repo: "full", ready: ".baseline-filter-menu" }),
   scene({ id: "history-baseline-details", group: "主界面", title: "累计差异 · 后续提交详情", repo: "full", ready: ".baseline-history" }),
   scene({ id: "history-baseline-menu", group: "叠层", title: "提交菜单 · 后续累计差异", repo: "full", ready: '[data-layer="menu"]' }),
   scene({ id: "pane-max-sidebar", group: "主界面", title: "区域最大化 · 侧栏", repo: "full", ready: ".sidebar .pane-max.on" }),

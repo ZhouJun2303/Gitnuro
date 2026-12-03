@@ -8,7 +8,7 @@
   import RevisionExcel from "./RevisionExcel.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import { isExcelPreviewPath } from "../excel";
-  import { fileMarkKind } from "../fileType";
+  import { fileExtension, fileMarkKind } from "../fileType";
   import "./CommitDetail.css";
   import SplitHandle from "../SplitHandle.svelte";
   import PaneMaxButton from "./PaneMaxButton.svelte";
@@ -23,6 +23,70 @@
   const shell = getShell();
   let baselineTree = $state<HTMLElement | null>(null);
   let baselineTreeScroll = 0;
+  let filterButton: HTMLButtonElement | null = $state(null);
+
+  const extensionCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const file of shell.commitFiles) {
+      const extension = fileExtension(file.path);
+      counts.set(extension, (counts.get(extension) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  $effect(() => {
+    if (!shell.baseline || shell.baselineHistory) shell.baselineFilterOpen = false;
+  });
+
+  function onFilterPointer(event: PointerEvent) {
+    if (!shell.baselineFilterOpen) return;
+    const node = event.target instanceof Element ? event.target : null;
+    if (node?.closest(".baseline-filter") || node?.closest(".baseline-filter-menu")) return;
+    shell.baselineFilterOpen = false;
+  }
+
+  function onFilterKey(event: KeyboardEvent) {
+    if (!shell.baselineFilterOpen || event.key !== "Escape") return;
+    event.preventDefault();
+    shell.baselineFilterOpen = false;
+    filterButton?.focus();
+  }
+
+  // Apple's glass panes filter their backdrop, which would make a fixed menu
+  // inside them position against the pane instead of the window.
+  function portalMenu(node: HTMLElement) {
+    const anchor = document.createComment("baseline-filter-menu");
+    node.parentNode?.insertBefore(anchor, node);
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+        anchor.remove();
+      },
+    };
+  }
+
+  function placeFilterMenu(node: HTMLElement) {
+    const place = () => {
+      if (!filterButton) return;
+      const rect = filterButton.getBoundingClientRect();
+      const width = 264;
+      const gap = 6;
+      node.style.width = `${width}px`;
+      node.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+      node.style.top = `${rect.bottom + gap}px`;
+      node.style.maxHeight = `${Math.max(160, window.innerHeight - rect.bottom - gap - 8)}px`;
+    };
+    place();
+    const frame = requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    return {
+      destroy() {
+        cancelAnimationFrame(frame);
+        window.removeEventListener("resize", place);
+      },
+    };
+  }
 
   $effect(() => {
     if (!shell.baseline) baselineTreeScroll = 0;
@@ -45,6 +109,8 @@
   const loadCommitPatch = (node: HTMLElement, path: string) => shell.loadCommitPatch(node, path);
 </script>
 
+<svelte:window onpointerdown={onFilterPointer} onkeydown={onFilterKey} />
+
 <section class="detail" class:maximized={shell.maximizedPane === "detail"} class:standalone={shell.standalone === "commit"} style:height={shell.maximizedPane === "detail" || shell.detachedPane === "history" || shell.standalone === "commit" ? undefined : `${shell.historyDetailHeight}px`}>
           <div class="detail-tabs" class:baseline-bar={!!shell.baseline} role={shell.baseline ? "presentation" : "tablist"}>
             {#if shell.baseline}
@@ -56,6 +122,35 @@
               <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
             {/if}
             <div class="detail-tools" role="presentation">
+              {#if shell.baseline && !shell.baselineHistory}
+                <div class="baseline-filter">
+                  <button bind:this={filterButton} class="icon-btn filter-toggle" class:on={shell.baselineFiltering || shell.baselineFilterOpen} type="button" aria-label={shell.tr("chrome.baselineFilter")} aria-pressed={shell.baselineFilterOpen} title={shell.tr("chrome.baselineFilter")} onmousedown={(event) => event.preventDefault()} onclick={() => (shell.baselineFilterOpen = !shell.baselineFilterOpen)}>
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4.2l-2.6 1.1V8.5z"/></svg>
+                  </button>
+                  {#if shell.baselineFilterOpen}
+                    <div class="baseline-filter-menu" role="group" aria-label={shell.tr("chrome.baselineFilter")} use:portalMenu use:placeFilterMenu>
+                      <div class="filter-head">
+                        <span>{shell.tr("chrome.baselineFilter")}</span>
+                        <button class="filter-clear" type="button" disabled={!shell.baselineFiltering} onclick={() => shell.clearBaselineFilter()}>{shell.tr("chrome.baselineFilterClear")}</button>
+                      </div>
+                      <label class="filter-check">
+                        <input type="checkbox" checked={shell.baselineFilter.hideFakeignore} onchange={(event) => shell.setBaselineFilter({ ...shell.baselineFilter, hideFakeignore: event.currentTarget.checked })} />
+                        <span class="filter-ext">{shell.tr("chrome.baselineFilterFakeignore")}</span>
+                      </label>
+                      <div class="filter-section">{shell.tr("chrome.baselineFilterExtensions")}</div>
+                      <div class="filter-options">
+                        {#each shell.baselineExtensions as extension (extension || "none")}
+                          <label class="filter-check">
+                            <input type="checkbox" checked={shell.baselineFilter.extensions.includes(extension)} onchange={() => shell.toggleBaselineExtension(extension)} />
+                            <span class="filter-ext">{extension ? `.${extension}` : shell.tr("chrome.baselineNoExtension")}</span>
+                            <span class="filter-count">{extensionCounts.get(extension) ?? 0}</span>
+                          </label>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
               {#if shell.selectedCommit || shell.commitDetail}
                 {#if shell.searchOpen.detail}
                   <input class="search detail-filter" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />

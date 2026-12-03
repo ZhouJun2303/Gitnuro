@@ -572,6 +572,11 @@ export const en: Messages = {
     baselineBack: "Back to files",
     baselineOffBranch: "This commit is not on the current branch",
     baselineChip: "Baseline",
+    baselineFilter: "Filter files",
+    baselineFilterClear: "Clear filters",
+    baselineFilterFakeignore: "Hide files in .fakeignore",
+    baselineFilterExtensions: "By file extension",
+    baselineNoExtension: "(no extension)",
   },
   menu: {
     checkout: "Checkout",

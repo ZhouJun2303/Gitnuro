@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 
 use awegit_git::{
-    baseline_file, baseline_file_history, baseline_file_with, baseline_files, commit_on_branch,
+    baseline_file, baseline_file_history, baseline_file_with, baseline_files, baseline_files_with, commit_on_branch,
     compare_file, show_commit_file_with, ChangeKind, DiffLineKind,
 };
 
@@ -68,6 +68,21 @@ fn baseline_includes_staged_unstaged_and_untracked_changes() {
     assert!(diff.contains("+worktree"), "{diff}");
     let added = text(baseline_file(&repo.path, &base, "new.txt", 3).unwrap());
     assert!(added.contains("+untracked"), "{added}");
+}
+
+#[test]
+fn baseline_can_hide_fakeignored_files() {
+    let repo = repo();
+    let base = commit_file(&repo, "a.txt", "base\n", "base");
+    fs::write(repo.path.join("a.txt"), "worktree\n").unwrap();
+    fs::write(repo.path.join("scratch.txt"), "local only\n").unwrap();
+    fs::write(repo.path.join(".fakeignore"), "scratch.txt\n").unwrap();
+
+    let plain = baseline_files(&repo.path, &base).unwrap();
+    assert!(plain.iter().any(|file| file.path == "scratch.txt"), "{plain:?}");
+    let hidden = baseline_files_with(&repo.path, &base, true).unwrap();
+    assert!(!hidden.iter().any(|file| file.path == "scratch.txt"), "{hidden:?}");
+    assert!(hidden.iter().any(|file| file.path == "a.txt"), "{hidden:?}");
 }
 
 #[test]

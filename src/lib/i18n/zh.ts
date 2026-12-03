@@ -573,6 +573,11 @@ export const zh: Messages = {
     baselineBack: "返回文件列表",
     baselineOffBranch: "该提交不在当前分支上",
     baselineChip: "基线",
+    baselineFilter: "筛选文件",
+    baselineFilterClear: "清除筛选",
+    baselineFilterFakeignore: "剔除 .fakeignore 中的文件",
+    baselineFilterExtensions: "按文件后缀",
+    baselineNoExtension: "（无后缀）",
   },
   menu: {
     checkout: "检出",

@@ -54,7 +54,7 @@ pub use cli::{
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};
 pub use model::{
-    baseline_file_history, baseline_files, blame_file, blame_source, blame_file_range, branch_commits, branch_commits_sorted,
+    baseline_file_history, baseline_files, baseline_files_with, blame_file, blame_source, blame_file_range, branch_commits, branch_commits_sorted,
     commit_detail, commit_files, commit_log, commit_log_sorted, commit_on_branch, commit_tree, commits_from, compare_file, compare_files,
     current_branch_log_revisions, file_history, ignored_paths, in_progress, index_lock_for_error, index_lock_path, lfs_available,
     lfs_locks, locate_ref, prompt_facts, rebase_conflicts, reflog, remove_index_lock_at, remove_stale_index_lock, repo_sign_off_enabled,

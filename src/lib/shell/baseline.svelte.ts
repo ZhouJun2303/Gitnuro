@@ -1,5 +1,5 @@
 import { invoke } from "../perf";
-import type { CommitRow, FileDiff, StatusFile } from "../status";
+import type { CommitDetail, CommitRow, FileDiff, StatusFile } from "../status";
 import type { PatchSides } from "./types";
 import type { ShellState } from "./state.svelte";
 
@@ -15,7 +15,35 @@ export type BaselineHistory = { file: string; commits: CommitRow[] };
 
 export type BaselineEntry = { kind: "commit"; id: string; shortId: string; summary: string } | { kind: "worktree" };
 
-export type BaselineCommit = { id: string; summary: string; author?: string; at?: number; email?: string };
+export type BaselineCommit = { id: string; summary?: string; author?: string; at?: number; email?: string };
+
+/** File filters for the cumulative diff, remembered per repository. */
+export type BaselineFilter = { hideFakeignore: boolean; extensions: string[] };
+
+const FILTER_KEY = "awegit.baseline.filters";
+
+export function readBaselineFilter(path: string): BaselineFilter {
+  try {
+    const stored = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}") as Record<string, Partial<BaselineFilter>>;
+    const found = stored[path];
+    return {
+      hideFakeignore: found?.hideFakeignore === true,
+      extensions: Array.isArray(found?.extensions) ? found.extensions.filter((item): item is string => typeof item === "string") : [],
+    };
+  } catch {
+    return { hideFakeignore: false, extensions: [] };
+  }
+}
+
+export function saveBaselineFilter(path: string, filter: BaselineFilter) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}") as Record<string, BaselineFilter>;
+    stored[path] = filter;
+    localStorage.setItem(FILTER_KEY, JSON.stringify(stored));
+  } catch {
+    /* storage is optional outside the desktop shell */
+  }
+}
 
 const REFRESH_DELAY_MS = 300;
 
@@ -101,6 +129,12 @@ export async function openBaseline(shell: ShellState, commit: BaselineCommit) {
     shell.actionError = shell.tr("chrome.baselineOffBranch");
     return;
   }
+  shell.baselineFilter = readBaselineFilter(path);
+  // A standalone window receives only the commit id, so read the rest itself.
+  const detail = commit.summary === undefined
+    ? await invoke<CommitDetail>("commit_detail", { path, id: commit.id }).catch(() => null)
+    : null;
+  if (openGen !== shell.openGen || !shell.viewing(path)) return;
   closeBaseline(shell);
   shell.patchCache = {};
   shell.comparePair = null;
@@ -108,17 +142,17 @@ export async function openBaseline(shell: ShellState, commit: BaselineCommit) {
   shell.baseline = {
     id: commit.id,
     shortId: commit.id.slice(0, 7),
-    summary: commit.summary,
-    author: commit.author ?? "",
-    at: commit.at ?? 0,
+    summary: commit.summary ?? detail?.summary ?? "",
+    author: commit.author ?? detail?.author ?? "",
+    at: commit.at ?? detail?.authorAt ?? 0,
   };
   shell.selectedCommit = commit.id;
   const rowAt = shell.historyItems.findIndex((row) => row.id === commit.id);
   if (rowAt >= 0) shell.selectedIndex = rowAt;
   const row = shell.commitsLive.find((item) => item.id === commit.id);
-  shell.commitDetail = {
+  shell.commitDetail = detail ?? {
     id: commit.id,
-    summary: commit.summary,
+    summary: commit.summary ?? row?.summary ?? "",
     body: "",
     author: commit.author ?? row?.author ?? "",
     authorEmail: commit.email ?? row?.email ?? "",
@@ -130,13 +164,14 @@ export async function openBaseline(shell: ShellState, commit: BaselineCommit) {
   };
   shell.blameLines = null;
   shell.section = "history";
+  void shell.showBaselineInDetachedPane(commit.id);
   const token = ++shell.baselineToken;
   const gen = shell.patchGen;
   const current = () => token === shell.baselineToken && gen === shell.patchGen && openGen === shell.openGen && shell.viewing(path);
   let first: string | null = null;
   await shell.withWork(shell.tr("chrome.readingCommit"), async () => {
     try {
-      const files = await invoke<StatusFile[]>("baseline_files", { path, base: commit.id });
+      const files = await invoke<StatusFile[]>("baseline_files", { path, base: commit.id, fakeIgnore: shell.baselineFilter.hideFakeignore });
       if (!current()) return;
       shell.commitFiles = files;
       shell.historyFile = files[0]?.path ?? null;
@@ -311,7 +346,7 @@ export async function refreshBaseline(shell: ShellState) {
   }
   let files: StatusFile[];
   try {
-    files = await invoke<StatusFile[]>("baseline_files", { path, base: baseline.id });
+    files = await invoke<StatusFile[]>("baseline_files", { path, base: baseline.id, fakeIgnore: shell.baselineFilter.hideFakeignore });
   } catch (error) {
     if (current()) shell.actionError = shell.message(error);
     return;

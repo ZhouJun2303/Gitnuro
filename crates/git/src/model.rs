@@ -2073,6 +2073,18 @@ pub fn baseline_files(repo: &Path, base: &str) -> Result<Vec<FileChange>, Error>
     })
 }
 
+/// Net changes from `base` to the working tree, with `.fakeignore` matches left out when asked.
+pub fn baseline_files_with(repo: &Path, base: &str, fake_ignore: bool) -> Result<Vec<FileChange>, Error> {
+    let mut files = baseline_files(repo, base)?;
+    if fake_ignore && !files.is_empty() {
+        let root = crate::discover(repo).unwrap_or_else(|| repo.to_path_buf());
+        if let Ok(opened) = gix::open(&root) {
+            crate::fakeignore::conceal(&root, &opened, &mut files, &mut Vec::new());
+        }
+    }
+    Ok(files)
+}
+
 /// Commits from `base` to HEAD that touched `file`, newest first.
 pub fn baseline_file_history(repo: &Path, base: &str, file: &str) -> Result<Vec<CommitRow>, Error> {
     let base = check_rev(base)?;

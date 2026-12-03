@@ -2741,9 +2741,9 @@ fn commit_on_branch(path: Option<String>, id: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn baseline_files(path: Option<String>, base: String) -> Result<Vec<awegit_git::FileChange>, String> {
+fn baseline_files(path: Option<String>, base: String, fake_ignore: Option<bool>) -> Result<Vec<awegit_git::FileChange>, String> {
     let repo = repo_from(path)?;
-    awegit_git::baseline_files(&repo, &base).map_err(|error| error.to_string())
+    awegit_git::baseline_files_with(&repo, &base, fake_ignore.unwrap_or(false)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3273,6 +3273,7 @@ struct WindowNav {
     repo: String,
     file: String,
     rev: String,
+    base: String,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -3392,11 +3393,12 @@ fn saved_window_theme() -> Option<tauri::Theme> {
 }
 
 #[tauri::command]
-fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>, file: Option<String>, rev: Option<String>, width: Option<f64>, height: Option<f64>, focus: Option<bool>) -> Result<(), String> {
+fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>, file: Option<String>, rev: Option<String>, width: Option<f64>, height: Option<f64>, focus: Option<bool>, base: Option<String>) -> Result<(), String> {
     let view_name = view.unwrap_or_default();
     let repo_name = repo.unwrap_or_default();
     let file_name = file.unwrap_or_default();
     let rev_name = rev.unwrap_or_default();
+    let base_name = base.unwrap_or_default();
     let flow_label;
     let label = match view_name.as_str() {
         "blame" => "blame",
@@ -3422,13 +3424,13 @@ fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>
         if label == "history" || label == "blob" || label == "merge" || label == "commits" || label == "commit" || view_name == "flow" {
             let _ = app.emit(
                 "awegit-navigate",
-                WindowNav { view: view_name, repo: repo_name, file: file_name, rev: rev_name },
+                WindowNav { view: view_name, repo: repo_name, file: file_name, rev: rev_name, base: base_name },
             );
         }
         return Ok(());
     }
     let mut query = String::new();
-    for (key, value) in [("view", view_name.as_str()), ("repo", repo_name.as_str()), ("file", file_name.as_str()), ("rev", rev_name.as_str())] {
+    for (key, value) in [("view", view_name.as_str()), ("repo", repo_name.as_str()), ("file", file_name.as_str()), ("rev", rev_name.as_str()), ("base", base_name.as_str())] {
         if value.is_empty() {
             continue;
         }
