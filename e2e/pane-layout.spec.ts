@@ -44,80 +44,76 @@ test("Ctrl+M toggles the pane the pointer last touched", async ({ page }) => {
   await expect(page.locator(".sidebar")).toHaveCount(1);
 });
 
-test("the commit list and detail float out of the split and dock back", async ({ page }) => {
+test("the commit list and detail open in their own windows and dock back", async ({ page }) => {
   await openLabScene(page, "history", ".commit-row", { locale: "zh" });
   const detailHeight = async () => (await page.locator(".detail").boundingBox())!.height;
   const docked = await detailHeight();
 
+  const openedCommits = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "open_window" && body.args?.view === "commits" && !!body.args?.repo;
+  });
   await page.locator(".history-head .pane-float").click();
-  await expect(page.locator(".history-panel.floating")).toHaveCount(1);
-  await expect(page.locator(".history-head .pane-float")).toHaveAttribute("aria-pressed", "true");
-  expect(await page.locator(".history-panel.floating").evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
+  await openedCommits;
+  await expect(page.locator('.history-stage[data-detached="history"]')).toHaveCount(1);
+  await expect(page.locator(".history-panel")).toHaveCount(0);
   await expect(page.locator(".history-stage .split-handle")).toHaveCount(0);
   expect(await detailHeight()).toBeGreaterThan(docked + 40);
 
-  await page.locator(".history-panel.floating .pane-float").click();
-  await expect(page.locator(".history-panel.floating")).toHaveCount(0);
+  await page.locator('.detached-note[role="status"] .text-button').click();
+  await expect(page.locator(".history-stage[data-detached]")).toHaveCount(0);
+  await expect(page.locator(".history-head")).toHaveCount(1);
   expect(await detailHeight()).toBeLessThan(docked + 2);
 
+  const openedCommit = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "open_window" && body.args?.view === "commit" && !!body.args?.rev;
+  });
   await page.locator(".detail-tabs .pane-float").click();
-  await expect(page.locator(".detail.floating")).toHaveCount(1);
-  await expect(page.locator(".detail.floating .pane-float")).toHaveAttribute("aria-pressed", "true");
-  expect(await page.locator(".detail.floating").evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
+  await openedCommit;
+  await expect(page.locator('.history-stage[data-detached="detail"]')).toHaveCount(1);
+  await expect(page.locator(".detail")).toHaveCount(0);
   const history = await page.locator(".history").boundingBox();
   expect(history!.height).toBeGreaterThan(300);
 
-  await page.locator(".detail.floating .pane-float").click();
-  await expect(page.locator(".detail.floating")).toHaveCount(0);
+  await page.locator(".detached-note.bottom .text-button").click();
+  await expect(page.locator(".history-stage[data-detached]")).toHaveCount(0);
+  await expect(page.locator(".detail")).toHaveCount(1);
   expect(await detailHeight()).toBeLessThan(320);
 
-  // Leaving the history section docks a floating pane instead of resurrecting it.
+  // Leaving the history section docks a detached window instead of resurrecting it.
   await page.locator(".detail-tabs .pane-float").click();
-  await expect(page.locator(".detail.floating")).toHaveCount(1);
+  await expect(page.locator('.history-stage[data-detached="detail"]')).toHaveCount(1);
   await page.locator('.side.nav[data-section="changes"]').click();
   await page.locator('.side.nav[data-section="history"]').click();
-  await expect(page.locator(".detail.floating")).toHaveCount(0);
+  await expect(page.locator(".history-stage[data-detached]")).toHaveCount(0);
   await expect(page.locator(".detail-tabs .pane-float")).toHaveAttribute("aria-pressed", "false");
 });
 
-test("a floating pane moves, resizes, and docks through reset layout", async ({ page }) => {
+test("Ctrl+D toggles the detached window and reset layout docks it", async ({ page }) => {
   await openLabScene(page, "history", ".commit-row", { locale: "zh" });
-  await page.locator(".history-head .pane-float").click();
-  const panel = page.locator(".history-panel.floating");
-  await expect(panel).toHaveCount(1);
-  const start = (await panel.boundingBox())!;
-
-  const grip = await page.locator(".history-panel.floating .float-grip").boundingBox();
-  await page.mouse.move(grip!.x + grip!.width / 2, grip!.y + grip!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grip!.x + grip!.width / 2 - 240, grip!.y + grip!.height / 2 - 20, { steps: 6 });
-  await page.mouse.up();
-  const moved = (await panel.boundingBox())!;
-  expect(moved.x).toBeLessThan(start.x - 200);
-  expect(moved.y).toBeLessThan(start.y - 10);
-  // A fixed pane must paint above the sidebar, including its glass stacking context.
-  const covered = await page.evaluate(() => {
-    const node = document.querySelector(".history-panel.floating")!;
-    const box = node.getBoundingClientRect();
-    const hit = document.elementFromPoint(160, box.top + 40)?.closest(".history-panel.floating");
-    return { overSidebar: box.left < 160 && box.top + 40 < box.bottom, hit: hit === node };
+  await page.locator(".history .commit-row").first().click();
+  const opened = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "open_window" && body.args?.view === "commits";
   });
-  expect(covered.overSidebar).toBe(true);
-  expect(covered.hit).toBe(true);
+  await page.keyboard.press("Control+d");
+  await opened;
+  await expect(page.locator('.history-stage[data-detached="history"]')).toHaveCount(1);
+  await page.keyboard.press("Control+d");
+  await expect(page.locator(".history-stage[data-detached]")).toHaveCount(0);
+  await expect(page.locator(".history-head")).toHaveCount(1);
 
-  const handle = await page.locator(".history-panel.floating .float-resize").boundingBox();
-  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(handle!.x + handle!.width / 2 + 60, handle!.y + handle!.height / 2 + 40, { steps: 6 });
-  await page.mouse.up();
-  const resized = (await panel.boundingBox())!;
-  expect(resized.width).toBeGreaterThan(moved.width + 30);
-  expect(resized.height).toBeGreaterThan(moved.height + 20);
-
+  await page.locator(".detail-tabs .pane-float").click();
+  await expect(page.locator('.history-stage[data-detached="detail"]')).toHaveCount(1);
   await page.locator(".chrome-right .tool-btn", { hasText: "外观" }).click();
   await page.getByRole("menuitem", { name: "重置布局" }).click();
-  await expect(page.locator(".history-panel.floating")).toHaveCount(0);
-  await expect(page.locator(".history-head .pane-float")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".history-stage[data-detached]")).toHaveCount(0);
+  await expect(page.locator(".detail-tabs .pane-float")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".detail")).toHaveCount(1);
 });
 
 test("the commit detail keeps the last tab when switching commits and after reload", async ({ page }) => {

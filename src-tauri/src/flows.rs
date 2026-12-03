@@ -211,6 +211,7 @@ fn open(repo: &Path, id: &str) {
             Some(id),
             Some(1280.0),
             Some(840.0),
+            None,
         ) {
             super::perf::write("WARN", "operation-flow-window", &error);
         }

@@ -1,24 +1,19 @@
 <script lang="ts">
   import { getShell } from "./context";
-  import type { FloatingPaneId } from "./types";
+  import { shortcutLabel } from "../keys";
+  import type { DetachedPaneId } from "./types";
 
-  let { pane }: { pane: FloatingPaneId } = $props();
+  let { pane }: { pane: DetachedPaneId } = $props();
   const shell = getShell();
-  const active = $derived(shell.detachedPane === pane);
+  const standalone = $derived(shell.standalone === "commits" || shell.standalone === "commit");
+  const active = $derived(standalone || shell.detachedPane === pane);
   const label = $derived(shell.tr(active ? "chrome.dockPane" : "chrome.floatPane"));
+  const shortcut = shortcutLabel("detach");
+  const title = $derived(shortcut ? `${label} (${shortcut})` : label);
 
-  function paneRect(button: HTMLElement) {
-    if (pane === "detail") return button.closest(".detail")?.getBoundingClientRect();
-    const stage = button.closest(".history-stage");
-    const head = stage?.querySelector(".history-head")?.getBoundingClientRect();
-    const list = stage?.querySelector(".history")?.getBoundingClientRect();
-    if (!head || !list) return undefined;
-    return { left: head.left, top: head.top, width: Math.max(head.width, list.width), height: list.bottom - head.top };
-  }
-
-  function toggle(event: MouseEvent) {
-    const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-    shell.toggleDetachedPane(pane, !active && button ? paneRect(button) : undefined);
+  function toggle() {
+    if (standalone) void shell.closeStandaloneWindow();
+    else void shell.toggleDetachedPane(pane);
   }
 </script>
 
@@ -29,7 +24,7 @@
   data-pane={pane}
   aria-label={label}
   aria-pressed={active}
-  title={label}
+  title={title}
   onmousedown={(event) => event.preventDefault()}
   onclick={toggle}
 >

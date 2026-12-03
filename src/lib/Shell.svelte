@@ -5,6 +5,7 @@
   import Sidebar from "./shell/Sidebar.svelte";
   import ChangesView from "./shell/ChangesView.svelte";
   import HistoryView from "./shell/HistoryView.svelte";
+  import CommitDetail from "./shell/CommitDetail.svelte";
   import FileHistoryPane from "./shell/FileHistoryPane.svelte";
   import BlobPane from "./shell/BlobPane.svelte";
   import DialogHost from "./shell/DialogHost.svelte";
@@ -13,6 +14,7 @@
   import "./shell/common.css";
   import { ShellState } from "./shell/state.svelte";
   import { invoke } from "./perf";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { diffs, sampleImages, sampleReflog } from "./sample";
   import SplitHandle from "./SplitHandle.svelte";
@@ -72,16 +74,27 @@
       shell.maximizedPane = null;
     }
     if (shell.section !== "history" && shell.detachedPane) {
-      shell.detachedPane = null;
+      shell.dockDetachedPane();
     }
   });
 
   $effect(() => {
-    const onResize = () => {
-      if (shell.detachedPane) shell.clampFloatBox();
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    // Moving to another repository keeps the detached window on the same pane.
+    shell.detachedPane;
+    shell.snapshot?.path;
+    shell.syncDetachedWindow();
+  });
+
+  $effect(() => {
+    if (shell.standalone !== "commits" && shell.standalone !== "commit") return;
+    if (!shell.inApp()) return;
+    let disposed = false;
+    let off: (() => void) | undefined;
+    void getCurrentWindow().onCloseRequested((event) => {
+      event.preventDefault();
+      void shell.closeStandaloneWindow();
+    }).then((value) => { if (disposed) value(); else off = value; });
+    return () => { disposed = true; off?.(); };
   });
 
   $effect(() => {
@@ -975,6 +988,10 @@
     <FileHistoryPane />
   {:else if shell.standalone === "blob"}
     <BlobPane />
+  {:else if shell.standalone === "commits"}
+    <HistoryView />
+  {:else if shell.standalone === "commit"}
+    <CommitDetail />
   {:else}
   <Chrome />
 

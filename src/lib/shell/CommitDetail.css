@@ -30,13 +30,8 @@
 
 .detail.maximized { flex: 1; }
 
-.detail.floating {
-    position: fixed;
-    z-index: var(--z-float, 20);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow);
-  }
+/* A detached detail window shows the pane for the whole window. */
+.detail.standalone { flex: 1; }
 
 .detail-tabs {
     display: flex;

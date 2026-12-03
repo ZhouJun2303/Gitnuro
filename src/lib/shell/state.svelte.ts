@@ -1,7 +1,7 @@
 import { onMount, tick, untrack } from "svelte";
 import { pushState } from "$app/navigation";
 import { invoke, traceOperation } from "../perf";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -60,7 +60,7 @@ import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, to
 import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit } from "./baseline.svelte";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, FloatingPaneId, PatchSides } from "./types";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, DetachedPaneId, PatchSides } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
@@ -110,10 +110,10 @@ const ERROR_ENTRY_ID = -1_000_000;
 
 const GRAPH_INITIAL_ROWS = 256;
 
-function standaloneView(): "" | "history" | "blob" | "merge" {
+function standaloneView(): "" | "history" | "blob" | "merge" | "commits" | "commit" {
   if (typeof window === "undefined") return "";
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "history" || view === "blob" || view === "merge" ? view : "";
+  return view === "history" || view === "blob" || view === "merge" || view === "commits" || view === "commit" ? view : "";
 }
 
 type HistoryActionRequest = {
@@ -1000,7 +1000,7 @@ export class ShellState {
   launchFiles = $state<string[]>([]);
 
 
-  standalone = $state<"" | "history" | "blob" | "merge">(standaloneView());
+  standalone = $state<"" | "history" | "blob" | "merge" | "commits" | "commit">(standaloneView());
 
 
   blobFile = $state("");
@@ -1650,12 +1650,16 @@ export class ShellState {
   maximizedPane = $state<PaneId | null>(null);
 
 
-  /** The commit pane floating above the app, or null when both are docked. */
-  detachedPane = $state<FloatingPaneId | null>(null);
+  /** The commit pane open in its own window, or null when both are docked. */
+  detachedPane = $state<DetachedPaneId | null>(null);
 
 
-  /** Viewport box of the floating pane, in pixels. */
-  floatBox = $state({ x: 120, y: 120, w: 720, h: 420 });
+  /** Last pane and repository sent to the detached window, so a repo switch navigates it once. */
+  private lastDetachedSync = "";
+
+
+  /** True while a selection from another window is being applied, which must not echo back. */
+  private remoteCommitFocus = false;
 
 
   /** The region the pointer or keyboard last touched; Ctrl+M maximizes it. */
@@ -1677,57 +1681,117 @@ export class ShellState {
       return;
     }
     if (target === "sidebar") this.sidebarCollapsed = false;
-    this.detachedPane = null;
+    this.dockDetachedPane();
     this.maximizedPane = target;
   }
 
 
-  toggleDetachedPane(pane: FloatingPaneId, rect?: { left: number; top: number; width: number; height: number }) {
-    if (this.detachedPane === pane) {
-      this.detachedPane = null;
+  /** Open a pane in its own window, or dock the window that is already open. */
+  async toggleDetachedPane(pane?: DetachedPaneId) {
+    if (this.standalone === "commits" || this.standalone === "commit") {
+      await this.closeStandaloneWindow();
       return;
     }
+    if (this.section !== "history") return;
+    if (this.detachedPane) {
+      if (!pane || pane === this.detachedPane) {
+        this.dockDetachedPane();
+        return;
+      }
+      this.dockDetachedPane();
+    }
+    const target = pane ?? (this.activePane === "history" || this.activePane === "detail" ? this.activePane : null);
+    if (!target) return;
+    const repo = this.repoPath();
+    if (!repo) return;
     this.maximizedPane = null;
-    this.detachedPane = pane;
-    this.seedFloatBox(rect);
+    this.detachedPane = target;
+    this.lastDetachedSync = `${target}\0${repo}`;
+    try {
+      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "" });
+    } catch (error) {
+      this.detachedPane = null;
+      this.lastDetachedSync = "";
+      this.actionError = this.message(error);
+    }
   }
 
 
-  /** Place the floating pane over the box the pane had while docked. */
-  seedFloatBox(rect?: { left: number; top: number; width: number; height: number }) {
-    if (typeof window === "undefined") return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const source = rect ?? { left: vw * 0.16, top: vh * 0.16, width: vw * 0.62, height: vh * 0.52 };
-    const minW = 360;
-    const minH = 200;
-    // Inset from the docked pane so the float reads as a card and has room to grow.
-    const w = Math.round(Math.min(Math.max(source.width, minW), Math.max(minW, Math.min(vw * 0.68, vw - 24))));
-    const h = Math.round(Math.min(Math.max(source.height, minH), Math.max(minH, Math.min(vh * 0.62, vh - 24))));
-    const x = Math.round(source.left + (source.width - w) / 2);
-    const y = Math.round(source.top + (source.height - h) / 2);
-    this.floatBox = {
-      x: Math.min(Math.max(x, 8), Math.max(8, vw - w - 8)),
-      y: Math.min(Math.max(y, 8), Math.max(8, vh - h - 8)),
-      w,
-      h,
-    };
+  /** The detached window closes on the dock event; this side only restores the split. */
+  dockDetachedPane() {
+    const pane = this.detachedPane;
+    if (!pane) return;
+    this.detachedPane = null;
+    this.lastDetachedSync = "";
+    if (this.inApp()) {
+      void emit("awegit-pane-dock", { pane, repo: this.repoPath() }).catch(() => {});
+    }
   }
 
 
-  /** Keep a floating pane reachable after the window shrinks. */
-  clampFloatBox() {
-    if (typeof window === "undefined") return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const w = Math.min(this.floatBox.w, Math.max(360, vw - 16));
-    const h = Math.min(this.floatBox.h, Math.max(200, vh - 16));
-    this.floatBox = {
-      w,
-      h,
-      x: Math.round(Math.min(Math.max(this.floatBox.x, 8), Math.max(8, vw - w - 8))),
-      y: Math.round(Math.min(Math.max(this.floatBox.y, 8), Math.max(8, vh - h - 8))),
-    };
+  /** A repo switch while a pane is detached moves that window to the new repository. */
+  syncDetachedWindow() {
+    void (async () => {
+      const pane = this.detachedPane;
+      const repo = this.repoPath();
+      if (!pane || !repo || !this.inApp()) return;
+      const key = `${pane}\0${repo}`;
+      if (this.lastDetachedSync === key) return;
+      this.lastDetachedSync = key;
+      try {
+        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, rev: this.selectedCommit ?? "", focus: false });
+      } catch (error) {
+        this.lastDetachedSync = "";
+        this.actionError = this.message(error);
+      }
+    })();
+  }
+
+
+  /** Close the window this shell runs in, telling the main window to dock the pane. */
+  async closeStandaloneWindow() {
+    if (!this.inApp()) return;
+    const pane: DetachedPaneId | null = this.standalone === "commits" ? "history" : this.standalone === "commit" ? "detail" : null;
+    if (pane) await emit("awegit-pane-docked", { pane }).catch(() => {});
+    await getCurrentWindow().destroy().catch(() => {});
+  }
+
+
+  /** Tell the other window which commit is selected, so the list and detail stay together. */
+  emitCommitFocus(id: string) {
+    if (!this.inApp() || this.remoteCommitFocus || !id) return;
+    if (!this.detachedPane && this.standalone !== "commits" && this.standalone !== "commit") return;
+    void emit("awegit-commit-focus", { repo: this.repoPath(), id }).catch(() => {});
+  }
+
+
+  /** Apply a selection made in the other window without loading the detail twice. */
+  async applyCommitFocus(repo: string, id: string) {
+    if (!id || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
+    if (!this.standalone && !this.detachedPane) return;
+    if (this.standalone === "commits") {
+      this.highlightCommit(id);
+      return;
+    }
+    this.remoteCommitFocus = true;
+    try {
+      await this.selectCommit(id);
+    } finally {
+      this.remoteCommitFocus = false;
+    }
+  }
+
+
+  /** Selecting inside the list-only window moves the highlight and nothing else. */
+  highlightCommit(id: string) {
+    this.comparePair = null;
+    this.closeBaseline();
+    this.commitSelection.select(id, this.selectedCommit, this.historyItems);
+    this.selectedCommit = id;
+    const rowAt = this.historyItems.findIndex((row) => row.id === id);
+    if (rowAt >= 0) this.selectedIndex = rowAt;
+    this.blameLines = null;
+    this.resetCommitView();
   }
 
 
@@ -1740,7 +1804,7 @@ export class ShellState {
     this.historyDetailHeight = 280;
     this.detailTreeWidth = 280;
     this.maximizedPane = null;
-    this.detachedPane = null;
+    this.dockDetachedPane();
     this.handleLayoutChange();
   }
 
@@ -3229,6 +3293,22 @@ export class ShellState {
       this.blobRev = nav.rev;
       if (nav.repo && nav.repo !== this.repoPath()) await this.openRepo(nav.repo);
       await this.loadBlobPane();
+      return;
+    }
+    if (nav.view === "commits") {
+      if (label && label !== "commits") return;
+      this.standalone = "commits";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.rev) this.highlightCommit(nav.rev);
+      return;
+    }
+    if (nav.view === "commit") {
+      if (label && label !== "commit") return;
+      this.standalone = "commit";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.rev) await this.applyCommitFocus(nav.repo, nav.rev);
       return;
     }
     if (nav.view === "merge") {
@@ -8564,6 +8644,11 @@ export class ShellState {
       if (!event.repeat && !event.isComposing) this.toggleMaximizedPane();
       return;
     }
+    if (action === "detach") {
+      event.preventDefault();
+      if (!event.repeat && !event.isComposing) void this.toggleDetachedPane();
+      return;
+    }
     const editor = typing(event);
     if (this.launchOpen && (action === "up" || action === "down" || action === "exit")) {
       event.preventDefault();
@@ -8819,6 +8904,11 @@ export class ShellState {
       parts.push(this.tr("dialog.mergeTitle"));
       if (this.mergeFile) parts.push(`${this.mergeDirty ? "* " : ""}${this.mergeFile}`);
     }
+    if (this.standalone === "commits") parts.push(this.tr("chrome.allCommits"));
+    if (this.standalone === "commit") {
+      parts.push(this.tr("chrome.commit"));
+      if (this.selectedCommit) parts.push(this.selectedCommit.slice(0, 7));
+    }
     if (this.settings.workspaceShowTitle && this.currentWorkspace) parts.push(this.workspaceName(this.currentWorkspace));
     if (this.snapshot?.path) parts.push(this.folderName(this.snapshot.path));
     parts.push("AweGit");
@@ -8991,6 +9081,9 @@ export class ShellState {
     let unmoved = () => {};
     let unresized = () => {};
     let unnav = () => {};
+    let unfocus = () => {};
+    let undocked = () => {};
+    let udock = () => {};
     let unreveal = () => {};
     let ukept = () => {};
     let unhistoryAction = () => {};
@@ -9081,6 +9174,23 @@ export class ShellState {
     unnav = await listen<{ view: string; repo: string; file: string; rev: string }>("awegit-navigate", (event) => {
       void this.applyWindowNav(event.payload);
     });
+    unfocus = await listen<{ repo?: string; id?: string }>("awegit-commit-focus", (event) => {
+      const id = event.payload?.id ?? "";
+      if (id) void this.applyCommitFocus(event.payload?.repo ?? "", id);
+    });
+    undocked = await listen<{ pane?: string }>("awegit-pane-docked", (event) => {
+      if (this.standalone) return;
+      const pane = event.payload?.pane;
+      if ((pane === "history" || pane === "detail") && this.detachedPane === pane) this.detachedPane = null;
+    });
+    udock = await listen<{ pane?: string; repo?: string }>("awegit-pane-dock", (event) => {
+      if (this.standalone !== "commits" && this.standalone !== "commit") return;
+      const pane = this.standalone === "commits" ? "history" : "detail";
+      if (event.payload?.pane && event.payload.pane !== pane) return;
+      const repo = event.payload?.repo ?? "";
+      if (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) return;
+      void this.closeStandaloneWindow();
+    });
     unreveal = await listen<{ repo: string; id: string }>("awegit-reveal", (event) => {
       if (this.standalone) return;
       const repo = event.payload?.repo ?? "";
@@ -9103,6 +9213,7 @@ export class ShellState {
     const queryRepo = params.get("repo");
     const queryFile = params.get("file");
     const queryView = params.get("view");
+    const queryRev = params.get("rev") ?? "";
     if (queryRepo) {
     targeted = true;
     await this.openRepo(queryRepo, { file: queryView === "history" ? queryFile : null });
@@ -9114,6 +9225,13 @@ export class ShellState {
       await this.loadBlobPane();
     }
     if (queryView === "merge" && queryFile) await this.openTextMerge(queryFile);
+    if (queryView === "commits" || queryView === "commit") {
+      this.section = "history";
+      if (queryRev) {
+        if (queryView === "commit") await this.selectCommit(queryRev);
+        else this.highlightCommit(queryRev);
+      }
+    }
     return;
     }
     const workspace = this.settings.workspaces.find((item) => item.id === this.settings.currentWorkspace);
@@ -9165,6 +9283,9 @@ export class ShellState {
     unmoved();
     unresized();
     unnav();
+    unfocus();
+    undocked();
+    udock();
     unreveal();
     ukept();
     unupdate();

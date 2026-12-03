@@ -125,16 +125,6 @@
   box-shadow: var(--glass-shadow);
 }
 
-/* The stage's blur would become the containing block of a floating pane. */
-:root[data-theme="apple"] .history-stage:is(.history-floating, .detail-floating) { backdrop-filter: none; }
-
-:root[data-theme="apple"] :is(.history-panel.floating, .detail.floating) {
-  border-color: var(--glass-edge);
-  background: rgba(250, 248, 251, 0.92);
-  backdrop-filter: blur(24px) saturate(1.15);
-  box-shadow: 0 2px 6px rgba(52, 38, 48, 0.07), 0 26px 70px rgba(52, 38, 48, 0.22), inset 0 1px 0 #fff;
-}
-
 :root[data-theme="apple"] .history { background: rgba(255, 255, 255, 0.18); }
 :root[data-theme="apple"] .history-head { background: transparent; }
 :root[data-theme="apple"] .pane-head { background: rgba(255, 255, 255, 0.28); box-shadow: none; padding: 0 14px; }
@@ -252,6 +242,5 @@
 @media (prefers-reduced-transparency: reduce) {
   :root[data-theme="apple"] :is(.sidebar, .history-stage, .changes-column, .right-stage, .chrome-left, .chrome-right, .chrome-identity, .welcome-btn, .welcome-recent, .dialog, .menu, .repo-picker, .command-log, .palette, .type-menu, .perf, .history-file, .blob-pane > header, .flow-header, .flow-meta, .flow-overview, .flow-footer, .merge-panel-title, .merge-panel-foot) { background: #f7f5f8; backdrop-filter: none; }
   :root[data-theme="apple"] :is(.scrim, .palette-scrim) { backdrop-filter: none; }
-  :root[data-theme="apple"] :is(.history-panel.floating, .detail.floating) { background: #f7f5f8; backdrop-filter: none; }
   :root[data-theme="apple"] .vertical-tabs .tabs { background: #f7f5f8; backdrop-filter: none; }
 }

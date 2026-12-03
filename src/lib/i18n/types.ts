@@ -458,8 +458,8 @@ export type Messages = {
     restorePane: string;
     floatPane: string;
     dockPane: string;
-    movePane: string;
-    resizePane: string;
+    detachedHistory: string;
+    detachedDetail: string;
     baselineTitle: string;
     baselineExit: string;
     baselineToWorktree: string;

@@ -17,27 +17,41 @@
     background: var(--canvas);
   }
 
-/* Docked, the wrapper has no box; floating, it becomes the pane's own window. */
+/* Docked, the wrapper has no box; the list and the detail share the stage. */
 .history-panel { display: contents; }
 
-.history-panel.floating {
+/* The detached pane lives in its own window; the remaining pane takes the stage. */
+.history-stage.history-detached .detail { flex: 1; }
+
+.detached-note {
+    flex: none;
     display: flex;
-    flex-direction: column;
-    position: fixed;
-    z-index: var(--z-float, 20);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--elevated);
-    box-shadow: var(--shadow);
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--canvas);
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+.detached-note.bottom {
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+
+.detached-note > span {
+    min-width: 0;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-.history-panel.floating .history {
-    flex: 1;
-    background: var(--elevated);
+.detached-note .text-button {
+    margin-left: auto;
+    flex: none;
   }
-
-.history-stage.history-floating .detail { flex: 1; }
 
 .history {
     min-width: 0;

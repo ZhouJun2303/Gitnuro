@@ -2,7 +2,7 @@ import { invoke } from "../perf";
 import { acceptTask } from "../tasks";
 import { recentWorkspaceId, type CommandRecord, type ToolRecord } from "../status";
 import type { ShellState } from "../shell/state.svelte";
-import type { PaneId, FloatingPaneId } from "../shell/types";
+import type { PaneId, DetachedPaneId } from "../shell/types";
 import type { LabDialog, LabScene } from "./scenes";
 import { previewCherrySelection } from "../shell/cherrySelection";
 import { beginWorktree, viewWorktreeHistory } from "../shell/worktrees";
@@ -269,9 +269,9 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.toggleMaximizedPane(id.slice("pane-max-".length) as PaneId);
     return;
   }
-  if (id.startsWith("pane-float-")) {
+  if (id.startsWith("pane-window-")) {
     await showHistory(shell);
-    shell.toggleDetachedPane(id.slice("pane-float-".length) as FloatingPaneId);
+    await shell.toggleDetachedPane(id.slice("pane-window-".length) as DetachedPaneId);
     return;
   }
   if (id === "commit-tab-sticky") {

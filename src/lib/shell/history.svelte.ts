@@ -706,6 +706,9 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
     if (rowAt >= 0) shell.selectedIndex = rowAt;
     shell.blameLines = null;
     shell.resetCommitView();
+    shell.emitCommitFocus(id);
+    // The list-only window keeps the other window's detail in step and loads none of its own.
+    if (shell.standalone === "commits") return;
     const gen = shell.patchGen;
     const row = shell.commitsLive.find((commit) => commit.id === id);
     const path = shell.repoPath();

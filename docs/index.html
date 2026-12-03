@@ -408,8 +408,8 @@ bonus = 1</pre>
       <p class="kicker" data-zh>快捷键</p><p class="kicker" data-en>Shortcuts</p>
       <h2 data-zh>键盘上能做完的事</h2>
       <h2 data-en>Most things have a key</h2>
-      <p class="sub" data-zh>下面是 Windows 上的按键。macOS 上，除了切换标签的 Ctrl+Tab / Ctrl+Shift+Tab 和最大化区域的 Ctrl+M，其余带 Ctrl 的组合改为 Command；方向键仍是上、下。Escape 关闭当前对话框。快捷键可以在偏好设置 → 键盘快捷键里录制、清除和恢复默认。终端可以在仓库菜单或 Ctrl+Alt+Shift+T 打开。</p>
-      <p class="sub" data-en>These are the Windows keys. On macOS, every Ctrl combination becomes Command except Ctrl+Tab / Ctrl+Shift+Tab for tab switching and Ctrl+M for maximizing a pane; the arrow keys stay the same. Escape closes the current dialog. Shortcuts can be recorded, cleared, and reset under Preferences → Shortcuts. The terminal opens from the repository menu or with Ctrl+Alt+Shift+T.</p>
+      <p class="sub" data-zh>下面是 Windows 上的按键。macOS 上，除了切换标签的 Ctrl+Tab / Ctrl+Shift+Tab、最大化区域的 Ctrl+M 和独立窗口的 Ctrl+D，其余带 Ctrl 的组合改为 Command；方向键仍是上、下。Escape 关闭当前对话框。快捷键可以在偏好设置 → 键盘快捷键里录制、清除和恢复默认。终端可以在仓库菜单或 Ctrl+Alt+Shift+T 打开。</p>
+      <p class="sub" data-en>These are the Windows keys. On macOS, every Ctrl combination becomes Command except Ctrl+Tab / Ctrl+Shift+Tab for tab switching, Ctrl+M for maximizing a pane, and Ctrl+D for the detached window; the arrow keys stay the same. Escape closes the current dialog. Shortcuts can be recorded, cleared, and reset under Preferences → Shortcuts. The terminal opens from the repository menu or with Ctrl+Alt+Shift+T.</p>
       <table class="keys">
         <tbody>
           <tr><td><span data-zh>刷新</span><span data-en>Refresh</span></td><td><span class="kbd">F5</span> / <span class="kbd">Ctrl+R</span></td></tr>
@@ -436,6 +436,7 @@ bonus = 1</pre>
           <tr><td><span data-zh>当前分支 / 所有分支</span><span data-en>Current / all branches</span></td><td><span class="kbd">Ctrl+Shift+A</span></td></tr>
           <tr><td><span data-zh>定位当前分支</span><span data-en>Reveal current branch</span></td><td><span class="kbd">Ctrl+0</span></td></tr>
           <tr><td><span data-zh>最大化 / 恢复当前区域</span><span data-en>Maximize / restore the current pane</span></td><td><span class="kbd">Ctrl+M</span></td></tr>
+          <tr><td><span data-zh>独立窗口 / 还原提交列表或详情</span><span data-en>Detach / dock the commit list or detail</span></td><td><span class="kbd">Ctrl+D</span></td></tr>
           <tr><td><span data-zh>快速启动</span><span data-en>Quick launch</span></td><td><span class="kbd">Ctrl+K</span> / <span class="kbd">Ctrl+P</span></td></tr>
           <tr><td><span data-zh>搜索提交</span><span data-en>Search commits</span></td><td><span class="kbd">Ctrl+F</span></td></tr>
           <tr><td><span data-zh>后退 / 前进</span><span data-en>Back / forward</span></td><td><span class="kbd">Alt+Left</span> / <span class="kbd">Alt+Right</span></td></tr>
@@ -504,8 +505,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>界面一直能点</h3><h3 data-en>The window stays usable</h3>
-          <p data-zh>长列表只画窗口里的行。耗时的获取、拉取、推送和检出会显示阶段百分比进度，切换仓库先画一页历史，其余在后台补齐。写操作按仓库排队，后台慢的时候界面先保持可操作。语言可以中文、英文或跟随系统。主题提供 Apple Liquid Glass（默认）、经典白色和 VS Code 黑色，也支持跟随系统。历史的侧栏、提交列表和提交详情各有一个最大化按钮，Ctrl+M 也能切换；提交列表和提交详情还能弹出为可拖动、缩放的独立面板，再点一次或选「重置布局」放回。外观菜单里的「重置布局」一键恢复各面板的默认大小。Windows 安装包自带 MinGit，macOS 使用系统 Git。</p>
-          <p data-en>A long list draws the rows in the window. Long fetches, pulls, pushes, and checkouts show phase percentages, and switching repositories draws the first page of history before the rest arrives in the background. Writes queue per repository, so a slow git leaves the window usable. Language is Chinese, English, or the system. Choose Apple Liquid Glass (default), Classic White, VS Code Dark, or follow the system. The sidebar, commit list, and commit detail each have a maximize button, and Ctrl+M toggles the pane under the pointer. The commit list and commit detail can also float as a draggable, resizable panel; click the button again or choose Reset layout to dock it. Reset layout in the Appearance menu restores the default pane sizes. Windows builds include MinGit. macOS uses the system Git.</p>
+          <p data-zh>长列表只画窗口里的行。耗时的获取、拉取、推送和检出会显示阶段百分比进度，切换仓库先画一页历史，其余在后台补齐。写操作按仓库排队，后台慢的时候界面先保持可操作。语言可以中文、英文或跟随系统。主题提供 Apple Liquid Glass（默认）、经典白色和 VS Code 黑色，也支持跟随系统。历史的侧栏、提交列表和提交详情各有一个最大化按钮，Ctrl+M 也能切换；提交列表和提交详情还能在独立窗口中打开，可自由调整大小和位置并记住，Ctrl+D 也能切换，关掉窗口或选「重置布局」放回。外观菜单里的「重置布局」一键恢复各面板的默认大小。Windows 安装包自带 MinGit，macOS 使用系统 Git。</p>
+          <p data-en>A long list draws the rows in the window. Long fetches, pulls, pushes, and checkouts show phase percentages, and switching repositories draws the first page of history before the rest arrives in the background. Writes queue per repository, so a slow git leaves the window usable. Language is Chinese, English, or the system. Choose Apple Liquid Glass (default), Classic White, VS Code Dark, or follow the system. The sidebar, commit list, and commit detail each have a maximize button, and Ctrl+M toggles the pane under the pointer. The commit list and commit detail can also open in their own windows, which can be resized, moved, and remember their geometry; Ctrl+D toggles that window, and closing it or choosing Reset layout docks the pane. Reset layout in the Appearance menu restores the default pane sizes. Windows builds include MinGit. macOS uses the system Git.</p>
         </article>
       </div>
     </section>

@@ -43,7 +43,8 @@ export type Shortcut =
   | "selectAll"
   | "performance"
   | "copy"
-  | "maximize";
+  | "maximize"
+  | "detach";
 
 type Chord = { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean };
 
@@ -136,6 +137,7 @@ const base: Array<[Shortcut, Chord[]]> = [
   ["performance", [{ key: "p", ctrl: true, alt: true }]],
   ["copy", [{ key: "c", ctrl: true }]],
   ["maximize", [{ key: "m", ctrl: true }]],
+  ["detach", [{ key: "d", ctrl: true }]],
 ];
 
 function chords(action: Shortcut, items: Chord[]): Chord[] {

@@ -3392,7 +3392,7 @@ fn saved_window_theme() -> Option<tauri::Theme> {
 }
 
 #[tauri::command]
-fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>, file: Option<String>, rev: Option<String>, width: Option<f64>, height: Option<f64>) -> Result<(), String> {
+fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>, file: Option<String>, rev: Option<String>, width: Option<f64>, height: Option<f64>, focus: Option<bool>) -> Result<(), String> {
     let view_name = view.unwrap_or_default();
     let repo_name = repo.unwrap_or_default();
     let file_name = file.unwrap_or_default();
@@ -3403,6 +3403,8 @@ fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>
         "history" => "history",
         "blob" => "blob",
         "merge" => "merge",
+        "commits" => "commits",
+        "commit" => "commit",
         "flow" => {
             use sha2::{Digest, Sha256};
             let identity = awegit_git::flow::git_dir(Path::new(&repo_name)).map_err(|error| error.to_string())?;
@@ -3414,8 +3416,10 @@ fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         let _ = window.show();
-        let _ = window.set_focus();
-        if label == "history" || label == "blob" || label == "merge" || view_name == "flow" {
+        if focus.unwrap_or(true) {
+            let _ = window.set_focus();
+        }
+        if label == "history" || label == "blob" || label == "merge" || label == "commits" || label == "commit" || view_name == "flow" {
             let _ = app.emit(
                 "awegit-navigate",
                 WindowNav { view: view_name, repo: repo_name, file: file_name, rev: rev_name },
@@ -3438,24 +3442,31 @@ fn open_window(app: tauri::AppHandle, view: Option<String>, repo: Option<String>
     // Keep the root path: SvelteKit's dev server and client router both 404 on `/index.html`.
     // A query-only relative reference resolves against the dev server or the tauri protocol base.
     let url = if query.is_empty() { "index.html".to_string() } else { format!("?{query}") };
-    let (width, height) = if label == "merge" || view_name == "flow" {
-        (width.unwrap_or(1280.0), height.unwrap_or(840.0))
-    } else {
-        (1100.0, 720.0)
+    let (width, height) = match label {
+        "merge" => (width.unwrap_or(1280.0), height.unwrap_or(840.0)),
+        "commits" | "commit" => (width.unwrap_or(980.0), height.unwrap_or(720.0)),
+        _ if view_name == "flow" => (width.unwrap_or(1280.0), height.unwrap_or(840.0)),
+        _ => (1100.0, 720.0),
     };
+    let tracked = label == "merge" || label == "history" || label == "blob" || label == "commits" || label == "commit" || view_name == "flow";
     let window = tauri::webview::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url.into()))
         .title("AweGit")
         .inner_size(width.clamp(480.0, 4000.0), height.clamp(360.0, 4000.0))
         .theme(saved_window_theme())
         .resizable(true)
-        .visible(view_name != "flow" && label != "merge")
+        .visible(!tracked)
         .build()
         .map_err(|error| error.to_string())?;
-    if view_name == "flow" || label == "merge" {
-        flow_window::restore_and_track(
-            &window,
-            if label == "merge" { "merge-window.json" } else { "flow-window.json" },
-        );
+    if tracked {
+        let geometry = match label {
+            "merge" => "merge-window.json",
+            "history" => "history-window.json",
+            "blob" => "blob-window.json",
+            "commits" => "commits-window.json",
+            "commit" => "commit-window.json",
+            _ => "flow-window.json",
+        };
+        flow_window::restore_and_track(&window, geometry);
         window.show().map_err(|error| error.to_string())?;
     }
     show_devtools(&window);
