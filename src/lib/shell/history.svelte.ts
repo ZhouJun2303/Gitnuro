@@ -747,6 +747,7 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
             id,
             file,
             unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+            ignoreSpace: shell.settings.ignoreSpace,
           })
         : null;
       if (!current() || shell.historyFile !== file) {
@@ -793,12 +794,14 @@ export async function pickCommitFile(shell: ShellState, file: string, select = t
               to: pair[1],
               file,
               unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+              ignoreSpace: shell.settings.ignoreSpace,
             })
           : await invoke<FileDiff>("show_commit_file", {
               path,
               id: id ?? "",
               file,
               unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+              ignoreSpace: shell.settings.ignoreSpace,
             });
         if (!current()) return;
         cachePatch(shell, file, diff);
@@ -819,6 +822,24 @@ export async function pickCommitFile(shell: ShellState, file: string, select = t
 export async function ensurePatch(shell: ShellState, file: string) {
     if (shell.mode !== "live" || shell.patchCache[file] || (!shell.selectedCommit && !shell.comparePair)) return;
     await pickCommitFile(shell, file, false);
+  }
+
+/** Reload commit and file-history patches after a shared diff option changes. */
+export function reloadHistoryPatches(shell: ShellState) {
+    if (shell.mode !== "live" || (!shell.selectedCommit && !shell.comparePair)) return;
+    if (!shell.historyDiff && Object.keys(shell.patchCache).length === 0) return;
+    const selected = shell.historyFile;
+    const open = [...shell.openPatches];
+    shell.patchGen += 1;
+    shell.patchCache = {};
+    shell.patchVersion += 1;
+    shell.patchHeights = {};
+    shell.clearPatchQueue();
+    shell.historyDiff = null;
+    if (selected) void pickCommitFile(shell, selected, true);
+    for (const file of open) {
+      if (file !== selected) shell.requestPatch(file);
+    }
   }
 
 export function togglePatch(shell: ShellState, path: string) {

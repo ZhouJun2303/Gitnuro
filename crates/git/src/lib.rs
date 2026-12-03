@@ -33,7 +33,7 @@ pub use excel::{
 };
 
 pub use change::{
-    baseline_file, blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
+    baseline_file, baseline_file_with, blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
     discard_lines, file_diff, file_diff_with, file_preview, index_preview, launch_diff_pair, launch_diff_tool,
     launch_editor, launch_folder_editor, launch_merge_tool, porcelain_z_paths, range_diff, resolve_conflict,
     compact_directory_paths, resolve_conflicts, revision_bytes, stage_all, stage_hunk, stage_line, stage_lines, stage_paths,

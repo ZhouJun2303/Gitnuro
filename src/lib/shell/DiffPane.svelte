@@ -9,6 +9,7 @@
   import type { MergePiece, MergePick, Row, Side } from "./types";
   import { applyConflictChoice, clearPixel, loadBlameRange, mergeToolLabel, mergeToolMissing, openConflictTool } from "./diff.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffToolbar from "./DiffToolbar.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
   import { changesExcelSides, isExcelPreviewPath } from "../excel";
@@ -606,7 +607,7 @@
               {/if}
             </header>
             {#if !submodule && !shell.diff?.binary && shell.preview?.mime !== "application/pdf"}
-              {@render diffToolbar()}
+              <DiffToolbar />
             {/if}
             {#if shell.diff && shell.diff.lines.length > 0 && !submodule}
               <div class="minimap" role="presentation">
@@ -761,7 +762,7 @@
             <header class="diff-head">
               <span>{shell.selectedPath}</span>
             </header>
-            {@render diffToolbar()}
+            <DiffToolbar />
             {#if shell.settings.diffStyle === "split"}
               <div class="diff-body split pick-{shell.splitPick}" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} role="presentation" onmousedown={shell.pickSplitSide.bind(shell)} use:splitScroller={shell.splitColumnsOf(shell.sampleSplit)}>
                 {#each shell.sampleSplit as row, index (index)}
@@ -858,24 +859,4 @@
 
 {#snippet imageCompare(before: string | null, after: string | null, oldBytes: number | null | undefined = null, newBytes: number | null | undefined = null)}
   <ImageComparison {before} {after} {oldBytes} {newBytes} mode={shell.imageMode} bind:position={shell.imagePos} pixelUrl={shell.pixelUrl} pixelStatus={shell.pixelStatus} onmodechange={(mode) => pickImageMode(mode, before, after)} />
-{/snippet}
-
-{#snippet diffToolbar()}
-  <div class="diff-toolbar" data-diff-toolbar role="toolbar" aria-label={shell.tr("chrome.diffToolbar")}>
-    <div class="diff-toolbar-group diff-toolbar-view" role="group" aria-label={shell.tr("chrome.diffView")}>
-      <button class:active={shell.settings.diffStyle === "split"} type="button" title={shell.tr("dialog.diffSplit")} aria-label={shell.tr("dialog.diffSplit")} onclick={() => shell.setDiffStyle("split")}>↔</button>
-      <button class:active={shell.settings.diffStyle !== "split"} type="button" title={shell.tr("dialog.diffUnified")} aria-label={shell.tr("dialog.diffUnified")} onclick={() => shell.setDiffStyle("unified")}>≡</button>
-    </div>
-    <div class="diff-toolbar-group diff-toolbar-context" role="group" aria-label={shell.tr("dialog.diffContext")}>
-      {#if !shell.settings.showEntireFile}
-        <span class="diff-toolbar-label">{shell.tr("dialog.diffContext")}</span>
-        <button type="button" aria-label={shell.tr("chrome.diffContextDecrease")} title={shell.tr("chrome.diffContextDecrease")} onclick={() => shell.setDiffContext(shell.settings.diffContext - 1)}>−</button>
-        <span class="diff-toolbar-value">{shell.settings.diffContext}</span>
-        <button type="button" aria-label={shell.tr("chrome.diffContextIncrease")} title={shell.tr("chrome.diffContextIncrease")} onclick={() => shell.setDiffContext(shell.settings.diffContext + 1)}>+</button>
-      {/if}
-      <button class:active={shell.settings.showEntireFile} type="button" title={shell.tr("chrome.diffShowWhole")} aria-pressed={shell.settings.showEntireFile} onclick={() => shell.toggleShowEntireFile()}>{shell.tr("chrome.diffShowWhole")}</button>
-    </div>
-    <button class:active={shell.settings.diffWordWrap} type="button" title={shell.tr("dialog.wordWrap")} aria-pressed={shell.settings.diffWordWrap} onclick={() => shell.toggleDiffWordWrap()}>{shell.tr("dialog.wordWrap")}</button>
-    <button class:active={shell.settings.ignoreSpace} type="button" title={shell.tr("dialog.ignoreSpace")} aria-pressed={shell.settings.ignoreSpace} onclick={() => shell.toggleIgnoreSpace()}>{shell.tr("dialog.ignoreSpace")}</button>
-  </div>
 {/snippet}

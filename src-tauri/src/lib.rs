@@ -730,9 +730,9 @@ fn commit_files(path: Option<String>, id: String) -> Result<Vec<awegit_git::File
 }
 
 #[tauri::command]
-fn show_commit_file(path: Option<String>, id: String, file: String, unified: Option<u32>) -> Result<awegit_git::FileDiff, String> {
+fn show_commit_file(path: Option<String>, id: String, file: String, unified: Option<u32>, ignore_space: Option<bool>) -> Result<awegit_git::FileDiff, String> {
     let repo = repo_from(path)?;
-    awegit_git::show_commit_file_with(&repo, &id, &file, unified.unwrap_or(3)).map_err(|error| error.to_string())
+    awegit_git::show_commit_file_with(&repo, &id, &file, unified.unwrap_or(3), ignore_space.unwrap_or(false)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2729,9 +2729,9 @@ fn compare_files(path: Option<String>, from: String, to: String) -> Result<Vec<a
 }
 
 #[tauri::command]
-fn compare_file(path: Option<String>, from: String, to: String, file: String, unified: Option<u32>) -> Result<awegit_git::FileDiff, String> {
+fn compare_file(path: Option<String>, from: String, to: String, file: String, unified: Option<u32>, ignore_space: Option<bool>) -> Result<awegit_git::FileDiff, String> {
     let repo = repo_from(path)?;
-    awegit_git::compare_file(&repo, &from, &to, &file, unified.unwrap_or(3)).map_err(|error| error.to_string())
+    awegit_git::compare_file(&repo, &from, &to, &file, unified.unwrap_or(3), ignore_space.unwrap_or(false)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2747,9 +2747,9 @@ fn baseline_files(path: Option<String>, base: String) -> Result<Vec<awegit_git::
 }
 
 #[tauri::command]
-fn baseline_file(path: Option<String>, base: String, file: String, unified: Option<u32>) -> Result<awegit_git::FileDiff, String> {
+fn baseline_file(path: Option<String>, base: String, file: String, unified: Option<u32>, ignore_space: Option<bool>) -> Result<awegit_git::FileDiff, String> {
     let repo = repo_from(path)?;
-    awegit_git::baseline_file(&repo, &base, &file, unified.unwrap_or(3)).map_err(|error| error.to_string())
+    awegit_git::baseline_file_with(&repo, &base, &file, unified.unwrap_or(3), ignore_space.unwrap_or(false)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
