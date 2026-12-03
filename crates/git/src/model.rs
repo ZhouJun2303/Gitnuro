@@ -1889,7 +1889,7 @@ pub fn blame_file_range(repo: &Path, path: &str, range: Option<(usize, usize)>) 
 }
 
 pub fn show_commit_file(repo: &Path, id: &str, path: &str) -> Result<FileDiff, Error> {
-    show_commit_file_with(repo, id, path, 3)
+    show_commit_file_with(repo, id, path, 3, false)
 }
 
 pub fn show_commit_file_with(
@@ -1897,27 +1897,24 @@ pub fn show_commit_file_with(
     id: &str,
     path: &str,
     context: u32,
+    ignore_space: bool,
 ) -> Result<FileDiff, Error> {
     let id = check_rev(id)?;
     let path = check_path(path)?;
     let unified = format!("--unified={}", context.min(1_000_000));
     let (output, capped) = with_read(|| {
-        run_capped(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "show",
-                "--no-ext-diff",
-                "--no-color",
-                &unified,
-                "--format=",
-                "--diff-merges=first-parent",
-                id,
-                "--",
-                path,
-            ],
-            8_000_000,
-        )
+        let mut args = vec![
+            "--literal-pathspecs",
+            "show",
+            "--no-ext-diff",
+            "--no-color",
+            unified.as_str(),
+        ];
+        if ignore_space {
+            args.push("--ignore-all-space");
+        }
+        args.extend(["--format=", "--diff-merges=first-parent", id, "--", path]);
+        run_capped(repo, &args, 8_000_000)
     })?;
     let mut parsed = parse_diff(path, false, &String::from_utf8_lossy(&output.stdout));
     parsed.truncated |= capped;
@@ -2005,27 +2002,25 @@ pub fn compare_file(
     to: &str,
     path: &str,
     context: u32,
+    ignore_space: bool,
 ) -> Result<FileDiff, Error> {
     let from = check_rev(from)?;
     let to = check_rev(to)?;
     let path = check_path(path)?;
     let unified = format!("--unified={}", context.min(1_000_000));
     let (output, capped) = with_read(|| {
-        run_capped(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "diff",
-                "--no-ext-diff",
-                "--no-color",
-                &unified,
-                from,
-                to,
-                "--",
-                path,
-            ],
-            8_000_000,
-        )
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            unified.as_str(),
+        ];
+        if ignore_space {
+            args.push("--ignore-all-space");
+        }
+        args.extend([from, to, "--", path]);
+        run_capped(repo, &args, 8_000_000)
     })?;
     let mut parsed = parse_diff(path, false, &String::from_utf8_lossy(&output.stdout));
     parsed.truncated |= capped;

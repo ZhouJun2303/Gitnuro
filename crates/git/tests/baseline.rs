@@ -3,7 +3,8 @@ mod common;
 use std::fs;
 
 use awegit_git::{
-    baseline_file, baseline_file_history, baseline_files, commit_on_branch, ChangeKind,
+    baseline_file, baseline_file_history, baseline_file_with, baseline_files, commit_on_branch,
+    compare_file, show_commit_file_with, ChangeKind, DiffLineKind,
 };
 
 fn repo() -> common::TempRepo {
@@ -121,4 +122,37 @@ fn baseline_handles_deleted_and_binary_files() {
 
     let deleted = baseline_file(&repo.path, &base, "gone.txt", 3).unwrap();
     assert!(deleted.lines.iter().any(|line| line.kind == awegit_git::DiffLineKind::Delete), "{deleted:?}");
+}
+
+fn changed_lines(diff: &awegit_git::FileDiff) -> usize {
+    diff.lines.iter().filter(|line| matches!(line.kind, DiffLineKind::Add | DiffLineKind::Delete)).count()
+}
+
+#[test]
+fn baseline_can_ignore_whitespace() {
+    let repo = repo();
+    let base = commit_file(&repo, "a.txt", "one  \n", "base");
+    fs::write(repo.path.join("a.txt"), "one\n").unwrap();
+
+    let plain = baseline_file(&repo.path, &base, "a.txt", 3).unwrap();
+    assert!(changed_lines(&plain) > 0, "{plain:?}");
+    let ignored = baseline_file_with(&repo.path, &base, "a.txt", 3, true).unwrap();
+    assert_eq!(changed_lines(&ignored), 0, "{ignored:?}");
+}
+
+#[test]
+fn commit_and_compare_diffs_can_ignore_whitespace() {
+    let repo = repo();
+    let first = commit_file(&repo, "a.txt", "one  \n", "first");
+    let second = commit_file(&repo, "a.txt", "one\n", "second");
+
+    let plain = show_commit_file_with(&repo.path, &second, "a.txt", 3, false).unwrap();
+    assert!(changed_lines(&plain) > 0, "{plain:?}");
+    let ignored = show_commit_file_with(&repo.path, &second, "a.txt", 3, true).unwrap();
+    assert_eq!(changed_lines(&ignored), 0, "{ignored:?}");
+
+    let plain = compare_file(&repo.path, &first, &second, "a.txt", 3, false).unwrap();
+    assert!(changed_lines(&plain) > 0, "{plain:?}");
+    let ignored = compare_file(&repo.path, &first, &second, "a.txt", 3, true).unwrap();
+    assert_eq!(changed_lines(&ignored), 0, "{ignored:?}");
 }

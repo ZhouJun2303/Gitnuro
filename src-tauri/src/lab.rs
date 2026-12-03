@@ -374,6 +374,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "id")?,
             req(args, "file")?,
             req(args, "unified")?,
+            req(args, "ignore_space")?,
         )),
         "in_progress" => done_result(super::in_progress(req(args, "path")?)),
         "file_history" => done_result(super::file_history(req(args, "path")?, req(args, "file")?, req(args, "limit")?, req(args, "offset")?)),
@@ -501,6 +502,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "to")?,
             req(args, "file")?,
             req(args, "unified")?,
+            req(args, "ignore_space")?,
         )),
         "commit_on_branch" => done_result(super::commit_on_branch(req(args, "path")?, req(args, "id")?)),
         "baseline_files" => done_result(super::baseline_files(req(args, "path")?, req(args, "base")?)),
@@ -509,6 +511,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "base")?,
             req(args, "file")?,
             req(args, "unified")?,
+            req(args, "ignore_space")?,
         )),
         "baseline_file_history" => done_result(super::baseline_file_history(
             req(args, "path")?,

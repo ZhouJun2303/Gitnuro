@@ -3,6 +3,7 @@
   import StashPlates from "./StashPlates.svelte";
   import RefChip from "./RefChip.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffToolbar from "./DiffToolbar.svelte";
   import RevisionImages from "./RevisionImages.svelte";
   import RevisionExcel from "./RevisionExcel.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
@@ -184,6 +185,10 @@
                 <SplitHandle direction="vertical" bind:size={shell.detailTreeWidth} min={160} max={560} defaultSize={280} label={shell.tr("chrome.resizeTree")} onchange={shell.handleLayoutChange.bind(shell)} />
                 <div class="detail-pane">
                   {#if shell.historyFile}
+                    {@const historyPatch = shell.patchOf(shell.historyFile)}
+                    {#if !historyPatch?.binary && !isExcelPreviewPath(shell.historyFile) && fileMarkKind(shell.historyFile) !== "image"}
+                      <div data-detail-diff-toolbar><DiffToolbar /></div>
+                    {/if}
                     {@render filePatch(shell.historyFile, false)}
                   {:else}
                     <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>
@@ -378,6 +383,10 @@
           </div>
         {/if}
         {#if shell.historyFile}
+          {@const historyPatch = shell.mode === "live" ? shell.patchOf(shell.historyFile) : null}
+          {#if !historyPatch?.binary && !isExcelPreviewPath(shell.historyFile) && fileMarkKind(shell.historyFile) !== "image"}
+            <div data-detail-diff-toolbar><DiffToolbar /></div>
+          {/if}
           {@render filePatch(shell.historyFile, false)}
         {:else}
           <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>

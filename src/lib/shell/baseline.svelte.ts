@@ -173,7 +173,7 @@ export async function loadBaselineFile(shell: ShellState, file: string, select =
     && shell.baselineHistory === history && shell.baselineEntry === entry;
   await shell.withWork(shell.tr("chrome.readingFile"), async () => {
     try {
-      const diff = await invoke<FileDiff>("baseline_file", { path, base: baseline.id, file, unified: context(shell) });
+      const diff = await invoke<FileDiff>("baseline_file", { path, base: baseline.id, file, unified: context(shell), ignoreSpace: shell.settings.ignoreSpace });
       if (!current()) return;
       applyDiff(shell, file, diff);
     } catch (error) {
@@ -213,6 +213,18 @@ export function closeBaselineFileHistory(shell: ShellState) {
   if (file) void loadBaselineFile(shell, file, false, true);
 }
 
+/** Reload the baseline diff after a shared diff option changes. */
+export function reloadBaselineDiff(shell: ShellState) {
+  const file = shell.historyFile;
+  if (!shell.baseline || !file) return;
+  shell.patchGen += 1;
+  shell.patchCache = {};
+  shell.patchVersion += 1;
+  shell.patchHeights = {};
+  shell.historyDiff = null;
+  void loadBaselineFile(shell, file, false, true);
+}
+
 export async function selectBaselineEntry(shell: ShellState, entry: BaselineEntry | null) {
   const baseline = shell.baseline;
   const history = shell.baselineHistory;
@@ -229,12 +241,13 @@ export async function selectBaselineEntry(shell: ShellState, entry: BaselineEntr
   await shell.withWork(shell.tr("chrome.readingFile"), async () => {
     try {
       const diff = entry?.kind === "commit"
-        ? await invoke<FileDiff>("show_commit_file", { path, id: entry.id, file, unified: context(shell) })
+        ? await invoke<FileDiff>("show_commit_file", { path, id: entry.id, file, unified: context(shell), ignoreSpace: shell.settings.ignoreSpace })
         : await invoke<FileDiff>("baseline_file", {
             path,
             base: entry ? "HEAD" : baseline.id,
             file,
             unified: context(shell),
+            ignoreSpace: shell.settings.ignoreSpace,
           });
       if (!current()) return;
       applyDiff(shell, file, diff);
@@ -352,10 +365,10 @@ export async function refreshBaseline(shell: ShellState) {
   try {
     if (history) {
       diff = entry?.kind === "commit"
-        ? await invoke<FileDiff>("show_commit_file", { path, id: entry.id, file, unified: context(shell) })
-        : await invoke<FileDiff>("baseline_file", { path, base: entry ? "HEAD" : baseline.id, file, unified: context(shell) });
+        ? await invoke<FileDiff>("show_commit_file", { path, id: entry.id, file, unified: context(shell), ignoreSpace: shell.settings.ignoreSpace })
+        : await invoke<FileDiff>("baseline_file", { path, base: entry ? "HEAD" : baseline.id, file, unified: context(shell), ignoreSpace: shell.settings.ignoreSpace });
     } else {
-      diff = await invoke<FileDiff>("baseline_file", { path, base: baseline.id, file, unified: context(shell) });
+      diff = await invoke<FileDiff>("baseline_file", { path, base: baseline.id, file, unified: context(shell), ignoreSpace: shell.settings.ignoreSpace });
     }
   } catch (error) {
     if (current()) shell.actionError = shell.message(error);

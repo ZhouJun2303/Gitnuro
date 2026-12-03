@@ -1685,6 +1685,16 @@ pub fn file_diff_with(
 
 /// Net diff from `base` to the working tree for one path.
 pub fn baseline_file(repo: &Path, base: &str, path: &str, context: u32) -> Result<FileDiff, Error> {
+    baseline_file_with(repo, base, path, context, false)
+}
+
+pub fn baseline_file_with(
+    repo: &Path,
+    base: &str,
+    path: &str,
+    context: u32,
+    ignore_space: bool,
+) -> Result<FileDiff, Error> {
     let base = check_rev(base)?;
     let path = check_path(path)?;
     if !crate::model::commit_on_branch(repo, base)? {
@@ -1692,21 +1702,19 @@ pub fn baseline_file(repo: &Path, base: &str, path: &str, context: u32) -> Resul
     }
     let unified = format!("--unified={}", context.min(1_000_000));
     let (output, capped) = with_read(|| {
-        run_capped(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "diff",
-                "--no-ext-diff",
-                "--no-color",
-                "--submodule=short",
-                &unified,
-                base,
-                "--",
-                path,
-            ],
-            MAX_DIFF_BYTES,
-        )
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "--submodule=short",
+            unified.as_str(),
+        ];
+        if ignore_space {
+            args.push("--ignore-all-space");
+        }
+        args.extend([base, "--", path]);
+        run_capped(repo, &args, MAX_DIFF_BYTES)
     })?;
     let text = String::from_utf8_lossy(&output.stdout);
     if text.trim().is_empty() && !in_index(repo, path)? && repo.join(path).is_file() {
