@@ -388,6 +388,8 @@ function Install-FastLocalApp([string]$Version) {
         Write-Host "本机 $installedExe 是 $found，和刚构建的 $marker 不一致，替换没有生效，请确认。"
     } else {
         Write-Host "已替换本机安装：$installedExe（$marker，版本 $Version，本地快速构建，没有改版本号，也没有上传）"
+        Start-Process -FilePath $installedExe -WorkingDirectory $installDir
+        Write-Host "已启动 AweGit"
     }
 }
 
