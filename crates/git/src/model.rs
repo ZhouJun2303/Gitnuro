@@ -16,7 +16,6 @@ use crate::cli::{check_path, check_rev, run, run_capped, run_output, run_stdin_o
 use crate::worktree::{self, WorktreeRow};
 use crate::{ChangeKind, Error, FileChange};
 
-static GIT_DIRS: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
 static LFS_INSTALLED: OnceLock<bool> = OnceLock::new();
 static REMOTE_STATE_CACHE: OnceLock<Mutex<BTreeMap<String, RemoteStateCache>>> = OnceLock::new();
 static REFS_CACHE: OnceLock<Mutex<BTreeMap<String, CachedRefs>>> = OnceLock::new();
@@ -306,7 +305,7 @@ pub fn commits_from(
 /// Commits matching a sidebar search.
 ///
 /// `field` is `message`, `author`, `path`, or `diff`. `scope` is `repository`
-/// (`--branches --remotes`) or `branch` (`HEAD` only). The query is one argv
+/// (branches, remotes, and detached worktree tips) or `branch` (`HEAD` only). The query is one argv
 /// token, never a separate option.
 pub fn search_log(
     repo: &Path,
@@ -357,6 +356,7 @@ pub fn search_log_page_with_revision(
     if scope != "branch" {
         owned.insert(1, "--remotes".to_string());
         owned.insert(1, "--branches".to_string());
+        owned.extend(worktree::detached_heads(repo)?);
     }
     match field {
         "author" => {
@@ -1300,33 +1300,28 @@ fn write_local(path: &Path, text: &str) -> Result<(), Error> {
 }
 
 /// The work tree's own git directory, shared by history, flows, and conflict readers.
-/// Remembered per path; a directory that disappeared is looked up again.
 pub(crate) fn absolute_git_dir(repo: &Path) -> Result<PathBuf, Error> {
-    if let Some(dir) = GIT_DIRS
-        .lock()
-        .ok()
-        .and_then(|dirs| dirs.get(repo).cloned())
-    {
-        if dir.is_dir() {
+    let dir = git_dir_of(repo).filter(|dir| dir.is_dir()).or_else(|| {
+        crate::open_repo(repo).ok().map(|opened| opened.current_dir().join(opened.git_dir()))
+    });
+    if let Some(dir) = dir {
+        return std::path::absolute(&dir).map_err(|source| Error::Read {
+            path: dir.display().to_string(),
+            source,
+        });
+    }
+    // Git searches upwards. A disappearing nested checkout must never borrow
+    // its parent's metadata, even temporarily.
+    let output = run(repo, &["rev-parse", "--show-prefix", "--absolute-git-dir"])?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines = text.lines();
+    if let (Some(""), Some(dir)) = (lines.next(), lines.next()) {
+        let dir = PathBuf::from(dir);
+        if dir.is_absolute() && dir.is_dir() {
             return Ok(dir);
         }
     }
-    let dir = match crate::open_repo(repo).ok().and_then(|opened| std::path::absolute(opened.git_dir()).ok()) {
-        Some(dir) => dir,
-        None => {
-            let output = run(repo, &["rev-parse", "--absolute-git-dir"])?;
-            let text = String::from_utf8_lossy(&output.stdout);
-            let text = text.trim();
-            if text.is_empty() {
-                return Err(Error::Git("could not find the git directory".into()));
-            }
-            PathBuf::from(text)
-        }
-    };
-    if let Ok(mut dirs) = GIT_DIRS.lock() {
-        dirs.insert(repo.to_path_buf(), dir.clone());
-    }
-    Ok(dir)
+    Err(Error::Missing { path: repo.display().to_string() })
 }
 
 fn parse_hidden_refs(text: &str) -> Vec<String> {
@@ -2603,6 +2598,7 @@ pub(crate) fn git_dir_of(dir: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot).ok()?;
     let line = text.lines().find(|line| !line.trim().is_empty())?;
     let rest = line.trim().strip_prefix("gitdir:")?.trim();
+    if rest.is_empty() { return None; }
     let path = PathBuf::from(rest);
     Some(if path.is_absolute() {
         path

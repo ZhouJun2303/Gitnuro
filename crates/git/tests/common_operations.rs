@@ -27,6 +27,27 @@ fn save(repo: &TempRepo, file: &str, body: &str) {
 }
 
 #[test]
+fn brief_facts_follow_the_worktree_bisect_log() {
+    let repo = repo();
+    save(&repo, "note.txt", "first\n");
+    save(&repo, "note.txt", "second\n");
+    let checkout = TempRepo::new();
+    repo.git(&["worktree", "add", "--detach", checkout.path.to_str().unwrap()]);
+    checkout.git(&["bisect", "start"]);
+    checkout.git(&["bisect", "bad", "HEAD"]);
+
+    let linked = awegit_git::repo_facts_brief(&checkout.path).unwrap();
+    assert!(linked.bisect_active);
+    assert!(linked.bisect_log.contains("git bisect bad"));
+    assert!(!awegit_git::repo_facts_brief(&repo.path).unwrap().bisect_active);
+
+    checkout.git(&["bisect", "reset"]);
+    let reset = awegit_git::repo_facts_brief(&checkout.path).unwrap();
+    assert!(!reset.bisect_active);
+    assert!(reset.bisect_log.is_empty());
+}
+
+#[test]
 fn unstage_before_first_commit_preserves_modified_files_and_other_selections() {
     let repo = repo();
     fs::create_dir(repo.path.join("新目录")).unwrap();

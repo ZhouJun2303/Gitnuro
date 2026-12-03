@@ -151,7 +151,14 @@ for (const theme of themes) {
           expect(radius).toBe(theme.name === "apple" ? 24 : theme.name === "light" ? 14 : 8);
         }
         if (item.tool) await expect(page.locator(".tool-tabs")).toHaveAttribute("data-tool-kind", item.tool);
-        if (item.typeMenu) await expectComposerTypeMenu(page);
+        if (item.typeMenu) {
+          await expectComposerTypeMenu(page);
+          await page.setViewportSize({ width: 960, height: 640 });
+          const summary = page.locator(".composer .summary-input");
+          await expect.poll(async () => (await summary.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(170);
+          await expect(page.locator(".composer .suggest-message")).toBeInViewport();
+          await expectComposerTypeMenu(page);
+        }
         if (item.history) await expectHistoryWeights(page, theme.name);
         if (item.remote) await expectRemoteSubject(page);
         if (item.merge) await expectMergeFrame(page, theme.name);

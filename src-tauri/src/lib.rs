@@ -1367,7 +1367,14 @@ fn program_exists(path: String) -> bool {
 }
 
 #[tauri::command]
-fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, path: Option<String>) -> Result<(), String> {
+async fn watch_repository(app: tauri::AppHandle, path: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RepoWatch>();
+        arm_repository_watch(app.clone(), &state, path)
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn arm_repository_watch(app: tauri::AppHandle, state: &RepoWatch, path: Option<String>) -> Result<(), String> {
     let repo = repo_from(path)?;
     let resume_repo = repo.clone();
     std::thread::spawn(move || flows::resume(&resume_repo));
@@ -1394,37 +1401,10 @@ fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, p
             }
         }
     }
-    let (sender, receiver) = mpsc::channel::<(u64, Vec<PathBuf>)>();
-    let event_repo = repo.clone();
-    let roots = WatchRoots::new(&repo);
-    let event_roots = roots.clone();
-    let mut watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
-        match result {
-            Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) => {
-                if event.need_rescan() || event.paths.iter().any(|path| watch_relevant(&event_roots, path)) {
-                    let revision = changes::changed(&event_repo);
-                    let _ = sender.send((revision, if event.need_rescan() { vec![event_repo.join(".git/HEAD")] } else { event.paths }));
-                }
-            }
-            Err(_) => {
-                let revision = changes::changed(&event_repo);
-                let _ = sender.send((revision, vec![event_repo.join(".git/HEAD")]));
-            }
-            _ => {}
-        }
-    })
-    .map_err(|error| error.to_string())?;
+    let (mut watcher, receiver, roots) = repository_watcher(&repo)?;
     let started = Instant::now();
     let mut watched = WatchSet::default();
-    watch_one(&mut watcher, &repo, RecursiveMode::NonRecursive, &mut watched)?;
-    if let Some(git) = &roots.git {
-        watch_git_metadata(&mut watcher, git, &mut watched);
-    }
-    if let Some(common) = &roots.common {
-        watch_git_metadata(&mut watcher, common, &mut watched);
-    }
-    watch_submodule_metadata(&mut watcher, &repo, &mut watched);
-    watch_tracked_directories(&mut watcher, &repo, &mut watched);
+    register_repository_watches(&mut watcher, &roots, &mut watched)?;
     perf::write(
         "INFO",
         "watch",
@@ -1443,12 +1423,52 @@ fn watch_repository(app: tauri::AppHandle, state: tauri::State<'_, RepoWatch>, p
         alive: Arc::new(AtomicBool::new(true)),
     });
     let thread_slot = Arc::clone(&shared);
-    let root = repo.clone();
     std::thread::Builder::new()
         .name("awegit-watch".into())
-        .spawn(move || settle_changes(&app, &root, roots, receiver, watched, thread_slot))
+        .spawn(move || {
+            settle_changes(&repo, roots, receiver, watched, thread_slot, |change| {
+                let _ = app.emit("repo-changed", change);
+            });
+        })
         .map_err(|error| error.to_string())?;
     slots.insert(key, shared);
+    Ok(())
+}
+
+fn repository_watcher(repo: &Path) -> Result<(RecommendedWatcher, Receiver<(u64, Event)>, WatchRoots), String> {
+    let (sender, receiver) = mpsc::channel();
+    let event_repo = repo.to_path_buf();
+    let roots = WatchRoots::new(repo);
+    let event_roots = roots.clone();
+    let watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
+        match result {
+            Ok(mut event) if !matches!(event.kind, notify::EventKind::Access(_)) => {
+                event.paths.retain(|path| watch_relevant(&event_roots, path, event.kind));
+                if event.need_rescan() || !event.paths.is_empty() {
+                    let revision = changes::changed(&event_repo);
+                    let _ = sender.send((revision, event));
+                }
+            }
+            Err(_) => {
+                let revision = changes::changed(&event_repo);
+                let _ = sender.send((revision, Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan)));
+            }
+            _ => {}
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    Ok((watcher, receiver, roots))
+}
+
+fn register_repository_watches(watcher: &mut RecommendedWatcher, roots: &WatchRoots, watched: &mut WatchSet) -> Result<(), String> {
+    for dir in [&roots.git, &roots.common].into_iter().flatten() {
+        watch_git_metadata(watcher, dir, watched);
+    }
+    if roots.git.as_ref() != Some(&roots.worktree) {
+        watch_worktree(watcher, &roots.worktree, watched)?;
+        watch_tracked_directories(watcher, &roots.worktree, watched);
+    }
+    watch_submodule_metadata(watcher, &roots.worktree, watched);
     Ok(())
 }
 
@@ -1458,7 +1478,7 @@ fn watch_tracked_directories(watcher: &mut RecommendedWatcher, repo: &Path, watc
         perf::write("WARN", "watch", "tracked directories capped at 4000");
     }
     for dir in tracked.paths {
-        if !dir.is_dir() { continue; }
+        if watched.covers(&dir) || !dir.is_dir() { continue; }
         if let Err(error) = watch_one(watcher, &dir, RecursiveMode::NonRecursive, watched) {
             perf::write("WARN", "watch", &error);
         }
@@ -1544,6 +1564,9 @@ fn normalize_watch_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
         PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text.as_ref()))
     }
     #[cfg(not(windows))]
@@ -1566,17 +1589,25 @@ fn watch_key(path: &Path) -> PathBuf {
 
 #[derive(Default)]
 struct WatchSet {
-    exact: HashSet<PathBuf>,
-    recursive: Vec<PathBuf>,
+    exact: HashMap<PathBuf, PathBuf>,
+    recursive: HashSet<PathBuf>,
 }
 
 impl WatchSet {
     fn covers(&self, path: &Path) -> bool {
         let key = watch_key(path);
-        if self.exact.contains(&key) {
-            return true;
-        }
-        self.recursive.iter().any(|root| key.starts_with(root))
+        self.exact.contains_key(&key) || key.ancestors().any(|dir| self.recursive.contains(dir))
+    }
+
+    fn remove_where(&mut self, watcher: &mut RecommendedWatcher, removed: impl Fn(&Path) -> bool) -> bool {
+        let before = self.exact.len();
+        self.exact.retain(|dir, path| {
+            if !removed(dir) { return true; }
+            let _ = watcher.unwatch(path);
+            self.recursive.remove(dir);
+            false
+        });
+        before != self.exact.len()
     }
 }
 
@@ -1648,29 +1679,24 @@ fn watch_modes(nodes: &[WatchNode], index: usize, out: &mut Vec<(PathBuf, bool)>
 
 fn watch_one(watcher: &mut RecommendedWatcher, path: &Path, mode: RecursiveMode, set: &mut WatchSet) -> Result<(), String> {
     let key = watch_key(path);
-    if !set.exact.insert(key.clone()) {
+    if set.exact.contains_key(&key) {
         return Ok(());
     }
-    if let Err(error) = watcher.watch(path, mode) {
-        set.exact.remove(&key);
-        return Err(format!("{}: {error}", path.display()));
-    }
+    watcher.watch(path, mode).map_err(|error| format!("{}: {error}", path.display()))?;
     if mode == RecursiveMode::Recursive {
-        set.recursive.push(key);
+        set.recursive.insert(key.clone());
     }
+    set.exact.insert(key, path.to_path_buf());
     Ok(())
 }
 
-#[allow(dead_code)]
 fn place_watches(watcher: &mut RecommendedWatcher, nodes: &[WatchNode], index: usize, set: &mut WatchSet) -> Result<(), String> {
-    let heavy = nodes[index].heavy;
-    let path = nodes[index].path.clone();
-    let children = nodes[index].children.clone();
-    if !heavy {
-        return watch_one(watcher, &path, RecursiveMode::Recursive, set);
+    let node = &nodes[index];
+    if !node.heavy {
+        return watch_one(watcher, &node.path, RecursiveMode::Recursive, set);
     }
-    watch_one(watcher, &path, RecursiveMode::NonRecursive, set)?;
-    for child in children {
+    watch_one(watcher, &node.path, RecursiveMode::NonRecursive, set)?;
+    for &child in &node.children {
         if let Err(error) = place_watches(watcher, nodes, child, set) {
             perf::write("WARN", "watch", &error);
         }
@@ -1678,15 +1704,8 @@ fn place_watches(watcher: &mut RecommendedWatcher, nodes: &[WatchNode], index: u
     Ok(())
 }
 
-#[allow(dead_code)]
 fn watch_worktree(watcher: &mut RecommendedWatcher, root: &Path, set: &mut WatchSet) -> Result<(), String> {
-    if !root.is_dir() {
-        return Ok(());
-    }
     let nodes = scan_worktree(root);
-    if nodes.is_empty() {
-        return Ok(());
-    }
     place_watches(watcher, &nodes, 0, set)
 }
 
@@ -1754,72 +1773,97 @@ fn directory_to_watch(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn attach_new_dirs(repo: &Path, git_dir: Option<&Path>, paths: &[PathBuf], set: &mut WatchSet, slot: &WatchSlot) {
-    let Ok(mut guard) = slot.watcher.lock() else { return };
-    let Some(watcher) = guard.as_mut() else { return };
+fn update_directory_watches(watcher: &mut RecommendedWatcher, roots: &WatchRoots, paths: &[PathBuf], replaced: &HashSet<PathBuf>, set: &mut WatchSet) -> bool {
+    let root = watch_key(&roots.worktree);
+    let bare = roots.git.as_ref() == Some(&roots.worktree);
+    let replaced: HashSet<_> = replaced.iter().map(|path| watch_key(path)).filter(|key| *key != root).collect();
+    let removed = !replaced.is_empty() && set.remove_where(watcher, |dir| dir.ancestors().any(|parent| replaced.contains(parent)));
+    if bare { return false; }
+    let mut rearm_tracked = false;
     for path in paths {
         let Some(dir) = directory_to_watch(path) else { continue };
-        if !dir.starts_with(repo) || git_dir.is_some_and(|git| dir.starts_with(git)) || set.covers(&dir) || skipped_path(&dir) {
+        let key = watch_key(&dir);
+        let Ok(relative) = key.strip_prefix(&root) else { continue };
+        if set.covers(&dir) || !dir.is_dir() {
             continue;
         }
-        if let Err(error) = watch_one(watcher, &dir, RecursiveMode::NonRecursive, set) {
+        if skipped_path(relative) {
+            rearm_tracked |= key == watch_key(path) && !relative.starts_with(".git");
+            continue;
+        }
+        if let Err(error) = watch_worktree(watcher, &dir, set) {
             perf::write("WARN", "watch", &error);
         }
     }
+    if rearm_tracked {
+        let before = set.exact.len();
+        watch_tracked_directories(watcher, &roots.worktree, set);
+        return removed || before != set.exact.len();
+    }
+    removed
+}
+
+fn add_watch_event(event: Event, paths: &mut HashSet<PathBuf>, replaced: &mut HashSet<PathBuf>) -> bool {
+    let rescan = event.need_rescan();
+    if matches!(event.kind, notify::EventKind::Remove(_) | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))) {
+        replaced.extend(event.paths.iter().cloned());
+    }
+    paths.extend(event.paths);
+    rescan
 }
 
 /// Waits for a quiet gap, then reports the batch once. Ends when the watcher is replaced.
 fn settle_changes(
-    app: &tauri::AppHandle,
     repo: &Path,
     roots: WatchRoots,
-    receiver: Receiver<(u64, Vec<PathBuf>)>,
+    receiver: Receiver<(u64, Event)>,
     mut watched: WatchSet,
     slot: Arc<WatchSlot>,
+    emit: impl Fn(RepoChange),
 ) {
-    'watch: while let Ok((mut revision, paths)) = receiver.recv() {
-        let mut unique: HashSet<PathBuf> = paths.into_iter().collect();
+    'watch: while let Ok((mut revision, event)) = receiver.recv() {
+        let mut unique = HashSet::new();
+        let mut replaced = HashSet::new();
         let started = Instant::now();
-        let mut overflow = false;
-        while started.elapsed() < WATCH_MAX_WAIT {
-            if unique.len() >= WATCH_BATCH {
-                overflow = true;
-                while let Ok((next, _)) = receiver.try_recv() { revision = revision.max(next); }
-                break;
-            }
-            match receiver.recv_timeout(WATCH_QUIET) {
-                Ok((next, more)) => { revision = revision.max(next); unique.extend(more); }
+        let mut rescan = add_watch_event(event, &mut unique, &mut replaced);
+        while !rescan && unique.len() < WATCH_BATCH && started.elapsed() < WATCH_MAX_WAIT {
+            match receiver.recv_timeout(WATCH_QUIET.min(WATCH_MAX_WAIT.saturating_sub(started.elapsed()))) {
+                Ok((next, event)) => {
+                    revision = revision.max(next);
+                    rescan = add_watch_event(event, &mut unique, &mut replaced);
+                }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => break 'watch,
             }
         }
+        let overflow = rescan || unique.len() >= WATCH_BATCH;
         let paths: Vec<_> = unique.into_iter().collect();
-        attach_new_dirs(repo, roots.git.as_deref(), &paths, &mut watched, &slot);
         let mut rearm_submodules = false;
-        let mut rearm_git = HashSet::new();
-        let mut rearm_tracked = overflow;
+        let mut rearm_git = false;
+        let mut rearm_tracked = false;
         for path in &paths {
             let Some(relative) = roots.relative(path) else { continue };
             rearm_submodules |= submodule_watch_needs_rearm(repo, &relative, path);
             match relative.as_str() {
-                ".git/worktrees" | ".git/info" => { rearm_git.insert(lexical_clean(path)); }
-                ".git/index" | ".git" => rearm_tracked = true,
+                ".git/refs" | ".git/logs" | ".git/worktrees" | ".git/info" => rearm_git = true,
+                ".git/index" => rearm_tracked = true,
+                ".git" => { rearm_git = true; rearm_tracked = true; }
                 _ => {}
             }
         }
-        if rearm_tracked || rearm_submodules || !rearm_git.is_empty() {
-            if let Ok(mut guard) = slot.watcher.lock() {
-                if let Some(watcher) = guard.as_mut() {
+        let mut directories_changed = false;
+        if let Ok(mut guard) = slot.watcher.lock() {
+            if let Some(watcher) = guard.as_mut() {
+                if rescan {
+                    watched.remove_where(watcher, |_| true);
+                    if let Err(error) = register_repository_watches(watcher, &roots, &mut watched) {
+                        perf::write("WARN", "watch", &error);
+                    }
+                } else {
+                    directories_changed = update_directory_watches(watcher, &roots, &paths, &replaced, &mut watched);
                     if rearm_tracked { watch_tracked_directories(watcher, repo, &mut watched); }
                     if rearm_submodules { watch_submodule_metadata(watcher, repo, &mut watched); }
-                    if !rearm_git.is_empty() || overflow {
-                        for directory in rearm_git {
-                            let key = watch_key(&directory);
-                            if watched.exact.remove(&key) {
-                                watched.recursive.retain(|path| path != &key);
-                                let _ = watcher.unwatch(&directory);
-                            }
-                        }
+                    if rearm_git {
                         for dir in [&roots.git, &roots.common].into_iter().flatten() {
                             watch_git_metadata(watcher, dir, &mut watched);
                         }
@@ -1831,22 +1875,21 @@ fn settle_changes(
             // The dropped events may have included refs; a full refresh is the safe answer.
             let recoveries = WATCH_RECOVERIES.fetch_add(1, Ordering::Relaxed) + 1;
             perf::write("INFO", "watch", &format!("repo-changed refs=true paths=overflow recoveries={recoveries}"));
-            let _ = app.emit(
-                "repo-changed",
-                RepoChange {
-                    refs: true,
-                    path: repo.display().to_string(),
-                    revision,
-                    paths: None,
-                },
-            );
+            flows::reconcile(repo);
+            emit(RepoChange { refs: true, path: repo.display().to_string(), revision, paths: None });
             continue;
         }
-        let Some(mut change) = classify_changes(repo, &roots, &paths) else { continue };
+        let change = classify_changes(repo, &roots, &paths);
+        let mut change = match change {
+            Some(mut change) if directories_changed => { change.paths = None; change }
+            Some(change) => change,
+            None if directories_changed => RepoChange { refs: false, path: repo.display().to_string(), revision, paths: None },
+            None => continue,
+        };
         change.revision = revision;
         flows::reconcile(repo);
         perf::write("INFO", "watch", &format!("repo-changed refs={} paths={}", change.refs, paths.len()));
-        let _ = app.emit("repo-changed", change);
+        emit(change);
     }
     slot.alive.store(false, Ordering::Release);
 }
@@ -1928,8 +1971,8 @@ struct WatchRoots {
 
 impl WatchRoots {
     fn new(repo: &Path) -> Self {
-        let worktree = lexical_clean(repo);
-        let git = git_metadata_dir(repo);
+        let worktree = lexical_clean(&std::path::absolute(repo).unwrap_or_else(|_| repo.to_path_buf()));
+        let git = git_metadata_dir(&worktree);
         let common = git.as_ref().map(|path| lexical_clean(&common_metadata_dir(path)))
             .filter(|path| Some(path) != git.as_ref());
         Self { worktree, git, common }
@@ -1937,16 +1980,24 @@ impl WatchRoots {
 
     fn relative(&self, path: &Path) -> Option<String> {
         let path = lexical_clean(path);
-        if self.git.as_ref() != Some(&self.worktree) {
-            if let Ok(relative) = path.strip_prefix(&self.worktree) {
-                return Some(relative.to_string_lossy().replace('\\', "/"));
-            }
+        if let Some(relative) = [&self.git, &self.common].into_iter().flatten()
+            .find_map(|root| relative_watch_path(&path, root)) {
+            return Some(if relative.is_empty() { ".git".into() } else { format!(".git/{relative}") });
         }
-        let relative = [&self.git, &self.common].into_iter().flatten()
-            .find_map(|root| path.strip_prefix(root).ok())?;
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        Some(if relative.is_empty() { ".git".into() } else { format!(".git/{relative}") })
+        relative_watch_path(&path, &self.worktree)
     }
+}
+
+fn relative_watch_path(path: &Path, root: &Path) -> Option<String> {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Some(relative.to_string_lossy().replace('\\', "/"));
+    }
+    #[cfg(windows)]
+    if watch_key(path).starts_with(watch_key(root)) {
+        let relative: PathBuf = path.components().skip(root.components().count()).collect();
+        return Some(relative.to_string_lossy().replace('\\', "/"));
+    }
+    None
 }
 
 fn common_metadata_dir(git: &Path) -> PathBuf {
@@ -1955,14 +2006,20 @@ fn common_metadata_dir(git: &Path) -> PathBuf {
         .unwrap_or_else(|| git.to_path_buf())
 }
 
-fn watch_relevant(roots: &WatchRoots, path: &Path) -> bool {
+fn watch_relevant(roots: &WatchRoots, path: &Path, kind: notify::EventKind) -> bool {
     let Some(relative) = roots.relative(path) else { return false };
+    if relative == ".git"
+        && matches!(kind, notify::EventKind::Modify(kind) if !matches!(kind, notify::event::ModifyKind::Name(_)))
+        && path.is_dir()
+    {
+        return false;
+    }
     if let Some(inner) = relative.strip_prefix(".git/") {
         if inner.ends_with(".lock") { return false; }
         return match inner.split('/').next().unwrap_or("") {
             "objects" | "lfs" | "FETCH_HEAD" | "COMMIT_EDITMSG" | "awegit-flow" | "fsmonitor--daemon" => false,
             "modules" => module_metadata_relevant(inner),
-            "logs" => inner == "logs/refs/stash",
+            "logs" => matches!(inner, "logs" | "logs/refs/stash"),
             "info" => matches!(inner, "info" | "info/exclude" | "info/attributes"),
             "worktrees" => {
                 let mut segments = inner.split('/').skip(2);
@@ -2934,7 +2991,7 @@ fn facts_stamp(repo: &Path) -> String {
     }
     stamp.push('|');
     stamp.push_str(&file_mark(&git.join("index")));
-    for relative in ["config", "info/exclude", "info/attributes", "objects/info/alternates"] {
+    for relative in ["BISECT_LOG", "config", "info/exclude", "info/attributes", "objects/info/alternates"] {
         stamp.push('|');
         stamp.push_str(&file_mark(&git.join(relative)));
     }
@@ -3940,7 +3997,7 @@ mod watch_plan_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn watch_relevant(repo: &Path, path: &Path) -> bool {
-        super::watch_relevant(&WatchRoots::new(repo), path)
+        super::watch_relevant(&WatchRoots::new(repo), path, notify::EventKind::Any)
     }
 
     fn classify_changes(repo: &Path, paths: &[PathBuf]) -> Option<RepoChange> {
@@ -4098,6 +4155,187 @@ mod watch_plan_tests {
     }
 
     #[test]
+    fn repository_watcher_reports_nested_changes_and_replaced_directories() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("awegit-watch-events-{nanos}"));
+        fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        exercise_repository_watcher(&root, "untracked");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "large watcher benchmark; set AWEGIT_PERF_MANIFEST"]
+    fn seeded_repository_watch_timings() {
+        let manifest = std::env::var_os("AWEGIT_PERF_MANIFEST").expect("manifest required");
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+        let root = PathBuf::from(value["workspace"].as_str().unwrap()).canonicalize().unwrap();
+        let lab = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(".lab/performance").canonicalize().unwrap();
+        assert!(root.starts_with(lab));
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        exercise_repository_watcher(&root, &format!("watch-probe-{nanos}"));
+    }
+
+    fn exercise_repository_watcher(root: &Path, name: &str) {
+        use std::time::Instant;
+
+        let tree = root.join(name);
+        let deep = tree.join("middle/leaf");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("existing.txt"), "before\n").unwrap();
+
+        let watcher = TestWatcher::new(root);
+        fs::write(tree.join("watch-ready"), "ready\n").unwrap();
+        watcher.wait_for("initial notification", |_| true);
+
+        let started = Instant::now();
+        fs::write(deep.join("existing.txt"), "after\n").unwrap();
+        let edited = watcher.wait_for_path(&format!("{name}/middle/leaf/existing.txt"));
+        let edit_ms = started.elapsed().as_millis();
+        fs::write(tree.join("middle/new.txt"), "new\n").unwrap();
+        assert!(watcher.wait_for_path(&format!("{name}/middle/new.txt")) > edited);
+
+        fs::remove_dir_all(&tree).unwrap();
+        watcher.wait_for("removed directory", |change| !change.refs && change.paths.is_none());
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("recreated.txt"), "new\n").unwrap();
+        watcher.wait_for_path(name);
+        fs::write(deep.join("recreated.txt"), "changed\n").unwrap();
+        watcher.wait_for_path(&format!("{name}/middle/leaf/recreated.txt"));
+
+        println!("Watch registration {} ms, file edit to notification {edit_ms} ms", watcher.armed_ms);
+        drop(watcher);
+        fs::remove_dir_all(tree).unwrap();
+    }
+
+    struct TestWatcher {
+        receiver: super::Receiver<RepoChange>,
+        slot: std::sync::Arc<super::WatchSlot>,
+        worker: Option<std::thread::JoinHandle<()>>,
+        armed_ms: u128,
+    }
+
+    impl TestWatcher {
+        fn new(root: &Path) -> Self {
+            let started = super::Instant::now();
+            let (mut watcher, events, roots) = super::repository_watcher(root).unwrap();
+            let mut watched = super::WatchSet::default();
+            super::register_repository_watches(&mut watcher, &roots, &mut watched).unwrap();
+            let armed_ms = started.elapsed().as_millis();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let slot = std::sync::Arc::new(super::WatchSlot {
+                watcher: std::sync::Mutex::new(Some(watcher)),
+                alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            });
+            let worker = {
+                let root = root.to_path_buf();
+                let slot = slot.clone();
+                std::thread::spawn(move || {
+                    super::settle_changes(&root, roots, events, watched, slot, |change| {
+                        let _ = sender.send(change);
+                    });
+                })
+            };
+            Self { receiver, slot, worker: Some(worker), armed_ms }
+        }
+
+        fn wait_for(&self, expected: &str, matches: impl Fn(&RepoChange) -> bool) -> u64 {
+            let deadline = super::Instant::now() + super::Duration::from_secs(5);
+            let mut last = None;
+            loop {
+                let change = self.receiver.recv_timeout(deadline.saturating_duration_since(super::Instant::now()))
+                    .unwrap_or_else(|error| panic!("no notification for {expected}: {error}, last change {last:?}"));
+                if matches(&change) { return change.revision; }
+                last = Some((change.revision, change.paths));
+            }
+        }
+
+        fn wait_for_path(&self, path: &str) -> u64 {
+            self.wait_for(path, |change| change.paths.as_ref().is_some_and(|paths| paths.iter().any(|item| item == path)))
+        }
+    }
+
+    impl Drop for TestWatcher {
+        fn drop(&mut self) {
+            self.slot.watcher.lock().unwrap().take();
+            let _ = self.worker.take().unwrap().join();
+        }
+    }
+
+    #[test]
+    fn watcher_reattaches_tracked_paths_below_a_recreated_build_directory() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+            .join(".lab/watch-tests").join(format!("build-{nanos}"));
+        let dir = root.join("build/nested");
+        fs::create_dir_all(&dir).unwrap();
+        let tracked = dir.join("tracked.txt");
+        fs::write(&tracked, "before\n").unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git").current_dir(&root).args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", root.join("global-config"))
+                .output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        // A gitignore file normally accompanies a build directory.
+        fs::write(root.join(".gitignore"), "build/\n").unwrap();
+        git(&["add", "-f", "build/nested/tracked.txt"]);
+        assert!(awegit_git::tracked_directories(&root, 10).paths.contains(&dir));
+
+        let watcher = TestWatcher::new(&root);
+        fs::write(root.join("watch-ready"), "ready\n").unwrap();
+        watcher.wait_for("initial notification", |change| !change.refs);
+        fs::write(&tracked, "first edit\n").unwrap();
+        watcher.wait_for_path("build/nested/tracked.txt");
+        fs::remove_dir_all(root.join("build")).unwrap();
+        watcher.wait_for("removed build directory", |change| !change.refs && change.paths.is_none());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&tracked, "recreated\n").unwrap();
+        watcher.wait_for("recreated build directory", |change| !change.refs && change.paths.is_none());
+        fs::write(&tracked, "second edit\n").unwrap();
+        watcher.wait_for_path("build/nested/tracked.txt");
+        drop(watcher);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn watcher_reports_shared_refs_to_linked_and_bare_repositories() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("awegit-watch-linked-{nanos}"));
+        let bare = root.join("bare.git");
+        let linked = root.join("linked");
+        let git = bare.join("worktrees/linked");
+        fs::create_dir_all(bare.join("refs/heads")).unwrap();
+        fs::create_dir_all(bare.join("objects")).unwrap();
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::create_dir_all(&git).unwrap();
+        fs::write(git.join("commondir"), "../..\n").unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/topic\n").unwrap();
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+
+        let bare_watch = TestWatcher::new(&bare);
+        let linked_watch = TestWatcher::new(&linked);
+        fs::write(bare.join("refs/heads/main"), "1111111111111111111111111111111111111111\n").unwrap();
+        let is_refs = |change: &RepoChange| change.refs && change.paths.is_none();
+        let bare_refs = bare_watch.wait_for("bare refs", is_refs);
+        let linked_refs = linked_watch.wait_for("shared refs", is_refs);
+        fs::remove_dir_all(bare.join("refs")).unwrap();
+        assert!(bare_watch.wait_for("removed bare refs", is_refs) > bare_refs);
+        assert!(linked_watch.wait_for("removed shared refs", is_refs) > linked_refs);
+        fs::create_dir_all(bare.join("refs/heads")).unwrap();
+        let bare_recreated = bare_watch.wait_for("recreated bare refs", is_refs);
+        let linked_recreated = linked_watch.wait_for("recreated shared refs", is_refs);
+        fs::write(bare.join("refs/heads/main"), "2222222222222222222222222222222222222222\n").unwrap();
+        assert!(bare_watch.wait_for("bare ref after recreation", is_refs) > bare_recreated);
+        assert!(linked_watch.wait_for("shared ref after recreation", is_refs) > linked_recreated);
+        drop((bare_watch, linked_watch));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn idle_gates_reap_only_when_the_map_is_large() {
         assert!(!super::idle_for_reap(16 * 60, 1, 24));
         assert!(super::idle_for_reap(15 * 60, 1, 25));
@@ -4147,6 +4385,11 @@ mod watch_plan_tests {
         super::facts_cache().lock().unwrap().insert(key.clone(), super::CachedFacts { stamp: stamp.clone(), full: false, facts });
         let full = super::repo_facts(Some(path.clone()), Some(true)).unwrap();
         assert_ne!(full.bisect_log, marker, "a brief snapshot must not answer a full request");
+
+        fs::write(git.join("BISECT_LOG"), b"git bisect start\n").unwrap();
+        assert_ne!(super::facts_stamp(&repo), stamp);
+        fs::remove_file(git.join("BISECT_LOG")).unwrap();
+        assert_eq!(super::facts_stamp(&repo), stamp);
 
         fs::write(git.join("index"), b"v1-changed").unwrap();
         assert_ne!(super::facts_stamp(&repo), stamp);

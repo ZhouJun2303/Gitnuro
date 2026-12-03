@@ -1,5 +1,22 @@
 mod common;
 
+#[test]
+fn metadata_lookup_never_uses_the_parent_of_a_missing_nested_repository() {
+    let parent = common::TempRepo::new();
+    parent.git(&["init", "-b", "main"]);
+    let child = parent.path.join("child");
+    std::fs::create_dir(&child).unwrap();
+
+    assert!(awegit_git::flow::git_dir(&child).is_err());
+
+    parent.git(&["init", "-b", "main", "child"]);
+    let git = awegit_git::flow::git_dir(&child).unwrap();
+    assert_eq!(git.canonicalize().unwrap(), child.join(".git").canonicalize().unwrap());
+    awegit_git::write_sign_off(&child, true, "").unwrap();
+    assert!(git.join("awegit").is_file());
+    assert!(!parent.path.join(".git/awegit").exists());
+}
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;

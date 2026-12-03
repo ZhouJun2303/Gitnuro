@@ -242,7 +242,7 @@ type DiffFlight = { key: string; promise: Promise<void> };
 /** One in-flight read per shell. Joining the same key must not bump diffToken. */
 const diffFlights = new WeakMap<ShellState, DiffFlight>();
 
-export async function loadDiff(shell: ShellState, loadLarge = false) {
+export async function loadDiff(shell: ShellState, loadLarge = false, watchRevision?: number) {
     // A standalone merge window owns the conflict reads for its workbench.
     // Letting a status refresh start a normal diff here cancels conflict_view
     // or conflict_sides through the shared read scheduler and leaves the
@@ -273,7 +273,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
     const load = loadLarge || shell.largeLoaded.has(loadKey);
     const unified = shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3);
     const showPreview = shell.settings.showConflictPreview === true;
-    const flightKey = `${loadKey}\0${load ? "large" : "text"}\0${unified}\0${shell.settings.ignoreSpace ? "ignore-space" : "keep-space"}\0${shell.statusGen}\0${showPreview ? "preview" : "cards"}`;
+    const flightKey = `${loadKey}\0${load ? "large" : "text"}\0${unified}\0${shell.settings.ignoreSpace ? "ignore-space" : "keep-space"}\0${shell.statusGen}\0${showPreview ? "preview" : "cards"}\0${watchRevision ?? ""}`;
     const existing = diffFlights.get(shell);
     if (existing?.key === flightKey) {
       await existing.promise;
@@ -284,13 +284,15 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
     const rows = stagedSide ? shell.snapshot?.staged : shell.snapshot?.unstaged;
     const conflicted = rows?.some((item) => item.path === file && item.kind === "conflict") ?? false;
     const flight: DiffFlight = { key: flightKey, promise: Promise.resolve() };
+    // A new file event must bypass requests started before that event.
+    const freshness = watchRevision === undefined ? {} : { __watchRevision: watchRevision };
     let retryAfterCancellation = false;
     const promise = shell.withWork(shell.tr("chrome.readingFile"), async () => {
     try {
       if (conflicted) {
-        const view = await invoke<ConflictView>("conflict_view", { path, file });
+        const view = await invoke<ConflictView>("conflict_view", { path, file, ...freshness });
         const preview = showPreview
-          ? await invoke<ConflictSides>("conflict_sides", { path, file }).catch(() => null)
+          ? await invoke<ConflictSides>("conflict_sides", { path, file, ...freshness }).catch(() => null)
           : null;
         if (token === shell.diffToken && shell.viewing(path) && shell.selectedPath === file) {
           shell.conflictView = view;
@@ -312,6 +314,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
         unified,
         ignoreSpace: shell.settings.ignoreSpace,
         load,
+        ...freshness,
       });
       if (token === shell.diffToken && shell.viewing(path)) {
         if (!shell.same(shell.diff, value)) shell.diff = value;
@@ -327,8 +330,8 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
             const read = (bytes: number | null | undefined, old: boolean) => {
               if (bytes == null || bytes > 8_000_000) return Promise.resolve(null);
               return (old && stagedSide
-                ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file })
-                : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide }))
+                ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file, ...freshness })
+                : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide, ...freshness }))
                 .catch(() => null);
             };
             const [older, preview] = await Promise.all([read(value.oldBytes, true), read(value.newBytes, false)]);
@@ -364,7 +367,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
       if (retryAfterCancellation) {
         queueMicrotask(() => {
           if (token !== shell.diffToken || !shell.viewing(path) || shell.selectedPath !== file || shell.section !== "changes") return;
-          void shell.loadDiff(loadLarge);
+          void shell.loadDiff(loadLarge, watchRevision);
         });
       }
     });

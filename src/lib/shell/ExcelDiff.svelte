@@ -464,7 +464,7 @@
       <p class="excel-error-detail">{error}</p>
       <button class="excel-retry" type="button" onclick={() => (retry += 1)}>{shell.tr("chrome.excelRetry")}</button>
       {#if oldBytes != null || newBytes != null}
-        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} compact /></div>
+        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} /></div>
       {/if}
     </div>
   {:else if loading && !data}

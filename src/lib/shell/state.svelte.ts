@@ -2822,10 +2822,17 @@ export class ShellState {
   });
 
 
-  shownUnstaged = $derived(this.unstaged.filter((file) => this.matchesQuery(file.path, this.fileQuery) && (!this.conflictsOnly || file.letter === "C")));
+  shownUnstaged = $derived(this.filterStatusRows(this.unstaged));
 
 
-  shownStaged = $derived(this.staged.filter((file) => this.matchesQuery(file.path, this.fileQuery) && (!this.conflictsOnly || file.letter === "C")));
+  shownStaged = $derived(this.filterStatusRows(this.staged));
+
+  filterStatusRows(files: Row[]) {
+    const needle = this.fileQuery.trim().toLowerCase();
+    const conflictsOnly = this.conflictsOnly;
+    if (!needle && !conflictsOnly) return files;
+    return files.filter((file) => (!conflictsOnly || file.letter === "C") && (!needle || file.path.toLowerCase().includes(needle)));
+  }
 
 
   pickedUnstagedDirs = $derived(fullyPickedDirs(this.shownUnstaged, this.picked));
@@ -3858,7 +3865,7 @@ export class ShellState {
 
 
 
-  applySnapshot(value: StatusSnapshot) {
+  applySnapshot(value: StatusSnapshot, verifyDelay?: number) {
     const revision = value.revision ?? 0;
     const partialUpdate = !!value.statusPaths;
     const previousSelection = this.selectedPath;
@@ -3866,7 +3873,7 @@ export class ShellState {
     const previous = this.snapshot?.path === value.path ? this.snapshot : null;
     if (this.viewing(value.path) && value.revision != null && revision < Math.max(this.statusRevision, this.statusObservedRevision)) {
       // A late delta can cover an unrelated path; reconcile without rolling the list backward.
-      this.scheduleStageRefresh();
+      this.scheduleStageRefresh(verifyDelay);
       return;
     }
     if (value.statusPaths) {
@@ -3884,7 +3891,7 @@ export class ShellState {
         staged: mergeStatusFiles(this.snapshot.staged, value.staged, scopes, touched),
         unstaged: mergeStatusFiles(this.snapshot.unstaged, value.unstaged, scopes, touched),
       };
-      this.scheduleStageRefresh();
+      this.scheduleStageRefresh(verifyDelay);
     } else if (this.stageRefreshTimer != null) {
       clearTimeout(this.stageRefreshTimer);
       this.stageRefreshTimer = null;
@@ -3969,8 +3976,8 @@ export class ShellState {
 
 
 
-  async loadDiff(loadLarge = false) {
-    return loadDiff(this, loadLarge);
+  async loadDiff(loadLarge = false, watchRevision?: number) {
+    return loadDiff(this, loadLarge, watchRevision);
   }
 
   /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
@@ -4057,7 +4064,7 @@ export class ShellState {
   stageRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Coalesce full validation after a burst of path-limited stage responses. */
-  scheduleStageRefresh() {
+  scheduleStageRefresh(delay = 250) {
     if (this.stageRefreshTimer !== null) clearTimeout(this.stageRefreshTimer);
     const path = this.repoPath(), gen = this.openGen;
     this.stageRefreshTimer = setTimeout(() => {
@@ -4065,7 +4072,7 @@ export class ShellState {
       if (gen !== this.openGen || !this.viewing(path)) return;
       this.queueWatch("status", 0);
       this.replayWatch();
-    }, 250);
+    }, delay);
   }
 
   queueWatch(scope: "status" | "full", revision: number, paths: string[] | null = null) {
@@ -4080,13 +4087,37 @@ export class ShellState {
   }
 
   replayWatch() {
-    if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath())) || !this.watchQueued) return;
+    if (!this.watchQueued || this.refreshing || (this.busy && !this.onlyDiffReads())
+      || this.backgroundFetch.has(this.jobKey(this.repoPath()))) return;
     const scope = this.watchQueued, revision = this.watchRevision;
     const paths = this.watchPaths;
     this.watchQueued = null;
     this.watchRevision = 0;
     this.watchPaths = null;
     if (!this.watchCovered(scope, revision)) void this.refresh(scope, true, paths);
+  }
+
+  onRepositoryChange(change: { refs?: boolean; path?: string; revision?: number; paths?: string[] | null } | null) {
+    const { path, refs, revision = 0, paths } = change ?? {};
+    const scope = refs === false ? "status" : "full";
+    const current = !path || this.viewing(path);
+    if (current && this.watchCovered(scope, revision)) return;
+    if (path) this.noteRepoWatch(path, scope, revision, paths);
+    if (!current) return;
+
+    const writing = this.writing || this.repoStagePending || (this.busy && !this.onlyDiffReads())
+      || this.backgroundFetch.has(this.jobKey(this.repoPath()));
+    if (writing || this.refreshing) {
+      this.queueWatch(scope, revision, paths);
+      // The open diff can read alongside a worktree scan without waiting for the index turn.
+      const selected = this.selectedPath;
+      if (!writing && scope === "status" && this.selectedSide === "unstaged" && selected
+        && paths?.some((file) => file === selected || selected.startsWith(file + "/"))) {
+        void this.loadDiff(false, revision);
+      }
+      return;
+    }
+    void this.refresh(scope, true, paths);
   }
 
 
@@ -4133,7 +4164,8 @@ export class ShellState {
         value = await invoke<StatusSnapshot>("workspace_status", { path });
       }
       if (stillCurrent()) {
-        this.applySnapshot(value);
+        // Let successive watcher batches update their paths before verifying the whole list.
+        this.applySnapshot(value, files ? 1_000 : undefined);
         if (scope === "full") this.scheduleAuxiliary(["refs", "history", "flow"]);
         if (!value.statusPaths || selected !== this.selectedPath || affectsSelection()) void this.loadDiff();
       }
@@ -9279,13 +9311,22 @@ export class ShellState {
     this.goBack();
     };
     const onShortcut = this.onShortcut.bind(this);
+    let focusStatusTimer = 0;
     const onWindowFocus = () => {
       if (this.inApp() && !document.hidden) {
         this.checkUpdateForCurrentDay();
         this.requestAutomaticFetch("focus");
         if (this.standalone === "commits") this.requestHistoryScope();
         if (!this.standalone && this.mode === "live" && this.snapshot && !this.refreshing) {
-          void this.refresh("status", true);
+          const gen = this.openGen, statusGen = this.statusGen;
+          window.clearTimeout(focusStatusTimer);
+          // Give the watcher time to deliver file paths before scanning the whole worktree.
+          focusStatusTimer = window.setTimeout(() => {
+            if (gen === this.openGen && statusGen === this.statusGen && !document.hidden && !this.refreshing
+              && this.stageRefreshTimer === null) {
+              void this.refresh("status", true);
+            }
+          }, 650);
         }
       }
     };
@@ -9338,6 +9379,7 @@ export class ShellState {
     window.clearTimeout(historyTimer);
     window.removeEventListener("keydown", onShortcut);
     window.removeEventListener("focus", onWindowFocus);
+    window.clearTimeout(focusStatusTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("mousedown", onMouseNav);
     window.removeEventListener("mousedown", onRememberPointer, true);
@@ -9407,23 +9449,7 @@ export class ShellState {
     }
     }
     try {
-    unlisten = await listen<{ refs?: boolean; path?: string; revision?: number; paths?: string[] | null } | null>("repo-changed", (event) => {
-      const path = event.payload?.path;
-      const scope = event.payload?.refs === false ? "status" : "full";
-      const revision = event.payload?.revision ?? 0;
-      if (path && !this.viewing(path)) {
-        this.noteRepoWatch(path, scope, revision, event.payload?.paths);
-        return;
-      }
-      if (this.watchCovered(scope, revision)) return;
-      if (path) this.noteRepoWatch(path, scope, revision, event.payload?.paths);
-      if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath()))) {
-        // A write ignores refreshes for its whole duration; replay the newest event when it ends.
-        this.queueWatch(scope, revision, event.payload?.paths);
-        return;
-      }
-      void this.refresh(scope, true, event.payload?.paths);
-    });
+    unlisten = await listen<Parameters<ShellState["onRepositoryChange"]>[0]>("repo-changed", (event) => this.onRepositoryChange(event.payload));
     unprogress = await listen<{ path: string; percent: number }>("git-progress", (event) => {
     const percent = event.payload?.percent;
     const path = event.payload?.path;

@@ -1029,13 +1029,10 @@ if (only.length > 0) {
 
 console.log("seeding", lab);
 mkdirSync(lab, { recursive: true });
-// A running AweGit or lab keeps its debug log open on Windows. Wiping the log
-// folder then fails and aborts the whole seed, so leave logs and test scratch
-// alone; every fixture directory is rebuilt below.
-for (const name of readdirSync(lab)) {
-  if (name === "logs" || name === "submodule-tests") continue;
-  wipe(join(lab, name));
-}
+// The other generated repositories reset themselves in their seed functions.
+// Keep performance datasets, audit results, and logs across a fixture reset.
+for (const path of [repos, remote, remotePush, subBare]) wipe(path);
+for (const name of ["settings.json", "settings.json.bak", "secrets", "status-cache"]) wipe(join(lab, name));
 mkdirSync(repos, { recursive: true });
 mkdirSync(shelf, { recursive: true });
 writeFileSync(join(lab, "gitconfig"), "");

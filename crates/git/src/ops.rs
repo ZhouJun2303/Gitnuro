@@ -3778,7 +3778,13 @@ pub fn repo_facts(repo: &Path) -> Result<RepoFacts, Error> {
 
 /// Bisect state, the commit template, and the `HEAD` message. The lists and statistics stay empty.
 pub fn repo_facts_brief(repo: &Path) -> Result<RepoFacts, Error> {
-    let bisect_log = text_of(repo, &["bisect", "log"]);
+    let bisect_log = if crate::flow::git_dir(repo)
+        .is_ok_and(|dir| matches!(dir.join("BISECT_LOG").try_exists(), Ok(false)))
+    {
+        String::new()
+    } else {
+        text_of(repo, &["bisect", "log"])
+    };
     Ok(RepoFacts {
         ignored: Vec::new(),
         bisect_active: bisect_log.contains("git bisect"),
