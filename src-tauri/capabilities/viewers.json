@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "viewers",
-  "description": "Read-mostly capability for blame, history, blob, and detached commit windows",
-  "windows": ["blame", "history", "blob", "commits", "commit"],
+  "description": "Read-mostly capability for blame, history, blob, detached commit, and cumulative diff windows",
+  "windows": ["blame", "history", "blob", "commits", "commit", "baseline"],
   "permissions": [
     "core:default",
     {
@@ -69,6 +69,10 @@
     "allow-conflict-view",
     "allow-compare-files",
     "allow-compare-file",
+    "allow-commit-on-branch",
+    "allow-baseline-files",
+    "allow-baseline-file",
+    "allow-baseline-file-history",
     "allow-set-repo-author",
     "allow-revision-preview",
     "allow-blob-view",

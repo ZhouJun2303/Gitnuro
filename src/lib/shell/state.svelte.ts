@@ -112,10 +112,10 @@ const ERROR_ENTRY_ID = -1_000_000;
 
 const GRAPH_INITIAL_ROWS = 256;
 
-function standaloneView(): "" | "history" | "blob" | "merge" | "commits" | "commit" {
+function standaloneView(): "" | "history" | "blob" | "merge" | "commits" | "commit" | "baseline" {
   if (typeof window === "undefined") return "";
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "history" || view === "blob" || view === "merge" || view === "commits" || view === "commit" ? view : "";
+  return view === "history" || view === "blob" || view === "merge" || view === "commits" || view === "commit" || view === "baseline" ? view : "";
 }
 
 type HistoryActionRequest = {
@@ -1007,7 +1007,7 @@ export class ShellState {
   launchFiles = $state<string[]>([]);
 
 
-  standalone = $state<"" | "history" | "blob" | "merge" | "commits" | "commit">(standaloneView());
+  standalone = $state<"" | "history" | "blob" | "merge" | "commits" | "commit" | "baseline">(standaloneView());
 
 
   blobFile = $state("");
@@ -1695,7 +1695,7 @@ export class ShellState {
 
   /** Open a pane in its own window, or dock the window that is already open. */
   async toggleDetachedPane(pane?: DetachedPaneId) {
-    if (this.standalone === "commits" || this.standalone === "commit") {
+    if (this.standalone === "commits" || this.standalone === "commit" || this.standalone === "baseline") {
       await this.closeStandaloneWindow();
       return;
     }
@@ -1755,18 +1755,6 @@ export class ShellState {
   }
 
 
-  /** The detail pane lives in another window, so the cumulative diff has to go there. */
-  async showBaselineInDetachedPane(id: string) {
-    const repo = this.repoPath();
-    if (this.standalone || this.detachedPane !== "detail" || !repo || !this.inApp() || !id) return;
-    try {
-      await invoke("open_window", { view: "commit", repo, rev: this.selectedCommit ?? id, base: id });
-    } catch (error) {
-      this.actionError = this.message(error);
-    }
-  }
-
-
   /** Close the window this shell runs in, telling the main window to dock the pane. */
   async closeStandaloneWindow() {
     if (!this.inApp()) return;
@@ -1786,7 +1774,7 @@ export class ShellState {
 
   /** Apply a selection made in the other window without loading the detail twice. */
   async applyCommitFocus(repo: string, id: string) {
-    if (!id || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
+    if (!id || this.standalone === "baseline" || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
     if (!this.standalone && !this.detachedPane) return;
     if (this.standalone === "commits") {
       this.highlightCommit(id);
@@ -3427,6 +3415,14 @@ export class ShellState {
       } else if (nav.rev) {
         await this.applyCommitFocus(nav.repo, nav.rev);
       }
+      return;
+    }
+    if (nav.view === "baseline") {
+      if (label && label !== "baseline") return;
+      this.standalone = "baseline";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.base) await this.openBaseline({ id: nav.base });
       return;
     }
     if (nav.view === "merge") {
@@ -6526,6 +6522,28 @@ export class ShellState {
 
 
   openBaseline(commit: BaselineCommit) {
+    if (this.standalone) return openBaselineView(this, commit);
+    return this.openBaselineWindow(commit);
+  }
+
+  /** The cumulative diff lives in its own window, so the detail pane keeps its tabs. */
+  async openBaselineWindow(commit: BaselineCommit) {
+    const repo = this.repoPath();
+    if (this.mode !== "live" || !repo) return;
+    const ok = await invoke<boolean>("commit_on_branch", { path: repo, id: commit.id }).catch(() => false);
+    if (!ok) {
+      this.actionError = this.tr("chrome.baselineOffBranch");
+      return;
+    }
+    try {
+      await invoke("open_window", { view: "baseline", repo, rev: commit.id, base: commit.id });
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
+  }
+
+  /** Load the cumulative diff into this window; the lab scenes open it in place. */
+  loadBaseline(commit: BaselineCommit) {
     return openBaselineView(this, commit);
   }
 
@@ -9088,6 +9106,10 @@ export class ShellState {
       parts.push(this.tr(this.baseline ? "chrome.baselineTitle" : "chrome.commit"));
       if (this.selectedCommit) parts.push(this.selectedCommit.slice(0, 7));
     }
+    if (this.standalone === "baseline") {
+      parts.push(this.tr("chrome.baselineTitle"));
+      if (this.baseline) parts.push(this.baseline.shortId);
+    }
     if (this.settings.workspaceShowTitle && this.currentWorkspace) parts.push(this.workspaceName(this.currentWorkspace));
     if (this.snapshot?.path) parts.push(this.folderName(this.snapshot.path));
     parts.push("AweGit");
@@ -9421,6 +9443,10 @@ export class ShellState {
       await this.loadBlobPane();
     }
     if (queryView === "merge" && queryFile) await this.openTextMerge(queryFile);
+    if (queryView === "baseline" && queryBase) {
+      this.section = "history";
+      await this.openBaseline({ id: queryBase });
+    }
     if (queryView === "commits" || queryView === "commit") {
       this.section = "history";
       if (queryView === "commit" && queryBase) await this.openBaseline({ id: queryBase });

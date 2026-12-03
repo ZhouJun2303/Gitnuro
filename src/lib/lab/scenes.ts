@@ -131,6 +131,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "history-baseline", group: "主界面", title: "累计差异 · 基线到工作区", repo: "full", ready: ".baseline-bar" }),
   scene({ id: "history-baseline-filter", group: "主界面", title: "累计差异 · 文件筛选", repo: "full", ready: ".baseline-filter-menu" }),
   scene({ id: "history-baseline-details", group: "主界面", title: "累计差异 · 后续提交详情", repo: "full", ready: ".baseline-history" }),
+  scene({ id: "history-baseline-window", group: "主界面", title: "独立窗口 · 累计差异", repo: "full", ready: ".baseline-bar", href: "/?scene=history-baseline-window&view=baseline" }),
   scene({ id: "history-baseline-menu", group: "叠层", title: "提交菜单 · 后续累计差异", repo: "full", ready: '[data-layer="menu"]' }),
   scene({ id: "history-baseline-line-menu", group: "叠层", title: "累计差异 · 行右键菜单", repo: "full", ready: '[data-layer="menu"]' }),
   scene({ id: "pane-max-sidebar", group: "主界面", title: "区域最大化 · 侧栏", repo: "full", ready: ".sidebar .pane-max.on" }),

@@ -60,6 +60,16 @@ fn worktree_status_reads_are_only_allowed_in_local_workspace_windows() {
 }
 
 #[test]
+fn cumulative_diff_window_can_read_the_baseline() {
+    let mut context = context();
+    let acl = context.runtime_authority_mut();
+    for command in ["commit_on_branch", "baseline_files", "baseline_file", "baseline_file_history"] {
+        assert!(acl.resolve_access(command, "baseline", "baseline", &Origin::Local).is_some(), "{command} in baseline");
+    }
+    assert!(acl.resolve_access("cancel_task", "baseline", "baseline", &Origin::Local).is_none());
+}
+
+#[test]
 fn viewer_reads_do_not_grant_task_cancellation_or_lock_removal() {
     let mut context = context();
     let acl = context.runtime_authority_mut();

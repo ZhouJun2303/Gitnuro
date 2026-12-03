@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 累计差异改为独立窗口：从提交右键打开时不再占用提交详情面板，主窗口保留「提交 / 变更 / 文件树」页签，两个面板可同时存在。独立窗口有自己的大小和位置记忆（`baseline-window.json`），标题栏和 `←`、`Ctrl+D` 都会关闭窗口；同时补齐该窗口所需的只读命令权限。实现见本条所在提交 `feat: 累计差异改为独立窗口`。回归见 `e2e/pane-layout.spec.ts` 的 `the cumulative diff opens in its own window and leaves the detail tabs`、`the cumulative diff window keeps its own bar and no detail tabs`，`cumulative_diff_window_can_read_the_baseline`，以及三套主题的 `theme panel baseline window`。
+
 - [x] 累计差异从主窗口在独立窗口打开时保留基线视图：新窗口带上基线提交并直接进入累计差异，不再回落到普通提交详情；独立窗口已存在时也会切过去。累计差异面板新增文件筛选：可剔除 `.fakeignore` 中的文件，按文件后缀多选过滤，筛选按仓库记在本机，支持一键清除。实现见本条所在提交 `feat: 累计差异支持独立窗口与文件筛选`。回归见 `e2e/pane-layout.spec.ts` 的 `floating the detail from the cumulative diff keeps the baseline`、`the cumulative diff filters by extension, remembers and clears it`、`the cumulative diff can drop fakeignored files`，`baseline_can_hide_fakeignored_files`，以及三套主题的 `theme panel baseline filter`。
 
 - [x] 提交列表独立成窗口后，点击侧栏的分支筛选、「仅勾选分支」、清除筛选、文件历史或工作树历史，列表窗口仍停留在原来的历史。现在主窗口把这些筛选即时同步到提交列表窗口，并按新范围重新读取。实现见本条所在提交 `fix: 同步独立提交列表的分支筛选`。回归见 `e2e/branch-filter-memory.spec.ts` 的 `the detached commit list receives every branch filter change`。

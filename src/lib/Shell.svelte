@@ -990,7 +990,7 @@
     <BlobPane />
   {:else if shell.standalone === "commits"}
     <HistoryView />
-  {:else if shell.standalone === "commit"}
+  {:else if shell.standalone === "commit" || shell.standalone === "baseline"}
     <CommitDetail />
   {:else}
   <Chrome />

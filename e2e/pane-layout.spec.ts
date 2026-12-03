@@ -92,17 +92,31 @@ test("the commit list and detail open in their own windows and dock back", async
   await expect(page.locator(".detail-tabs .pane-float")).toHaveAttribute("aria-pressed", "false");
 });
 
-test("floating the detail from the cumulative diff keeps the baseline", async ({ page }) => {
-  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+test("the cumulative diff opens in its own window and leaves the detail tabs", async ({ page }) => {
+  await openLabScene(page, "history", ".commit-row", { locale: "zh" });
   const opened = page.waitForResponse((response) => {
     if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
     const body = response.request().postDataJSON();
-    return body.cmd === "open_window" && body.args?.view === "commit" && !!body.args?.base;
+    return body.cmd === "open_window" && body.args?.view === "baseline" && !!body.args?.base;
   });
-  await page.locator(".detail-tabs .pane-float").click();
+  await page.locator(".history .commit-row").nth(1).click({ button: "right" });
+  await page.locator('[data-layer="menu"]').getByText("查看后续累计差异").click();
   const body = (await opened).request().postDataJSON();
   expect(body.args.base).toMatch(/^[0-9a-f]{40}$/);
   expect(body.args.rev).toBe(body.args.base);
+  await expect(page.locator('.detail-tabs [data-tab="commit"]')).toBeVisible();
+  await expect(page.locator(".baseline-bar")).toHaveCount(0);
+});
+
+test("the cumulative diff window keeps its own bar and no detail tabs", async ({ page }) => {
+  await openLabScene(page, "history-baseline-window", ".baseline-bar", { locale: "zh" });
+  await expect(page.locator(".detail.standalone")).toHaveCount(1);
+  await expect(page.locator(".detail-tabs [role=\"tab\"]")).toHaveCount(0);
+  await expect(page.locator(".baseline-filter")).toBeVisible();
+  await expect(page.locator(".detail-tabs .pane-float")).toHaveCount(0);
+  await expect(page.locator(".detail-tabs .pane-max")).toHaveCount(0);
+  await expect(page.locator(".detail-tree")).toBeVisible();
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible();
 });
 
 test("the cumulative diff filters by extension, remembers and clears it", async ({ page }) => {

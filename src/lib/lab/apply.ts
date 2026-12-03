@@ -252,7 +252,7 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "history-baseline" || id === "history-baseline-details") {
     await showHistory(shell);
     const base = shell.commitsLive[1] ?? shell.commitsLive[0];
-    if (base) await shell.openBaseline(base);
+    if (base) await shell.loadBaseline(base);
     if (id === "history-baseline-details") {
       const file = shell.commitFiles.find((item) => item.path)?.path;
       if (file) await shell.openBaselineFileHistory(file);
@@ -262,8 +262,14 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "history-baseline-filter") {
     await showHistory(shell);
     const base = shell.commitsLive[1] ?? shell.commitsLive[0];
-    if (base) await shell.openBaseline(base);
+    if (base) await shell.loadBaseline(base);
     shell.baselineFilterOpen = true;
+    return;
+  }
+  if (id === "history-baseline-window") {
+    await showHistory(shell);
+    const base = shell.commitsLive[1] ?? shell.commitsLive[0];
+    if (base) await shell.loadBaseline(base);
     return;
   }
   if (id === "history-baseline-menu") {
@@ -277,7 +283,7 @@ async function fillSurface(shell: ShellState, id: string) {
     shell.settings = { ...shell.settings, editorTools: cursor ? [{ ...cursor, extensions: [], fallback: true }] : editorFixtures() };
     await showHistory(shell);
     const base = shell.commitsLive[1] ?? shell.commitsLive[0];
-    if (base) await shell.openBaseline(base);
+    if (base) await shell.loadBaseline(base);
     const changedLine = (list: DiffLine[]) => list.findIndex((line) => line.kind === "add" || line.kind === "delete");
     const paths = shell.commitFiles.map((item) => item.path);
     let file: string | null = null;

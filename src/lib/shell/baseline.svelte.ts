@@ -113,6 +113,10 @@ export function closeBaseline(shell: ShellState) {
 }
 
 export function exitBaseline(shell: ShellState) {
+  if (shell.standalone === "baseline" && shell.inApp()) {
+    void shell.closeStandaloneWindow();
+    return;
+  }
   const id = shell.baseline?.id;
   closeBaseline(shell);
   if (id) void shell.selectCommit(id);
@@ -164,7 +168,6 @@ export async function openBaseline(shell: ShellState, commit: BaselineCommit) {
   };
   shell.blameLines = null;
   shell.section = "history";
-  void shell.showBaselineInDetachedPane(commit.id);
   const token = ++shell.baselineToken;
   const gen = shell.patchGen;
   const current = () => token === shell.baselineToken && gen === shell.patchGen && openGen === shell.openGen && shell.viewing(path);

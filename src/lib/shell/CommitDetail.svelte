@@ -112,7 +112,7 @@
 
 <svelte:window onpointerdown={onFilterPointer} onkeydown={onFilterKey} />
 
-<section class="detail" class:maximized={shell.maximizedPane === "detail"} class:standalone={shell.standalone === "commit"} style:height={shell.maximizedPane === "detail" || shell.detachedPane === "history" || shell.standalone === "commit" ? undefined : `${shell.historyDetailHeight}px`}>
+<section class="detail" class:maximized={shell.maximizedPane === "detail"} class:standalone={shell.standalone === "commit" || shell.standalone === "baseline"} style:height={shell.maximizedPane === "detail" || shell.detachedPane === "history" || shell.standalone === "commit" || shell.standalone === "baseline" ? undefined : `${shell.historyDetailHeight}px`}>
           <div class="detail-tabs" class:baseline-bar={!!shell.baseline} role={shell.baseline ? "presentation" : "tablist"}>
             {#if shell.baseline}
               <button class="baseline-exit" type="button" title={shell.tr("chrome.baselineExit")} onclick={() => shell.exitBaseline()}>← {shell.tr("chrome.baselineTitle")}</button>
@@ -165,7 +165,7 @@
                 </button>
               {/if}
               {#if !shell.standalone}<PaneMaxButton pane="detail" />{/if}
-              <PaneFloatButton pane="detail" />
+              {#if shell.standalone !== "baseline"}<PaneFloatButton pane="detail" />{/if}
             </div>
           </div>
           {#if shell.selectedCommit || shell.commitDetail}
@@ -202,7 +202,7 @@
                   {#if (shell.commitDetail?.parents.length ?? 0) > 0}
                     <div class="fork-row"><span class="k">{shell.tr("chrome.parents")}</span>
                       {#each shell.commitDetail?.parents ?? [] as parent (parent)}
-                        <button class="sha-link parent" type="button" onclick={() => { if (shell.mode === "live") void shell.selectCommit(parent); else shell.selectSample(parent); }}>{parent.slice(0, 7)}</button>
+                        <button class="sha-link parent" type="button" onclick={() => { if (shell.standalone === "baseline") return; if (shell.mode === "live") void shell.selectCommit(parent); else shell.selectSample(parent); }}>{parent.slice(0, 7)}</button>
                       {/each}
                     </div>
                   {/if}
