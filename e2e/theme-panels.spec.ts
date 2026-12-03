@@ -27,6 +27,8 @@ type PanelPage = {
 const pages: PanelPage[] = [
   { name: "welcome", scene: "welcome", panels: [".welcome-view", ".welcome-titles", ".welcome-actions"] },
   { name: "changes", scene: "changes", sidebar: true, typeMenu: true, panels: [".chrome", ".chrome-tabs", ".sidebar", ".changes-column", ".unstaged-pane", ".staged-pane", ".composer"] },
+  { name: "changes combined", scene: "changes-combined", panels: [".changes-column", ".file-list button.side"] },
+  { name: "changes ignored", scene: "ignored", panels: [".unstaged-pane .file-list .side.quiet", ".staged-pane"] },
   { name: "diff text", scene: "diff-text", panels: ["section.diff", ".diff-body"] },
   { name: "diff image", scene: "diff-image", panels: [".image-stage"] },
   { name: "diff binary", scene: "diff-binary", panels: [".binary-diff"] },

@@ -4,11 +4,11 @@
   import "./DiffPane.css";
   import { invoke } from "../perf";
   import { sampleConflictText, sampleImages } from "../sample";
-  import { onVirtualScroll, type SplitRow } from "../view";
-  import WrappedRows from "../WrappedRows.svelte";
+  import { onVirtualScroll } from "../view";
   import type { MergePiece, MergePick, Row, Side } from "./types";
   import { applyConflictChoice, clearPixel, loadBlameRange, mergeToolLabel, mergeToolMissing, openConflictTool } from "./diff.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffRows from "./DiffRows.svelte";
   import DiffToolbar from "./DiffToolbar.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
@@ -193,7 +193,6 @@
   const litRange = $derived(hunkList.find((range) => range.index === litHunk) ?? null);
   const litStart = $derived(litRange?.start ?? -1);
   const litEnd = $derived(litRange == null ? -1 : litRange.end - 1);
-  const litOn = (at: number | null) => at != null && at >= litStart && at <= litEnd;
   const hoveredRange = $derived(hoveredHunk == null ? null : hunkList.find((range) => range.index === hoveredHunk) ?? null);
   const hoveredSelected = $derived(
     hoveredRange
@@ -717,45 +716,29 @@
               </div>
             {:else if shell.diff.lines.length === 0}
               <p class="diff-empty">{shell.tr("chrome.noChanges")}</p>
-            {:else if shell.settings.diffStyle === "split"}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-body split pick-{shell.splitPick}" class:virtual={!shell.settings.diffWordWrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} use:splitScroller={shell.splitColumns}>
-                {#if shell.settings.diffWordWrap}
-                  <WrappedRows items={shell.splitRows} rowHeight={shell.splitRowHeight} split bind:this={wrapped}>
-                    {#snippet children(row, index)}{@render liveSplitRow(row, index)}{/snippet}
-                  </WrappedRows>
-                {:else}
-                {#if shell.splitWindow.beforePx > 0}<div class="split-gap" style:height="{shell.splitWindow.beforePx}px"></div>{/if}
-                {#each shell.splitWindow.rows as row, offset (shell.splitWindow.start + offset)}
-                  {@render liveSplitRow(row, shell.splitWindow.start + offset)}
-                {/each}
-                {#if shell.splitWindow.afterPx > 0}<div class="split-gap" style:height="{shell.splitWindow.afterPx}px"></div>{/if}
-                {/if}
-                {#if shell.diff.truncated}<span class="meta split-meta">{shell.tr("chrome.truncated")}</span>{/if}
-                {@render splitBar()}
-              </div>
-              {@render hunkActions()}
-              </div>
             {:else}
+              {@const file = shell.selectedPath ?? ""}
+              {@const wrap = shell.settings.diffWordWrap}
+              {#snippet truncation()}
+                {#if shell.diff?.truncated}
+                  <span class="meta" class:split-meta={shell.settings.diffStyle === "split"}>{shell.tr("chrome.truncated")}</span>
+                {/if}
+              {/snippet}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
-              <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll}>
-                {#if shell.settings.diffWordWrap}
-                  <WrappedRows items={shell.diffLines} rowHeight={shell.diffRowHeight} bind:this={wrapped}>
-                    {#snippet children(line, at)}{@render liveUnifiedRow(line, at)}{/snippet}
-                  </WrappedRows>
+                {#if shell.settings.diffStyle === "split"}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div class="diff-body split pick-{shell.splitPick}" class:virtual={!wrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} use:splitScroller={shell.splitColumns}>
+                    <DiffRows source="worktree" {file} layout={{ style: "split", rows: shell.splitRows, window: wrap ? undefined : shell.splitWindow }}
+                      hunkStart={litStart} hunkEnd={litEnd} bind:wrapped footer={truncation} />
+                  </div>
                 {:else}
-                <div class="commit-window" style:height="{shell.diffWindow.height}px">
-                  {#each shell.diffWindow.rows as line, index (`d${shell.diffWindow.start + index}`)}
-                    {@render liveUnifiedRow(line, shell.diffWindow.start + index)}
-                  {/each}
-                </div>
+                  <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll}>
+                    <DiffRows source="worktree" {file} layout={{ style: "unified", rows: shell.diffLines, window: wrap ? undefined : shell.diffWindow }}
+                      hunkStart={litStart} hunkEnd={litEnd} bind:wrapped footer={truncation} />
+                  </div>
                 {/if}
-                {#if shell.diff.truncated}<span class="meta">{shell.tr("chrome.truncated")}</span>{/if}
-              </div>
-              {@render hunkActions()}
+                {@render hunkActions()}
               </div>
             {/if}
           {:else if shell.section === "changes" && shell.selectedPath && shell.selectedDiff.length > 0}
@@ -765,17 +748,7 @@
             <DiffToolbar />
             {#if shell.settings.diffStyle === "split"}
               <div class="diff-body split pick-{shell.splitPick}" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} role="presentation" onmousedown={shell.pickSplitSide.bind(shell)} use:splitScroller={shell.splitColumnsOf(shell.sampleSplit)}>
-                {#each shell.sampleSplit as row, index (index)}
-                  {#if row.meta}
-                    <div class="split-meta" data-line={row.lineIndex}>{row.left}</div>
-                  {:else}
-                    <div class="split-row">
-                      {@render splitCell(row, "left", shell.selectedPath ?? "", `sl${index}`)}
-                      {@render splitCell(row, "right", shell.selectedPath ?? "", `sr${index}`)}
-                    </div>
-                  {/if}
-                {/each}
-                {@render splitBar()}
+                <DiffRows source="sample" file={shell.selectedPath} layout={{ style: "split", rows: shell.sampleSplit }} />
               </div>
             {:else}
               <pre class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined}>{#each shell.selectedDiff as line, index (index)}<span class:add={line.startsWith("+") && !line.startsWith("+++")} class:del={line.startsWith("-") && !line.startsWith("---")} class:hunk={line.startsWith("@@")}>{line + "\n"}</span>{/each}</pre>
@@ -786,54 +759,6 @@
             <p class="diff-empty">{shell.tr("chrome.selectFile")}</p>
           {/if}
         </section>
-{#snippet liveSplitRow(row: SplitRow, index: number)}
-  {@const leftAt = shell.splitLineAt(row, "left")}
-  {@const rightAt = shell.splitLineAt(row, "right")}
-  {@const rowLit = litOn(leftAt) || litOn(rightAt)}
-  {#if row.meta}
-    <div class="split-meta" class:hunk-hover={rowLit} class:hunk-top={rowLit && (leftAt === litStart || rightAt === litStart)} class:hunk-bottom={rowLit && (leftAt === litEnd || rightAt === litEnd)} data-line={row.lineIndex}>{row.left}</div>
-  {:else}
-    <div class="split-row" class:hunk-hover={rowLit} class:hunk-top={rowLit && (leftAt === litStart || rightAt === litStart)} class:hunk-bottom={rowLit && (leftAt === litEnd || rightAt === litEnd)}>
-      {@render splitCell(row, "left", shell.selectedPath ?? "", `l${index}`, leftAt)}
-      {@render splitCell(row, "right", shell.selectedPath ?? "", `r${index}`, rightAt)}
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet liveUnifiedRow(line: DiffLine, at: number)}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} class:picked={shell.diffPicked.has(at)} class:hunk-hover={litOn(at)} class:hunk-top={at === litStart} class:hunk-bottom={at === litEnd} data-line={at} style:top="{at * shell.diffRowHeight}px" onclick={(event) => shell.clickDiffLine(at, event)} oncontextmenu={(event) => shell.openMenu(event, shell.diffLineMenu(at))}>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="gutter" onmousedown={(event) => shell.dragDiffLine(at, event)}>{shell.shownDiffLines[at]?.oldNo ?? ""}</span>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="gutter" onmousedown={(event) => shell.dragDiffLine(at, event)}>{shell.shownDiffLines[at]?.newNo ?? ""}</span>
-    <span class="diff-line-text">{#each shell.paint(line.text, shell.selectedPath ?? "") as token, tokenIndex (`d${at}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span>
-  </span>
-{/snippet}
-
-{#snippet splitCell(row: SplitRow, side: "left" | "right", file: string, key: string, lineIndex: number | null = null)}
-    {@const kind = side === "left" ? row.leftKind : row.rightKind}
-    {@const mark = side === "left" ? "delete" : "add"}
-    {@const text = side === "left" ? row.left : row.right}
-    {@const other = side === "left" ? row.right : row.left}
-    {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
-    {@const picked = lineIndex != null && shell.diffPicked.has(lineIndex)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
-  {/snippet}
-
-{#snippet splitBar(actions = false)}
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="left"><div></div></div>
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="right"><div></div></div>
-    {#if actions}<span class="split-bar-pad"></span>{/if}
-  {/snippet}
-
 {#snippet hunkActions()}
   {#if hoveredRange && shell.mode === "live"}
     <div class="diff-hunk-actions" style:top="{hunkActionTop}px">

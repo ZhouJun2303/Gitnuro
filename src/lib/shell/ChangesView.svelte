@@ -9,6 +9,8 @@
   import type { Row, SearchKey, Side } from "./types";
   import type { CommitType } from "./commitMessage";
 
+  type StatusPane = Side | "combined";
+
   const shell = getShell();
   const suggestStyle = $derived(shell.tr(shell.settings.aiPromptStyle === "long" ? "chrome.promptLong" : "chrome.promptShort"));
   const suggestHint = $derived(shell.aiPending ? shell.tr("chrome.suggestGenerating")
@@ -197,46 +199,16 @@
 <svelte:window onpointerdown={onWindowPointer} onkeydown={onWindowKey} />
 
 <section class="changes-column" style:width="{shell.changesWidth}px">
-        {#if shell.fileLayout === "combined"}
-          <div class="status-pane unstaged-pane flex-fill">{@render combinedPane()}</div>
-        {:else if !shell.settings.swapPanes}
-          <div class="status-pane unstaged-pane" style:height="{shell.unstagedHeight}px">
-            {@render unstagedPane()}
-          </div>
-
-          <SplitHandle
-            direction="horizontal"
-            bind:size={shell.unstagedHeight}
-            min={100}
-            max={650}
-            defaultSize={280}
-            label={shell.tr("chrome.resizeStage")}
-            onchange={shell.handleLayoutChange.bind(shell)}
-          />
-
-          <div class="status-pane staged-pane flex-fill">
-            {@render stagedPane()}
-          </div>
-        {:else}
-          <div class="status-pane staged-pane" style:height="{shell.unstagedHeight}px">
-            {@render stagedPane()}
-          </div>
-
-          <SplitHandle
-            direction="horizontal"
-            bind:size={shell.unstagedHeight}
-            min={100}
-            max={650}
-            defaultSize={280}
-            label={shell.tr("chrome.resizeStage")}
-            onchange={shell.handleLayoutChange.bind(shell)}
-          />
-
-          <div class="status-pane unstaged-pane flex-fill">
-            {@render unstagedPane()}
-          </div>
-        {/if}
-      </section>
+  {#if shell.fileLayout === "combined"}
+    {@render statusPane("combined", true)}
+  {:else}
+    {#key shell.settings.swapPanes}
+      {@render statusPane(shell.settings.swapPanes ? "staged" : "unstaged", false)}
+      <SplitHandle direction="horizontal" bind:size={shell.unstagedHeight} min={100} max={650} defaultSize={280} label={shell.tr("chrome.resizeStage")} onchange={shell.handleLayoutChange.bind(shell)} />
+      {@render statusPane(shell.settings.swapPanes ? "unstaged" : "staged", true)}
+    {/key}
+  {/if}
+</section>
 
       <SplitHandle
         direction="vertical"
@@ -348,205 +320,200 @@
       </div>
     {/snippet}
 
-{#snippet combinedPane()}
-      <div class="pane-head">
-        {#if shell.searchOpen.file}
-          {@render fileFilter()}
-        {:else}
-          <div class="pane-label">
-            <span class="pane-title">{shell.tr("chrome.combined")}</span>
-          </div>
-        {/if}
-        <div class="pane-tools">
+{#snippet statusPane(pane: StatusPane, fill: boolean)}
+  {@const staged = pane === "staged"}
+  {@const ignored = pane === "unstaged" && shell.showIgnored}
+  <div class="status-pane {staged ? 'staged-pane' : 'unstaged-pane'}" class:flex-fill={fill} style:height={fill ? undefined : shell.unstagedHeight + "px"}>
+    <div class="pane-head" class:staged-head={staged}>
+      {#if !staged && shell.searchOpen.file}
+        {@render fileFilter()}
+      {:else}
+        <div class="pane-label">
+          <span class="pane-title">{shell.tr(ignored ? "chrome.ignored" : `chrome.${pane}`)}</span>
+          {#if staged}
+            <span class="count">{shell.staged.length}</span>
+            {@render stagedSize()}
+          {:else if pane === "unstaged"}
+            <span class="count">{shell.mode === "loading" ? "…" : shell.mode === "error" ? "—" : ignored ? (shell.facts?.ignored.length ?? 0) : shell.shownUnstaged.length}</span>
+          {/if}
+        </div>
+      {/if}
+      <div class="pane-tools">
+        {#if !staged}
           {@render searchToggle("file", shell.tr("chrome.filterFiles"))}
           {@render fileViewButton()}
-        </div>
+        {/if}
+        {#if pane !== "combined" && !ignored}
+          <button class="pane-chip" class:pane-go={!staged} type="button"
+            disabled={shell.stageDisabled || (staged ? shell.staged : shell.unstaged).length === 0}
+            onclick={() => shell.runChange(staged ? "unstage_all" : "stage_all")}
+          >{shell.tr(staged ? "chrome.unstageAll" : "chrome.stageAll")}</button>
+        {/if}
       </div>
-      {@render pickedActions("combined", shell.pickedIn(shell.shownUnstaged), shell.pickedIn(shell.shownStaged))}
-      <div class="file-list" role="group" onscroll={onCombinedScroll} bind:clientHeight={shell.combinedHeight} use:syncVirtualScroll={{ ...combinedScrollSync, contentKey: shell.combinedRows }} oncontextmenu={openViewMenu}>
-        <div class="commit-window" style:height="{shell.combinedRows.length * shell.rowFile}px">
-          {#each shell.combinedWindow.rows as entry, index (entry.key)}
-            <div class="virtual-row" style:top="{(shell.combinedWindow.start + index) * shell.rowFile}px">
-              <button
-                class="side"
-                aria-busy={shell.pendingStage(entry.file.path) !== undefined || shell.pathPending(entry.file.path)}
-                type="button"
-                class:selected={shell.selectedPath === entry.file.path && shell.selectedSide === entry.side}
-                class:picked={pickedPaths.has(entry.file.path) && !(shell.selectedPath === entry.file.path && shell.selectedSide === entry.side)}
-                onclick={(event) => shell.selectFile(entry.file.path, entry.side, event)}
-                ondblclick={(event) => flipFile(event, entry.file.path, entry.side)}
-              >
-                {#if entry.file.letter === "C"}{@render conflictMark()}{/if}
-                <span class="meta">{shell.tr(entry.side === "staged" ? "chrome.staged" : "chrome.unstaged")}</span>
-                <span class="name">{entry.file.path}</span>
-                {@render pendingMark(entry.file.path)}
-              </button>
+      {#if staged && sizeTipOpen && shell.stagedSizeWarning}
+        {@render stagedSizeTip(shell.stagedSizeWarning)}
+      {/if}
+    </div>
+    {@render pickedActions(pane, staged ? [] : shell.pickedIn(shell.shownUnstaged), pane === "unstaged" ? [] : shell.pickedIn(shell.shownStaged))}
+    {#if pane === "combined"}
+      {@render combinedList()}
+    {:else}
+      {@render sideList(pane, ignored)}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet stagedSize()}
+  {#if shell.stagedSizeReport}
+    <span class="commit-size" class:over={!!shell.stagedSizeWarning} title={shell.tr("chrome.commitSize")}>{formatBytes(shell.stagedSizeReport.totalBytes, shell.activeLocale)}</span>
+  {:else if shell.staged.length > 0 && !shell.stagedSizeFailed}
+    <span class="commit-size pending" aria-hidden="true">…</span>
+  {/if}
+  {#if shell.stagedSizeWarning}
+    <button
+      class="size-warn"
+      type="button"
+      aria-label={shell.tr("chrome.commitSizeWarning")}
+      aria-controls="staged-size-tip"
+      aria-expanded={sizeTipOpen}
+      title={shell.tr("chrome.commitSizeWarning")}
+      onclick={() => (sizeTipOpen = !sizeTipOpen)}
+    >!</button>
+  {/if}
+{/snippet}
+
+{#snippet stagedSizeTip(warning: NonNullable<typeof shell.stagedSizeWarning>)}
+  <div class="size-tip" id="staged-size-tip" role="tooltip" bind:this={sizeTip}>
+    {#if warning.overTotal}
+      <p class="size-tip-line">{shell.tr("chrome.commitSizeTotalOver", { size: formatBytes(warning.report.totalBytes, shell.activeLocale), limit: formatBytes(warning.limits.totalBytes, shell.activeLocale) })}</p>
+    {/if}
+    {#if warning.files.length > 0}
+      <p class="size-tip-line">{shell.tr("chrome.commitSizeFileOver", { count: String(warning.files.length) })}</p>
+      <ul class="size-tip-files">
+        {#each warning.files.slice(0, 6) as file (file.path)}
+          <li><span class="size-tip-path" title={file.path}>{file.path}</span><span class="size-tip-bytes">{formatBytes(file.bytes, shell.activeLocale)}</span></li>
+        {/each}
+      </ul>
+      {#if warning.files.length > 6}
+        <p class="size-tip-line">{shell.tr("chrome.commitSizeMore", { count: String(warning.files.length - 6) })}</p>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet sideList(side: Side, ignored: boolean)}
+  {@const staged = side === "staged"}
+  {@const files = staged ? shell.staged : shell.unstaged}
+  {@const shown = staged ? shell.shownStaged : shell.shownUnstaged}
+  {@const tree = staged ? shell.stagedTree : shell.unstagedTree}
+  {@const noFiles = files.length === 0 ? shell.tr(staged ? "chrome.noStaged" : "chrome.noUnstaged") : shell.tr("chrome.noMatch")}
+  {#if staged && shown.length === 0}
+    <p class="empty" oncontextmenu={openViewMenu}>{noFiles}</p>
+  {:else}
+    <div class="file-list" class:staged-list={staged} role="group" onscroll={staged ? onStagedScroll : onFileScroll}
+      use:syncVirtualScroll={{ ...(staged ? stagedScrollSync : fileScrollSync), contentKey: ignored ? shell.facts?.ignored : tree }}
+      oncontextmenu={openViewMenu}
+    >
+      {#if ignored}
+        {@const count = shell.facts?.ignored.length ?? 0}
+        {#if count === 0}
+          <p class="empty">{shell.tr("chrome.noIgnored")}</p>
+        {:else}
+          <div class="commit-window" style:height="{count * shell.fileStride}px">
+            {#each shell.ignoredWindow.rows as path, index (path)}
+              <div class="virtual-row side quiet" style:top="{(shell.ignoredWindow.start + index) * shell.fileStride}px"><span class="name">{path}</span></div>
+            {/each}
+          </div>
+        {/if}
+      {:else if !staged && shell.mode === "loading"}
+        <p class="empty">{shell.tr("chrome.readingStatus")}</p>
+      {:else if !staged && shell.mode === "error"}
+        <p class="empty">{shell.loadError}</p>
+      {:else if shown.length === 0}
+        <p class="empty">{noFiles}</p>
+      {:else}
+        {@const window = staged ? shell.stagedWindow : shell.fileWindow}
+        <div class="commit-window" style:height="{tree.length * shell.fileStride}px">
+          {#each window.rows as entry, index (entry.key)}
+            <div class="virtual-row" style:top="{(window.start + index) * shell.fileStride}px">
+              {#if entry.kind === "dir"}
+                {@render dirRow(entry.path, side, entry.depth)}
+              {:else if entry.file}
+                {@render fileRow(entry.file, side, entry.depth)}
+              {/if}
             </div>
           {/each}
         </div>
-      </div>
-    {/snippet}
-
-{#snippet stagedPane()}
-      {@const stagedPicked = shell.pickedIn(shell.shownStaged)}
-      <div class="pane-head staged-head">
-        <div class="pane-label">
-          <span class="pane-title">{shell.tr("chrome.staged")}</span>
-          <span class="count">{shell.staged.length}</span>
-          {#if shell.stagedSizeReport}
-            <span class="commit-size" class:over={!!shell.stagedSizeWarning} title={shell.tr("chrome.commitSize")}>{formatBytes(shell.stagedSizeReport.totalBytes, shell.activeLocale)}</span>
-          {:else if shell.staged.length > 0 && !shell.stagedSizeFailed}
-            <span class="commit-size pending" aria-hidden="true">…</span>
-          {/if}
-          {#if shell.stagedSizeWarning}
-            <button
-              class="size-warn"
-              type="button"
-              aria-label={shell.tr("chrome.commitSizeWarning")}
-              aria-controls="staged-size-tip"
-              aria-expanded={sizeTipOpen}
-              title={shell.tr("chrome.commitSizeWarning")}
-              onclick={() => (sizeTipOpen = !sizeTipOpen)}
-            >!</button>
-          {/if}
-        </div>
-        <div class="pane-tools">
-          <button class="pane-chip" type="button" disabled={shell.stageDisabled || shell.staged.length === 0} onclick={() => shell.runChange("unstage_all")}>{shell.tr("chrome.unstageAll")}</button>
-        </div>
-        {#if sizeTipOpen && shell.stagedSizeWarning}
-          {@const warning = shell.stagedSizeWarning}
-          <div class="size-tip" id="staged-size-tip" role="tooltip" bind:this={sizeTip}>
-            {#if warning.overTotal}
-              <p class="size-tip-line">{shell.tr("chrome.commitSizeTotalOver", { size: formatBytes(warning.report.totalBytes, shell.activeLocale), limit: formatBytes(warning.limits.totalBytes, shell.activeLocale) })}</p>
-            {/if}
-            {#if warning.files.length > 0}
-              <p class="size-tip-line">{shell.tr("chrome.commitSizeFileOver", { count: String(warning.files.length) })}</p>
-              <ul class="size-tip-files">
-                {#each warning.files.slice(0, 6) as file (file.path)}
-                  <li><span class="size-tip-path" title={file.path}>{file.path}</span><span class="size-tip-bytes">{formatBytes(file.bytes, shell.activeLocale)}</span></li>
-                {/each}
-              </ul>
-              {#if warning.files.length > 6}
-                <p class="size-tip-line">{shell.tr("chrome.commitSizeMore", { count: String(warning.files.length - 6) })}</p>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-      </div>
-      {@render pickedActions("staged", [], stagedPicked)}
-      {#if shell.shownStaged.length === 0}
-        <p class="empty" oncontextmenu={openViewMenu}>{shell.staged.length === 0 ? shell.tr("chrome.noStaged") : shell.tr("chrome.noMatch")}</p>
-      {:else}
-        <div class="file-list staged-list" role="group" onscroll={onStagedScroll} use:syncVirtualScroll={{ ...stagedScrollSync, contentKey: shell.stagedTree }} oncontextmenu={openViewMenu}>
-          <div class="commit-window" style:height="{shell.stagedTree.length * shell.fileStride}px">
-            {#each shell.stagedWindow.rows as entry, index (entry.key)}
-              <div class="virtual-row" style:top="{(shell.stagedWindow.start + index) * shell.fileStride}px">
-                {#if entry.kind === "dir"}
-                  {@render dirRow(entry.path, "staged", entry.depth)}
-                {:else if entry.file}
-                  {@render fileRow(entry.file, "staged", entry.depth)}
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
       {/if}
-    {/snippet}
+    </div>
+  {/if}
+{/snippet}
 
-{#snippet unstagedPane()}
-      {@const unstagedPicked = shell.pickedIn(shell.shownUnstaged)}
-      <div class="pane-head">
-        {#if shell.searchOpen.file}
-          {@render fileFilter()}
-        {:else}
-          <div class="pane-label">
-            <span class="pane-title">{shell.showIgnored ? shell.tr("chrome.ignored") : shell.tr("chrome.unstaged")}</span>
-            <span class="count">{shell.mode === "loading" ? "…" : shell.mode === "error" ? "—" : shell.showIgnored ? (shell.facts?.ignored.length ?? 0) : shell.shownUnstaged.length}</span>
-          </div>
-        {/if}
-        <div class="pane-tools">
-          {@render searchToggle("file", shell.tr("chrome.filterFiles"))}
-          {@render fileViewButton()}
-          {#if !shell.showIgnored}
-            <button class="pane-chip pane-go" type="button" disabled={shell.stageDisabled || shell.unstaged.length === 0} onclick={() => shell.runChange("stage_all")}>{shell.tr("chrome.stageAll")}</button>
-          {/if}
-        </div>
-      </div>
-      {@render pickedActions("unstaged", unstagedPicked, [])}
-      <div class="file-list" role="group" onscroll={onFileScroll} use:syncVirtualScroll={{ ...fileScrollSync, contentKey: shell.showIgnored ? (shell.facts?.ignored ?? []) : shell.unstagedTree }} oncontextmenu={openViewMenu}>
-        {#if shell.showIgnored}
-            {#if (shell.facts?.ignored.length ?? 0) === 0}
-              <p class="empty">{shell.tr("chrome.noIgnored")}</p>
-            {:else}
-            <div class="commit-window" style:height="{(shell.facts?.ignored.length ?? 0) * shell.fileStride}px">
-              {#each shell.ignoredWindow.rows as path, index (path)}
-                <div class="virtual-row side quiet" style:top="{(shell.ignoredWindow.start + index) * shell.fileStride}px"><span class="name">{path}</span></div>
-              {/each}
-            </div>
-          {/if}
-        {:else if shell.mode === "loading"}
-          <p class="empty">{shell.tr("chrome.readingStatus")}</p>
-        {:else if shell.mode === "error"}
-          <p class="empty">{shell.loadError}</p>
-        {:else if shell.shownUnstaged.length === 0}
-          <p class="empty">{shell.unstaged.length === 0 ? shell.tr("chrome.noUnstaged") : shell.tr("chrome.noMatch")}</p>
-        {:else}
-          <div class="commit-window" style:height="{shell.unstagedTree.length * shell.fileStride}px">
-            {#each shell.fileWindow.rows as entry, index (entry.key)}
-              <div class="virtual-row" style:top="{(shell.fileWindow.start + index) * shell.fileStride}px">
-                {#if entry.kind === "dir"}
-                  {@render dirRow(entry.path, "unstaged", entry.depth)}
-                {:else if entry.file}
-                  {@render fileRow(entry.file, "unstaged", entry.depth)}
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/snippet}
-
-{#snippet pickedActions(pane: "combined" | Side, unstagedFiles: string[], stagedFiles: string[])}
-      {@const canUnstagedBatch = unstagedFiles.length > 1}
-      {@const canStagedBatch = stagedFiles.length > 1}
-      <div class="pick-bar">
-        <span class="pick-count">{shell.tr("chrome.pickedCount", { count: String(unstagedFiles.length + stagedFiles.length) })}</span>
-        {#if shell.mode === "live" && shell.conflicted && pane !== "staged"}
-          <button class="conflict-agent-btn" type="button" title={shell.tr("chrome.conflictAgentTip")} onclick={() => (shell.dialog = "conflictAgent")}>
-            <svg class="conflict-agent-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.4 6.1 14.9 8 9.4 9.9 8 14.9 6.6 9.9 1.1 8 6.6 6.1z"/></svg>
-            {shell.tr("chrome.conflictAgent")}
+{#snippet combinedList()}
+  {@const window = shell.combinedWindow}
+  <div class="file-list" role="group" onscroll={onCombinedScroll} bind:clientHeight={shell.combinedHeight}
+    use:syncVirtualScroll={{ ...combinedScrollSync, contentKey: shell.combinedRows }} oncontextmenu={openViewMenu}
+  >
+    <div class="commit-window" style:height="{shell.combinedRows.length * shell.rowFile}px">
+      {#each window.rows as entry, index (entry.key)}
+        <div class="virtual-row" style:top="{(window.start + index) * shell.rowFile}px">
+          <button
+            class="side"
+            aria-busy={shell.pendingStage(entry.file.path) !== undefined || shell.pathPending(entry.file.path)}
+            type="button"
+            class:selected={shell.selectedPath === entry.file.path && shell.selectedSide === entry.side}
+            class:picked={pickedPaths.has(entry.file.path) && !(shell.selectedPath === entry.file.path && shell.selectedSide === entry.side)}
+            onclick={(event) => shell.selectFile(entry.file.path, entry.side, event)}
+            ondblclick={(event) => flipFile(event, entry.file.path, entry.side)}
+          >
+            {#if entry.file.letter === "C"}{@render conflictMark()}{/if}
+            <span class="meta">{shell.tr(entry.side === "staged" ? "chrome.staged" : "chrome.unstaged")}</span>
+            <span class="name">{entry.file.path}</span>
+            {@render pendingMark(entry.file.path)}
           </button>
-        {/if}
-        <div class="pick-actions">
-          {#if pane !== "staged"}
-            <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stageSelected")} title={shell.tr("chrome.stageSelected")} disabled={!canUnstagedBatch || shell.stageDisabled} onclick={() => void shell.stagePicked(unstagedFiles)}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 9.2h3.1l1 1.5h3.4l1-1.5h3.1v3.3H2.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 2.2v6M5.8 6l2.2 2.2L10.2 6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button class="icon-btn pick-action danger" type="button" aria-label={shell.tr("chrome.discardSelected")} title={shell.tr("chrome.discardSelected")} disabled={!canUnstagedBatch || shell.mode !== "live" || shell.writeBlocked} onclick={() => shell.discardChosen(unstagedFiles, false, shell.shownUnstaged.map((file) => file.path))}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.1a5 5 0 1 1 1.1 5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.2 2.8v3.5h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stash")} title={shell.tr("chrome.stash")} disabled={!canUnstagedBatch || shell.mode !== "live" || shell.writeBlocked} onclick={() => shell.openStash(unstagedFiles, shell.shownUnstaged.map((file) => file.path))}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 5.4h11.6v7.9H2.2zM2.2 5.4l1.5-2.7h8.6l1.5 2.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.2 8.5h5.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-            </button>
-            <button class="icon-btn pick-action danger" type="button" aria-label={shell.tr("chrome.deleteSelected")} title={shell.tr("chrome.deleteSelected")} disabled={!canUnstagedBatch || shell.mode !== "live" || shell.writeBlocked} onclick={() => shell.deleteChosen(unstagedFiles, shell.shownUnstaged.map((file) => file.path))}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 4.8h8.8l-.7 9H4.3zM5.5 4.8V2.9h5v1.9M2.6 4.8h10.8M6.4 7v4.7M9.6 7v4.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          {/if}
-          {#if pane === "combined"}<span class="pick-divider" aria-hidden="true"></span>{/if}
-          {#if pane !== "unstaged"}
-            <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.unstageSelected")} title={shell.tr("chrome.unstageSelected")} disabled={!canStagedBatch || shell.stageDisabled} onclick={() => void shell.unstagePicked(stagedFiles)}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 9.2h3.1l1 1.5h3.4l1-1.5h3.1v3.3H2.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 2.2v6M5.8 6.4 8 4.2l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stash")} title={shell.tr("chrome.stash")} disabled={!canStagedBatch || shell.mode !== "live" || shell.writeBlocked} onclick={() => shell.openStash(stagedFiles, shell.shownStaged.map((file) => file.path))}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 5.4h11.6v7.9H2.2zM2.2 5.4l1.5-2.7h8.6l1.5 2.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.2 8.5h5.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-            </button>
-            <button class="icon-btn pick-action danger" type="button" aria-label={shell.tr("chrome.deleteSelected")} title={shell.tr("chrome.deleteSelected")} disabled={!canStagedBatch || shell.mode !== "live" || shell.writeBlocked} onclick={() => shell.deleteChosen(stagedFiles, shell.shownStaged.map((file) => file.path))}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 4.8h8.8l-.7 9H4.3zM5.5 4.8V2.9h5v1.9M2.6 4.8h10.8M6.4 7v4.7M9.6 7v4.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          {/if}
         </div>
-      </div>
-    {/snippet}
+      {/each}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet pickedActions(pane: StatusPane, unstagedFiles: string[], stagedFiles: string[])}
+  <div class="pick-bar">
+    <span class="pick-count">{shell.tr("chrome.pickedCount", { count: String(unstagedFiles.length + stagedFiles.length) })}</span>
+    {#if shell.mode === "live" && shell.conflicted && pane !== "staged"}
+      <button class="conflict-agent-btn" type="button" title={shell.tr("chrome.conflictAgentTip")} onclick={() => (shell.dialog = "conflictAgent")}>
+        <svg class="conflict-agent-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.1 9.4 6.1 14.9 8 9.4 9.9 8 14.9 6.6 9.9 1.1 8 6.6 6.1z"/></svg>
+        {shell.tr("chrome.conflictAgent")}
+      </button>
+    {/if}
+    <div class="pick-actions">
+      {#if pane !== "staged"}{@render pickedSideActions("unstaged", unstagedFiles)}{/if}
+      {#if pane === "combined"}<span class="pick-divider" aria-hidden="true"></span>{/if}
+      {#if pane !== "unstaged"}{@render pickedSideActions("staged", stagedFiles)}{/if}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet pickedSideActions(side: Side, paths: string[])}
+  {@const staged = side === "staged"}
+  {@const shown = staged ? shell.shownStaged : shell.shownUnstaged}
+  {@const flipLabel = shell.tr(staged ? "chrome.unstageSelected" : "chrome.stageSelected")}
+  {@const blocked = paths.length < 2 || shell.mode !== "live" || shell.writeBlocked}
+  <button class="icon-btn pick-action" type="button" aria-label={flipLabel} title={flipLabel} disabled={paths.length < 2 || shell.stageDisabled} onclick={() => void (staged ? shell.unstagePicked(paths) : shell.stagePicked(paths))}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 9.2h3.1l1 1.5h3.4l1-1.5h3.1v3.3H2.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d={staged ? "M8 2.2v6M5.8 6.4 8 4.2l2.2 2.2" : "M8 2.2v6M5.8 6l2.2 2.2L10.2 6"} fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  {#if !staged}
+    <button class="icon-btn pick-action danger" type="button" aria-label={shell.tr("chrome.discardSelected")} title={shell.tr("chrome.discardSelected")} disabled={blocked} onclick={() => shell.discardChosen(paths, false, shown.map((file) => file.path))}>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.1a5 5 0 1 1 1.1 5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.2 2.8v3.5h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  {/if}
+  <button class="icon-btn pick-action" type="button" aria-label={shell.tr("chrome.stash")} title={shell.tr("chrome.stash")} disabled={blocked} onclick={() => shell.openStash(paths, shown.map((file) => file.path))}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 5.4h11.6v7.9H2.2zM2.2 5.4l1.5-2.7h8.6l1.5 2.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.2 8.5h5.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+  </button>
+  <button class="icon-btn pick-action danger" type="button" aria-label={shell.tr("chrome.deleteSelected")} title={shell.tr("chrome.deleteSelected")} disabled={blocked} onclick={() => shell.deleteChosen(paths, shown.map((file) => file.path))}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 4.8h8.8l-.7 9H4.3zM5.5 4.8V2.9h5v1.9M2.6 4.8h10.8M6.4 7v4.7M9.6 7v4.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+{/snippet}
 
 {#snippet fileRow(file: Row, side: Side, depth = 0)}
       <div

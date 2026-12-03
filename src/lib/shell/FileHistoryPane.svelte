@@ -5,22 +5,20 @@
   import { invoke } from "../perf";
   import { getShell } from "./context";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffRows from "./DiffRows.svelte";
   import RevisionImages from "./RevisionImages.svelte";
   import RevisionExcel from "./RevisionExcel.svelte";
   import { isExcelPreviewPath } from "../excel";
   import { fileMarkKind } from "../fileType";
-  import WrappedRows from "../WrappedRows.svelte";
-  import type { DiffLine } from "../status";
-  import { onVirtualScroll, windowSlice, gravatarUrl, splitDiff, virtualSplit, type SplitRow } from "../view";
+  import { onVirtualScroll, windowSlice, gravatarUrl, splitDiff, virtualSplit } from "../view";
 
   const shell = getShell();
   const rowHeight = 56;
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   let diffHeight = $state(0);
-  const diffRow = $derived(shell.diffRowHeight);
   const splitRows = $derived(shell.settings.diffStyle === "split" && shell.historyDiff?.lines.length ? splitDiff(shell.historyDiff.lines) : []);
   const splitColumns = $derived(shell.splitColumnsOf(splitRows));
-  const splitWindow = $derived(virtualSplit(splitRows, shell.historyDiffTop, shell.splitRowHeight, diffHeight, shell.settings.diffWordWrap));
+  const splitWindow = $derived(virtualSplit(splitRows, shell.historyDiffTop, shell.splitRowHeight, diffHeight, false));
   let listTop = $state(0);
   let copySupport = $state<{ tool: string; kind: string } | null>(null);
   let copySupportError = $state("");
@@ -319,33 +317,15 @@
         <p class="diff-empty">{shell.tr("chrome.noChanges")}</p>
       {:else if shell.settings.diffStyle === "split"}
         <div class="diff-body split" class:virtual={!shell.settings.diffWordWrap} style:--split-row="{shell.splitRowHeight}px" role="presentation" use:splitScroller={splitColumns}>
-          {#if shell.settings.diffWordWrap}
-            <WrappedRows items={splitRows} rowHeight={diffRow} split>
-              {#snippet children(row)}{@render historySplitRow(row)}{/snippet}
-            </WrappedRows>
-          {:else}
-          {#if splitWindow.beforePx > 0}<div class="split-gap" style:height="{splitWindow.beforePx}px"></div>{/if}
-          {#each splitWindow.rows as row, offset (splitWindow.start + offset)}
-            {@render historySplitRow(row)}
-          {/each}
-          {#if splitWindow.afterPx > 0}<div class="split-gap" style:height="{splitWindow.afterPx}px"></div>{/if}
-          {/if}
-          {@render splitBar()}
+          <DiffRows source="file-history" file={shell.historyDiff.path}
+            layout={{ style: "split", rows: splitRows, window: shell.settings.diffWordWrap ? undefined : splitWindow }}
+          />
         </div>
       {:else}
         <div class="diff-body">
-          {#if shell.settings.diffWordWrap}
-            <WrappedRows items={shell.historyDiff.lines} rowHeight={diffRow}>
-              {#snippet children(line, at)}{@render historyUnifiedRow(line, at)}{/snippet}
-            </WrappedRows>
-          {:else}
-          <div class="commit-window" style:height="{shell.historyDiffWindow.height}px">
-            {#each shell.historyDiffWindow.rows as line, index (`h-${shell.historyDiffWindow.start + index}`)}
-              {@const at = shell.historyDiffWindow.start + index}
-              {@render historyUnifiedRow(line, at)}
-            {/each}
-          </div>
-          {/if}
+          <DiffRows source="file-history" file={shell.historyDiff.path}
+            layout={{ style: "unified", rows: shell.historyDiff.lines, window: shell.settings.diffWordWrap ? undefined : shell.historyDiffWindow }}
+          />
         </div>
       {/if}
     </section>
@@ -368,35 +348,6 @@
     </div>
   {/if}
 </div>
-
-{#snippet historySplitRow(row: SplitRow)}
-  {#if row.meta}
-    <div class="split-meta">{row.left}</div>
-  {:else}
-    <div class="split-row">{@render splitCell(row, "left")}{@render splitCell(row, "right")}</div>
-  {/if}
-{/snippet}
-
-{#snippet historyUnifiedRow(line: DiffLine, at: number)}
-  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} style:top="{at * diffRow}px" style:height={shell.settings.diffWordWrap ? "auto" : `${diffRow}px`} style:line-height={shell.settings.diffWordWrap ? "1.45" : `${diffRow}px`}><span class="diff-line-text">{line.text}</span></span>
-{/snippet}
-
-{#snippet splitCell(row: SplitRow, side: "left" | "right")}
-  {@const kind = side === "left" ? row.leftKind : row.rightKind}
-  {@const mark = side === "left" ? "delete" : "add"}
-  {@const text = side === "left" ? row.left : row.right}
-  {@const other = side === "left" ? row.right : row.left}
-  {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
-  <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
-  <span class="split-code" data-side={side} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", shell.historyDiff?.path ?? "") as token, tokenIndex (`${side}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
-{/snippet}
-
-{#snippet splitBar()}
-  <span class="split-bar-pad"></span>
-  <div class="split-bar" data-bar="left"><div></div></div>
-  <span class="split-bar-pad"></span>
-  <div class="split-bar" data-bar="right"><div></div></div>
-{/snippet}
 
 <style>
   .file-history {
@@ -629,7 +580,7 @@
 
   .history-diff .diff-body.split { overflow: visible; }
 
-  .history-diff .virtual-row {
+  .history-diff :global(.virtual-row) {
     position: absolute;
     left: 0;
     right: 0;
@@ -638,12 +589,12 @@
     white-space: pre;
   }
 
-  .history-diff .virtual-row.add { background: var(--diff-add); }
+  .history-diff :global(.virtual-row.add) { background: var(--diff-add); }
 
-  .history-diff .virtual-row.del { background: var(--diff-del); }
+  .history-diff :global(.virtual-row.del) { background: var(--diff-del); }
 
-  .history-diff .virtual-row.hunk,
-  .history-diff .virtual-row.meta { color: var(--text-secondary); }
+  .history-diff :global(.virtual-row.hunk),
+  .history-diff :global(.virtual-row.meta) { color: var(--text-secondary); }
 
   .preview-confirm {
     position: absolute;

@@ -8,6 +8,8 @@
 
 ## 最近完成
 
+- [x] 工作区的暂存、未暂存和合并列表复用面板布局，提交详情的变更、文件树和累计差异复用文件浏览布局，工作区、提交详情和文件历史复用文本差异的行渲染。暂存与未暂存列表各自滚动，提交详情与独立累计差异窗口各自选中文件。实现见本条所在提交 `refactor: 复用文件列表与文本差异布局`。回归见 `e2e/pane-layout.spec.ts` 的 `commit detail and the cumulative diff keep independent previews`、`swapped status panes keep their own actions and lists`，以及 `e2e/theme-panels.spec.ts`、`e2e/wrapped-diff.spec.ts` 的三套主题用例。
+
 - [x] 累计差异改为独立窗口：从提交右键打开时不再占用提交详情面板，主窗口保留「提交 / 变更 / 文件树」页签，两个面板可同时存在。独立窗口有自己的大小和位置记忆（`baseline-window.json`），标题栏和 `←`、`Ctrl+D` 都会关闭窗口；同时补齐该窗口所需的只读命令权限。实现见本条所在提交 `feat: 累计差异改为独立窗口`。回归见 `e2e/pane-layout.spec.ts` 的 `the cumulative diff opens in its own window and leaves the detail tabs`、`the cumulative diff window keeps its own bar and no detail tabs`，`cumulative_diff_window_can_read_the_baseline`，以及三套主题的 `theme panel baseline window`。
 
 - [x] 累计差异里清空文件过滤后，选中的文件会随着目录折叠从列表里消失，或在长列表里滚出视野。现在关闭过滤时展开它所在的目录，并把选中的文件滚动到可见位置。修复见本条所在提交 `fix: 清空累计差异文件过滤后保持选中文件可见`。回归见 `e2e/lab.spec.ts` 的 `clearing the file filter keeps the selected file in the cumulative diff`。
