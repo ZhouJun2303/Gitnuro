@@ -182,6 +182,7 @@ export type Messages = {
     excelToolbar: string;
     excelView: string;
     excelSplitView: string;
+    excelChangesView: string;
     excelFileView: string;
     excelSheets: string;
     excelCells: string;
@@ -189,6 +190,8 @@ export type Messages = {
     excelNextSheet: string;
     excelPreviousCell: string;
     excelNextCell: string;
+    excelPreviousChangesPage: string;
+    excelNextChangesPage: string;
     excelCellDetails: string;
     excelSheetInserted: string;
     excelSheetDeleted: string;

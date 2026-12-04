@@ -1646,3 +1646,30 @@ test("a folder menu counts every picked file, not just the folder's", async ({ p
   const menu = page.locator('[data-layer="menu"]');
   await expect(menu.locator("button", { hasText: /Discard changes in|丢弃所选/ }).first()).toContainText(String(total));
 });
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`commit changes folder opens a folder menu (${theme})`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    let opened: { path: string; openDirectory: boolean } | undefined;
+    await page.route("**/__lab/invoke", (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "reveal_path") return route.fallback();
+      opened = args;
+      return route.fulfill({ json: { ok: true, value: null } });
+    });
+    await openLabScene(page, "commit-changes-long", ".detail-tree", { theme, locale: "en" });
+    const folder = page.locator('.detail-tree button[title="notes"]');
+    const menu = page.locator('[data-layer="menu"]');
+
+    await folder.click({ button: "right" });
+    await expect(menu.getByRole("menuitem", { name: "Copy absolute path" })).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Copy relative path" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("notes");
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+
+    await folder.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Open folder", exact: true }).click();
+    await expect.poll(() => opened?.path.replaceAll("\\", "/")).toMatch(/\/full\/notes$/);
+    expect(opened?.openDirectory).toBe(true);
+  });
+}

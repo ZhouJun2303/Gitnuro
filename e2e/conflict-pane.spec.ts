@@ -60,6 +60,7 @@ test("spreadsheet conflicts compare both workbooks cell by cell", async ({ page 
   await expect(page.locator('[data-lab-scene="conflict-compact"]')).toBeVisible();
   const diff = page.locator(".conflict-pane [data-conflict-spreadsheet]");
   await expect(diff).toBeVisible();
+  await diff.getByRole("button", { name: /Split view|并排/ }).click();
   const sides = diff.locator(".excel-side");
   await expect(sides.first().locator(".excel-side-head")).toContainText("topic");
   await expect(sides.last().locator(".excel-side-head")).toContainText("main");

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getShell } from "./context";
+  import { folderPathItems } from "./menus";
   import StashPlates from "./StashPlates.svelte";
   import RefChip from "./RefChip.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
@@ -380,8 +381,9 @@
 {#snippet detailTree(entries: TreeEntry[], collapsed: string[], onDir: (path: string) => void, onFile: (path: string) => void)}
     {#each entries as entry (entry.key)}
       {#if entry.kind === "dir"}
-        <button class="tree-row" type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onDir(entry.path)}>
-          {@render treeLine(true, !collapsed.includes(entry.path), entry.path, "")}
+        {@const open = !collapsed.includes(entry.path)}
+        <button class="tree-row" type="button" title={entry.path} aria-expanded={open} style:padding-left="{8 + entry.depth * 16}px" onclick={() => onDir(entry.path)} oncontextmenu={(event) => shell.openMenu(event, folderPathItems(shell, entry.path))}>
+          {@render treeLine(true, open, entry.path, "")}
         </button>
       {:else if entry.file}
         {@const file = entry.file}
