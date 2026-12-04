@@ -541,20 +541,34 @@ export function refKind(shell: ShellState, label: string) {
     return "local";
   }
 
-export function branchRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label, index) => {
-      if (labels.indexOf(label) !== index) return false;
+export type RefLabels = { branch: string[]; plain: string[]; branchSet: ReadonlySet<string> };
+
+const refLabelsCache = new WeakMap<object, { refs: RefSnapshot | null; value: RefLabels }>();
+
+export function refLabels(shell: ShellState, labels: string[]): RefLabels {
+    const cached = refLabelsCache.get(labels);
+    if (cached?.refs === shell.refs) return cached.value;
+    const seen = new Set<string>();
+    const branch: string[] = [];
+    const plain: string[] = [];
+    for (const label of labels) {
+      if (seen.has(label)) continue;
+      seen.add(label);
       const kind = shell.refKind(label);
-      return kind === "local" || kind === "remote";
-    });
+      if (kind === "local" || kind === "remote") branch.push(label);
+      else plain.push(label);
+    }
+    const value = { branch, plain, branchSet: new Set(branch) };
+    refLabelsCache.set(labels, { refs: shell.refs, value });
+    return value;
+  }
+
+export function branchRefLabels(shell: ShellState, labels: string[]) {
+    return refLabels(shell, labels).branch;
   }
 
 export function plainRefLabels(shell: ShellState, labels: string[]) {
-    return labels.filter((label, index) => {
-      if (labels.indexOf(label) !== index) return false;
-      const kind = shell.refKind(label);
-      return kind !== "local" && kind !== "remote";
-    });
+    return refLabels(shell, labels).plain;
   }
 
 /** Revisions the history should walk while “checked branches only” is on. */
