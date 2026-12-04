@@ -153,6 +153,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "commit-excel-inline", group: "主界面", title: "提交列表中的 Excel 差异", repo: "full", ready: ".commit-patch.spreadsheet .excel-diff" }),
   scene({ id: "commit-changes-long", group: "主界面", title: "提交详情 · 变更中的长差异", repo: "full", ready: ".detail-pane .diff-body" }),
   scene({ id: "tree", group: "主界面", title: "文件树", repo: "full", ready: ".tree-row" }),
+  scene({ id: "commit-deleted-file", group: "主界面", title: "文件树 · 提交删除的文件", repo: "commit-deleted-file", ready: ".detail-pane .history-file-head" }),
   scene({ id: "sidebar", group: "主界面", title: "侧栏", repo: "full", ready: ".sidebar" }),
   scene({ id: "stage-many", group: "仓库状态", title: "大量修改与新文件 · 双击暂存", repo: "stage-many", ready: ".unstaged-pane .file" }),
   scene({ id: "stage-queue", group: "仓库状态", title: "暂存与取消暂存 · 即时反馈和后台执行", repo: "stage-many", ready: ".file-list" }),

@@ -364,6 +364,11 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.openHistoryTab("tree");
     return;
   }
+  if (id === "commit-deleted-file") {
+    await shell.openHistoryTab("changes");
+    await showCommitBySummary(shell, "delete Unity metadata");
+    return;
+  }
   if (id === "search") {
     shell.commitSearch = "topic";
     shell.showSideSearch();

@@ -2556,6 +2556,13 @@ export class ShellState {
   repoTree = $derived(this.asTree((this.mode === "live" ? this.treePaths : this.sampleTree).filter((path) => this.matchesQuery(path, this.detailQuery)).map((path) => ({ path, letter: "", tone: "modified" as const })), this.detailFiltering ? [] : this.treeCollapsed));
 
 
+  selectedTreeFile = $derived.by(() => {
+    const file = this.historyFile;
+    const paths = this.mode === "live" ? this.treePaths : this.sampleTree;
+    return file && paths.includes(file) ? file : null;
+  });
+
+
   openPatchSet = $derived(new Set(this.openPatches));
 
 

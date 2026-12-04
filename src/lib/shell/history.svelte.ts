@@ -1045,13 +1045,14 @@ export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes
       }
     }
     const paths = shell.mode === "live" ? shell.treePaths : shell.sampleTree;
+    const file = shell.selectedTreeFile;
     if (shell.treePrepared !== shell.selectedCommit) {
-      shell.treeCollapsed = shell.collapseTreeExcept(paths, shell.historyFile);
+      shell.treeCollapsed = shell.collapseTreeExcept(paths, file);
       shell.treePrepared = shell.selectedCommit;
-    } else if (shell.historyFile) {
-      shell.treeCollapsed = shell.expandParents(shell.historyFile, shell.treeCollapsed);
+    } else if (file) {
+      shell.treeCollapsed = shell.expandParents(file, shell.treeCollapsed);
     }
-    if (shell.mode === "live" && shell.historyFile && !shell.treeText && !shell.preview) void shell.openTreeFile(shell.historyFile);
+    if (shell.mode === "live" && shell.historyTab === "tree" && file && !shell.treeText && !shell.preview) void shell.openTreeFile(file);
     shell.revealSelectedRow();
   }
 

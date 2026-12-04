@@ -395,7 +395,7 @@
 {#snippet fileBrowser(view: FileBrowser)}
   {@const browseTree = view === "tree"}
   {@const entries = browseTree ? shell.repoTree : shell.changeTree}
-  {@const file = shell.historyFile}
+  {@const file = browseTree ? shell.selectedTreeFile : shell.historyFile}
   {#key view}
     <div class="detail-split">
       <div class="detail-tree" bind:this={fileTree} style:width="{shell.detailTreeWidth}px"

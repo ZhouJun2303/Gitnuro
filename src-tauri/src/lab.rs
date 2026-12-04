@@ -239,6 +239,7 @@ fn layout() -> Result<Value, String> {
         "pushbox": text(repos.join("pushbox")),
     });
     for name in [
+        "commit-deleted-file",
         "refspecs-patches",
         "ai-merge-many",
         "ai-conflict-many",
