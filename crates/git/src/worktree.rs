@@ -3,10 +3,13 @@
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cli::{check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read};
+use crate::cli::{
+    check_name, check_rev, repo_key, run, run_env, run_graph, run_output, with_read, with_shared_read,
+};
 use crate::{Error, InProgress};
 
 #[cfg(windows)]
@@ -154,13 +157,50 @@ fn stamp_head(common: &Path, git: &Path, stamp: &mut DefaultHasher) {
 }
 
 pub fn list(repo: &Path) -> Result<Vec<WorktreeRow>, Error> {
-    let output = with_read(|| {
+    // Multiple windows can share a repository snapshot. Keep the registry
+    // read running when one of those windows cancels an old preview.
+    let output = with_shared_read(|| {
         run(
             repo,
             &["worktree", "list", "--porcelain", "-z", "--expire=now"],
         )
     })?;
-    Ok(parse_list(&String::from_utf8_lossy(&output.stdout)))
+    let mut rows = parse_list(&String::from_utf8_lossy(&output.stdout));
+    sort_by_activity(&mut rows);
+    Ok(rows)
+}
+
+/// The main worktree keeps its place at the top; linked checkouts are ordered by
+/// their latest Git activity (HEAD updates, index writes, checkout files) so the
+/// worktree worked on most recently sits directly under it. Missing checkouts sink.
+fn sort_by_activity(rows: &mut Vec<WorktreeRow>) {
+    let mut order: Vec<(usize, bool, Option<SystemTime>)> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (index, row.main, activity(row)))
+        .collect();
+    order.sort_by(|(left_index, left_main, left), (right_index, right_main, right)| {
+        right_main
+            .cmp(left_main)
+            .then(right.is_some().cmp(&left.is_some()))
+            .then(right.cmp(left))
+            .then(left_index.cmp(right_index))
+    });
+    let mut slots: Vec<Option<WorktreeRow>> = rows.drain(..).map(Some).collect();
+    rows.extend(order.into_iter().filter_map(|(index, _, _)| slots[index].take()));
+}
+
+fn activity(row: &WorktreeRow) -> Option<SystemTime> {
+    if row.missing {
+        return None;
+    }
+    let root = Path::new(&row.path);
+    let git = crate::model::git_dir_of(root);
+    [root.to_path_buf(), root.join(".git")]
+        .into_iter()
+        .chain(git.into_iter().flat_map(|git| ["HEAD", "index", "logs/HEAD"].map(|name| git.join(name))))
+        .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
+        .max()
 }
 
 /// Summarize a checkout without refreshing its on-disk index.

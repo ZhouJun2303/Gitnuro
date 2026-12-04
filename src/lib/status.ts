@@ -566,6 +566,8 @@ export type ConflictParty = {
   state: "added" | "modified" | "deleted" | "unchanged";
   bytes: number;
   commit?: ConflictCommit | null;
+  /** Commits since the two sides diverged that changed this side's file. */
+  revisions: ConflictCommit[];
 };
 
 export type ConflictView = {

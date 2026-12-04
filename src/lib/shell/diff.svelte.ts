@@ -108,7 +108,10 @@ export function splitColumnsOf(shell: ShellState, rows: SplitRow[]) {
   }
 
 export function cachedSplit(shell: ShellState, file: string, lines: DiffLine[]) {
-    const key = `${shell.selectedCommit ?? ""}:${file}`;
+    const context = shell.baseline
+      ? `${shell.baseline.id}:${shell.baselineHistory ? (shell.baselineEntry ? (shell.baselineEntry.kind === "commit" ? `commit:${shell.baselineEntry.id}` : "worktree") : "cumulative") : "files"}`
+      : (shell.selectedCommit ?? "");
+    const key = `${context}:${file}`;
     const whitespace = shell.settings.showWhitespace;
     const marks = shell.settings.showDiffMarks;
     const hit = shell.patchSplits.get(key);
@@ -239,7 +242,7 @@ type DiffFlight = { key: string; promise: Promise<void> };
 /** One in-flight read per shell. Joining the same key must not bump diffToken. */
 const diffFlights = new WeakMap<ShellState, DiffFlight>();
 
-export async function loadDiff(shell: ShellState, loadLarge = false) {
+export async function loadDiff(shell: ShellState, loadLarge = false, watchRevision?: number) {
     // A standalone merge window owns the conflict reads for its workbench.
     // Letting a status refresh start a normal diff here cancels conflict_view
     // or conflict_sides through the shared read scheduler and leaves the
@@ -270,7 +273,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
     const load = loadLarge || shell.largeLoaded.has(loadKey);
     const unified = shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3);
     const showPreview = shell.settings.showConflictPreview === true;
-    const flightKey = `${loadKey}\0${load ? "large" : "text"}\0${unified}\0${shell.settings.ignoreSpace ? "ignore-space" : "keep-space"}\0${shell.statusGen}\0${showPreview ? "preview" : "cards"}`;
+    const flightKey = `${loadKey}\0${load ? "large" : "text"}\0${unified}\0${shell.settings.ignoreSpace ? "ignore-space" : "keep-space"}\0${shell.statusGen}\0${showPreview ? "preview" : "cards"}\0${watchRevision ?? ""}`;
     const existing = diffFlights.get(shell);
     if (existing?.key === flightKey) {
       await existing.promise;
@@ -281,13 +284,15 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
     const rows = stagedSide ? shell.snapshot?.staged : shell.snapshot?.unstaged;
     const conflicted = rows?.some((item) => item.path === file && item.kind === "conflict") ?? false;
     const flight: DiffFlight = { key: flightKey, promise: Promise.resolve() };
+    // A new file event must bypass requests started before that event.
+    const freshness = watchRevision === undefined ? {} : { __watchRevision: watchRevision };
     let retryAfterCancellation = false;
     const promise = shell.withWork(shell.tr("chrome.readingFile"), async () => {
     try {
       if (conflicted) {
-        const view = await invoke<ConflictView>("conflict_view", { path, file });
+        const view = await invoke<ConflictView>("conflict_view", { path, file, ...freshness });
         const preview = showPreview
-          ? await invoke<ConflictSides>("conflict_sides", { path, file }).catch(() => null)
+          ? await invoke<ConflictSides>("conflict_sides", { path, file, ...freshness }).catch(() => null)
           : null;
         if (token === shell.diffToken && shell.viewing(path) && shell.selectedPath === file) {
           shell.conflictView = view;
@@ -309,6 +314,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
         unified,
         ignoreSpace: shell.settings.ignoreSpace,
         load,
+        ...freshness,
       });
       if (token === shell.diffToken && shell.viewing(path)) {
         if (!shell.same(shell.diff, value)) shell.diff = value;
@@ -324,8 +330,8 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
             const read = (bytes: number | null | undefined, old: boolean) => {
               if (bytes == null || bytes > 8_000_000) return Promise.resolve(null);
               return (old && stagedSide
-                ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file })
-                : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide }))
+                ? invoke<FilePreview | null>("revision_preview", { path, rev: "HEAD", file, ...freshness })
+                : invoke<FilePreview | null>("file_preview", { path, file, staged: old || stagedSide, ...freshness }))
                 .catch(() => null);
             };
             const [older, preview] = await Promise.all([read(value.oldBytes, true), read(value.newBytes, false)]);
@@ -361,7 +367,7 @@ export async function loadDiff(shell: ShellState, loadLarge = false) {
       if (retryAfterCancellation) {
         queueMicrotask(() => {
           if (token !== shell.diffToken || !shell.viewing(path) || shell.selectedPath !== file || shell.section !== "changes") return;
-          void shell.loadDiff(loadLarge);
+          void shell.loadDiff(loadLarge, watchRevision);
         });
       }
     });
@@ -437,8 +443,8 @@ export function moveHunk(shell: ShellState, delta: number) {
     if (shell.diffEl) shell.diffEl.scrollTop = top;
   }
 
-export function copyPatch(shell: ShellState, indexes?: number[]) {
-    const lines = shell.diff?.lines ?? [];
+export function copyPatch(shell: ShellState, indexes?: number[], source = shell.diff?.lines ?? []) {
+    const lines = source;
     const chosen = new Set(indexes && indexes.length > 0 ? indexes : lines.map((_, index) => index));
     if (indexes && indexes.length > 0) {
       for (const index of indexes) {
@@ -462,9 +468,9 @@ export function copyPatch(shell: ShellState, indexes?: number[]) {
 
 type ChangeHunk = { file: string; first: number; last: number; start: number; end: number };
 
-function changeHunkAt(shell: ShellState, index: number): ChangeHunk | null {
-    const lines = shell.diffLines;
-    const file = shell.selectedPath;
+function changeHunkAt(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath): ChangeHunk | null {
+    const lines = source;
+    const file = target;
     if (!file || index < 0 || index >= lines.length) return null;
     let start = -1;
     for (let cursor = index; cursor >= 0; cursor -= 1) {
@@ -499,16 +505,16 @@ function changeLocation(hunk: ChangeHunk) {
   }
 
 /** File and line range of the hunk around `index`, for an AI prompt. */
-export function changeInfoText(shell: ShellState, index: number) {
-    const hunk = changeHunkAt(shell, index);
+export function changeInfoText(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath) {
+    const hunk = changeHunkAt(shell, index, source, target);
     return hunk ? changeLocation(hunk) : "";
   }
 
 /** Location plus the hunk content around `index`, for an AI prompt. */
-export function changeDetailsText(shell: ShellState, index: number) {
-    const hunk = changeHunkAt(shell, index);
+export function changeDetailsText(shell: ShellState, index: number, source = shell.diffLines, target = shell.selectedPath) {
+    const hunk = changeHunkAt(shell, index, source, target);
     if (!hunk) return "";
-    const body = shell.diffLines.slice(hunk.start, hunk.end).map((line) => line.text).join("\n");
+    const body = source.slice(hunk.start, hunk.end).map((line) => line.text).join("\n");
     return body ? `${changeLocation(hunk)}\n${body}` : "";
   }
 
@@ -1442,6 +1448,7 @@ export function toggleDiffLine(shell: ShellState, index: number) {
   }
 
 export function clickDiffLine(shell: ShellState, index: number, event: MouseEvent) {
+    if (shell.baseline) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(".gutter, .split-no")) return;
     const selection = window.getSelection();
@@ -1455,7 +1462,7 @@ export function clickDiffLine(shell: ShellState, index: number, event: MouseEven
   }
 
 export function dragDiffLine(shell: ShellState, index: number, event: MouseEvent) {
-    if (event.button !== 0) return;
+    if (shell.baseline || event.button !== 0) return;
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       shell.toggleDiffLine(index);
@@ -1650,12 +1657,12 @@ export async function applyLineOps(shell: ShellState, action: "stageLine" | "dis
     }
   }
 
-export async function showLineHistory(shell: ShellState, line: DiffLine | undefined) {
+export async function showLineHistory(shell: ShellState, line: DiffLine | undefined, target = shell.selectedPath) {
     const text = line ? shell.lineText(line).trim() : "";
-    if (!shell.selectedPath || !text) return;
-    const path = shell.repoPath(), file = shell.selectedPath, openGen = shell.openGen;
+    if (!target || !text) return;
+    const path = shell.repoPath(), file = target, openGen = shell.openGen;
     shell.commandOutput = shell.tr("chrome.reading");
     shell.dialog = "output";
     const result = await invoke<string>("pick_history", { path, file, text }).catch((error) => shell.message(error));
-    if (shell.dialog === "output" && shell.openGen === openGen && shell.viewing(path) && shell.selectedPath === file) shell.commandOutput = result;
+    if (shell.dialog === "output" && shell.openGen === openGen && shell.viewing(path) && (shell.selectedPath === file || shell.historyFile === file)) shell.commandOutput = result;
   }

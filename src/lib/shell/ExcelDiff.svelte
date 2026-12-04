@@ -21,6 +21,8 @@
     oldFile = null,
     oldBytes = null,
     newBytes = null,
+    oldLabel = "",
+    newLabel = "",
   }: {
     file: string;
     before?: ExcelSource | null;
@@ -28,6 +30,8 @@
     oldFile?: string | null;
     oldBytes?: number | null;
     newBytes?: number | null;
+    oldLabel?: string;
+    newLabel?: string;
   } = $props();
 
   const shell = getShell();
@@ -63,13 +67,15 @@
 
   function sourceKey(source: ExcelSource | null) {
     if (!source) return "-";
-    return source.kind === "rev" ? `rev:${source.rev}` : source.kind;
+    return source.kind === "rev" ? `rev:${source.rev}` : source.kind === "stage" ? `stage:${source.stage}` : source.kind;
   }
 
   const beforeKind = $derived(before?.kind ?? null);
   const beforeRev = $derived(before?.kind === "rev" ? before.rev : "");
+  const beforeStage = $derived(before?.kind === "stage" ? before.stage : 0);
   const afterKind = $derived(after?.kind ?? null);
   const afterRev = $derived(after?.kind === "rev" ? after.rev : "");
+  const afterStage = $derived(after?.kind === "stage" ? after.stage : 0);
   const oldSource = $derived<ExcelSource | null>(
     beforeKind === "rev"
       ? { kind: "rev", rev: beforeRev }
@@ -77,7 +83,9 @@
         ? { kind: "index" }
         : beforeKind === "worktree"
           ? { kind: "worktree" }
-          : null,
+          : beforeKind === "stage" && beforeStage
+            ? { kind: "stage", stage: beforeStage as 1 | 2 | 3 }
+            : null,
   );
   const newSource = $derived<ExcelSource | null>(
     afterKind === "rev"
@@ -86,7 +94,9 @@
         ? { kind: "index" }
         : afterKind === "worktree"
           ? { kind: "worktree" }
-          : null,
+          : afterKind === "stage" && afterStage
+            ? { kind: "stage", stage: afterStage as 1 | 2 | 3 }
+            : null,
   );
 
   const localKey = $derived(
@@ -454,7 +464,7 @@
       <p class="excel-error-detail">{error}</p>
       <button class="excel-retry" type="button" onclick={() => (retry += 1)}>{shell.tr("chrome.excelRetry")}</button>
       {#if oldBytes != null || newBytes != null}
-        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} compact /></div>
+        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} /></div>
       {/if}
     </div>
   {:else if loading && !data}
@@ -467,7 +477,7 @@
     {#if mode === "split"}
       <div class="excel-split">
         <section class="excel-side" aria-label={shell.tr("chrome.binaryOld")}>
-          <header class="excel-side-head"><span>{shell.tr("chrome.binaryOld")}</span><strong>{oldGrid ? sheet.name : ""}</strong></header>
+          <header class="excel-side-head"><span>{oldLabel || shell.tr("chrome.binaryOld")}</span><strong>{oldGrid ? sheet.name : ""}</strong></header>
           {#if oldGrid}
             <div class="excel-pane" bind:this={oldPane} bind:clientWidth={oldWidth} bind:clientHeight={oldHeight} onscroll={(event) => onPaneScroll("old", event)}>
               {@render grid(oldGrid, oldMarks, oldRowIndexes, oldColumnIndexes, "old")}
@@ -477,7 +487,7 @@
           {/if}
         </section>
         <section class="excel-side" aria-label={shell.tr("chrome.binaryNew")}>
-          <header class="excel-side-head"><span>{shell.tr("chrome.binaryNew")}</span><strong>{newGrid ? sheet.name : ""}</strong></header>
+          <header class="excel-side-head"><span>{newLabel || shell.tr("chrome.binaryNew")}</span><strong>{newGrid ? sheet.name : ""}</strong></header>
           {#if newGrid}
             <div class="excel-pane" bind:this={newPane} bind:clientWidth={newWidth} bind:clientHeight={newHeight} onscroll={(event) => onPaneScroll("new", event)}>
               {@render grid(newGrid, newMarks, newRowIndexes, newColumnIndexes, "new")}

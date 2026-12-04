@@ -27,7 +27,7 @@ for (const theme of themes) {
     const bar = page.locator(".menubar");
     const menu = page.locator('[data-layer="menu"]');
     await bar.getByRole("button", { name: text.file, exact: true }).click();
-    await expect(menu.getByRole("menuitem")).toHaveText(text.items);
+    await expect(menu.getByRole("menuitem").locator(".menu-main")).toHaveText(text.items);
     await menu.getByRole("menuitem", { name: text.items[0], exact: true }).click();
     await expect(page.locator('[data-dialog="clone"] h2')).toHaveText(text.items[0]);
     await page.keyboard.press("Escape");

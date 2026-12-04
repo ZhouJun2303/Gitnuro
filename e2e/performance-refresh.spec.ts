@@ -157,6 +157,43 @@ test("covered write events reuse snapshots while external and unversioned change
   expect(result).toEqual({ covered: true, scopes: ["full", "status", "full", "full"], queuedDuringFetch: true, reset: true });
 });
 
+test("the selected diff can refresh during a status scan while writes still queue watcher events", async ({ page }) => {
+  await page.goto("/?scene=clean");
+  await expect(page.locator('[data-lab-scene="clean"]')).toBeVisible();
+  const result = await page.evaluate(async () => {
+    const modulePath = "/src/lib/shell/state.svelte.ts";
+    const { ShellState } = await import(/* @vite-ignore */ modulePath);
+    const diffs: number[] = [];
+    const scans: { scope: string; files: string[] }[] = [];
+    const path = "D:/perf/watcher";
+    const shell: any = {
+      selectedPath: "src/note.txt", selectedSide: "unstaged", statusRevision: 10,
+      watchQueued: null, watchPaths: null, watchRevision: 0, refreshing: true,
+      busy: true, writing: false, backgroundFetch: new Set(),
+      repoPath: () => path, viewing: (repo: string) => repo === path,
+      noteRepoWatch: () => {}, onlyDiffReads: () => true,
+      loadDiff: async (_large: boolean, revision: number) => { diffs.push(revision); },
+      refresh: async (scope: string, _silent: boolean, files: string[]) => { scans.push({ scope, files }); },
+    };
+    for (const method of ["onRepositoryChange", "queueWatch", "replayWatch", "watchCovered", "jobKey"] as const) {
+      shell[method] = ShellState.prototype[method].bind(shell);
+    }
+    shell.onRepositoryChange({ path, refs: false, revision: 11, paths: ["src"] });
+    shell.onRepositoryChange({ path, refs: false, revision: 12, paths: ["other.txt"] });
+    shell.writing = true;
+    shell.onRepositoryChange({ path, refs: false, revision: 13, paths: ["src/note.txt"] });
+    const scansDuringFullRead = scans.length;
+    shell.writing = false;
+    shell.refreshing = false;
+    shell.replayWatch();
+    return { diffs, scansDuringFullRead, scans, watchQueued: shell.watchQueued };
+  });
+  expect(result).toEqual({
+    diffs: [11], scansDuringFullRead: 0,
+    scans: [{ scope: "status", files: ["src", "other.txt", "src/note.txt"] }], watchQueued: null,
+  });
+});
+
 for (const switchRepo of [false, true]) {
   test(`context reads ${switchRepo ? "reject late results after switching repositories" : "share matching requests and keep trace attribution"}`, async ({ page }) => {
     const calls: { cmd: string; path: string; trace: string }[] = [];

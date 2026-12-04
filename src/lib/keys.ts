@@ -43,7 +43,15 @@ export type Shortcut =
   | "selectAll"
   | "performance"
   | "copy"
-  | "maximize";
+  | "maximize"
+  | "detach"
+  | "searchCommits"
+  | "nextMatch"
+  | "previousMatch"
+  | "repositoryManager"
+  | "commandLog"
+  | "dialogConfirm"
+  | "dialogBrowse";
 
 type Chord = { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean };
 
@@ -88,6 +96,11 @@ const commandOnMac = new Set<Shortcut>([
   "selectAll",
   "performance",
   "copy",
+  "searchCommits",
+  "repositoryManager",
+  "commandLog",
+  "dialogConfirm",
+  "dialogBrowse",
 ]);
 
 const base: Array<[Shortcut, Chord[]]> = [
@@ -136,7 +149,22 @@ const base: Array<[Shortcut, Chord[]]> = [
   ["performance", [{ key: "p", ctrl: true, alt: true }]],
   ["copy", [{ key: "c", ctrl: true }]],
   ["maximize", [{ key: "m", ctrl: true }]],
+  ["detach", [{ key: "d", ctrl: true }]],
+  ["searchCommits", [{ key: "2", ctrl: true, shift: true }]],
+  ["nextMatch", [{ key: "F3" }]],
+  ["previousMatch", [{ key: "F3", shift: true }]],
+  ["repositoryManager", [{ key: "o", ctrl: true, shift: true }]],
+  ["commandLog", [{ key: "j", ctrl: true, shift: true }]],
+  ["dialogConfirm", [{ key: "Enter", ctrl: true }]],
+  ["dialogBrowse", [{ key: "o", ctrl: true }]],
 ];
+
+const dialogActions = new Set<Shortcut>(["dialogConfirm", "dialogBrowse"]);
+const sharedActions = new Set<Shortcut>(["exit", "search", "tabLeft", "tabRight", "switchLanguage", "performance"]);
+
+function sharesContext(left: Shortcut, right: Shortcut) {
+  return sharedActions.has(left) || sharedActions.has(right) || dialogActions.has(left) === dialogActions.has(right);
+}
 
 function chords(action: Shortcut, items: Chord[]): Chord[] {
   if (!mac || !commandOnMac.has(action)) return items;
@@ -168,14 +196,15 @@ function parseChord(value: string): Chord | null {
 }
 
 export function configureShortcuts(overrides: Record<string, string[]> = {}) {
-  const claimed = new Set<string>();
+  const claimed = new Map<string, Shortcut[]>();
   bindings = defaults.map(({ action, items }) => {
     const custom = overrides[action];
     const chosen = Array.isArray(custom) ? custom.map(parseChord).filter((item): item is Chord => item !== null) : items;
     return { action, items: chosen.filter((item) => {
       const key = label(item);
-      if (claimed.has(key)) return false;
-      claimed.add(key);
+      const owners = claimed.get(key) ?? [];
+      if (owners.some((owner) => sharesContext(owner, action))) return false;
+      claimed.set(key, [...owners, action]);
       return true;
     }) };
   });
@@ -192,25 +221,31 @@ export function shortcutLabels(action: Shortcut, overrides?: Record<string, stri
 }
 
 export function shortcutOwner(value: string, exclude: Shortcut): Shortcut | null {
-  return bindings.find((binding) => binding.action !== exclude && binding.items.some((item) => label(item) === value))?.action ?? null;
+  return bindings.find(({ action, items }) => action !== exclude && sharesContext(action, exclude) && items.some((item) => label(item) === value))?.action ?? null;
+}
+
+function shiftedDigit(event: KeyboardEvent) {
+  return event.shiftKey && (event.ctrlKey || event.metaKey) && /^Digit[0-9]$/.test(event.code) ? event.code.slice(-1) : "";
 }
 
 export function capturedShortcut(event: KeyboardEvent): string | null {
   if (event.isComposing || ["Control", "Meta", "Alt", "Shift", "Dead", "Process"].includes(event.key)) return null;
-  const key = event.key === "+" ? "=" : event.key === "_" ? "-" : event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const key = shiftedDigit(event) || (event.key === "+" ? "=" : event.key === "_" ? "-" : event.key.length === 1 ? event.key.toLowerCase() : event.key);
   const chord = parseChord(`${event.metaKey ? "⌘+" : ""}${event.ctrlKey ? "Ctrl+" : ""}${event.altKey ? "Alt+" : ""}${event.shiftKey ? "Shift+" : ""}${key}`);
   return chord ? label(chord) : null;
 }
 
 function sameKey(event: KeyboardEvent, key: string) {
   if (event.key === key) return true;
+  if (key === shiftedDigit(event)) return true;
   if (key === "=" && (event.key === "+" || event.code === "Equal" || event.code === "NumpadAdd")) return true;
   if (key === "-" && (event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract")) return true;
   return event.key.length === 1 && event.key.toLowerCase() === key;
 }
 
-export function shortcut(event: KeyboardEvent): Shortcut | null {
+export function shortcut(event: KeyboardEvent, inDialog = false): Shortcut | null {
   for (const binding of bindings) {
+    if (dialogActions.has(binding.action) !== inDialog && !sharedActions.has(binding.action)) continue;
     for (const chord of binding.items) {
       if (!sameKey(event, chord.key)) continue;
       if (event.ctrlKey !== !!chord.ctrl) continue;
@@ -227,7 +262,10 @@ export function shortcutLabel(action: Shortcut) {
   return shortcutLabels(action)[0] ?? "";
 }
 
+export function editing(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable);
+}
+
 export function typing(event: KeyboardEvent) {
-  const tag = (event.target as HTMLElement | null)?.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement | null)?.isContentEditable === true;
+  return editing(event.target);
 }

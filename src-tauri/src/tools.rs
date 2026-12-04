@@ -2701,7 +2701,13 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
             assert_eq!(result["brief"], brief.to_string_lossy().as_ref());
             assert_eq!(fs::read(brief).unwrap(), prompt.as_bytes());
         }
-        fs::remove_dir_all(directory).unwrap();
+        // The PowerShell grandchild outlives the killed cmd shim and keeps the
+        // folder as its working directory until it exits; retry briefly so cleanup
+        // does not race that teardown.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while fs::remove_dir_all(&directory).is_err() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

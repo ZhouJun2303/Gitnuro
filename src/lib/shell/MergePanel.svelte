@@ -2,9 +2,11 @@
   import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { getShell } from "./context";
+  import { shortcut } from "../keys";
   import MergePane from "./MergePane.svelte";
   import { MergeDocument, type MergeSourceSide } from "./mergeLayout";
   import type { ConflictParty } from "../status";
+  import { formatAgo } from "../format";
   import { loadTextMerge, mergeTextReady } from "./dialogs.svelte";
   import "./MergePanel.css";
 
@@ -286,7 +288,7 @@
   }
 
   function trapTab(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !panel) return;
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || !panel) return;
     const nodes = [...panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
       .filter((node) => node.tabIndex >= 0 && node.offsetParent !== null);
     if (nodes.length === 0) return;
@@ -316,6 +318,11 @@
     if (state === "modified") return shell.tr("chrome.sideModified");
     if (state === "deleted") return shell.tr("chrome.sideDeleted");
     return "";
+  }
+
+  function revisionsOf(party: ConflictParty | null | undefined) {
+    if (!party) return [];
+    return party.revisions.length > 0 ? party.revisions : party.commit ? [party.commit] : [];
   }
 
   function isoAt(at: number) {
@@ -374,7 +381,7 @@
 {/if}
 
 {#snippet mergeSurface()}
-    <div class="merge-panel standalone" data-layer="text-merge" bind:this={panel} role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1" onkeydown={(event) => { if (event.key === "Escape" && !shell.confirmAsk) { event.preventDefault(); event.stopPropagation(); closePanel(); return; } trapTab(event); }}>
+    <div class="merge-panel standalone" data-layer="text-merge" bind:this={panel} role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1" onkeydown={(event) => { if (!event.defaultPrevented && !event.isComposing && shortcut(event, true) === "exit" && !shell.confirmAsk) { event.preventDefault(); event.stopPropagation(); if (!event.repeat) closePanel(); return; } trapTab(event); }}>
       <header class="merge-panel-title">
         <strong>{shell.tr("dialog.mergeTitle")}</strong>
         {#if shell.mergeLoading}<span role="status">{shell.tr("chrome.reading")}</span>{/if}
@@ -412,13 +419,23 @@
               {#if leftParty && leftParty.state !== "unchanged"}<span class="merge-party-state">{stateText(leftParty.state)}</span>{/if}
             </label>
             {#if leftParty}
+              {@const revisions = revisionsOf(leftParty)}
               <div class="merge-party-info">
-                {#if leftParty.commit}
-                  <span class="merge-party-subject" title={leftParty.commit.subject}>{leftParty.commit.subject}</span>
-                  <span class="merge-party-meta">
-                    <code>{leftParty.commit.short}</code>
-                    <span title={leftParty.commit.email}>{leftParty.commit.author}</span>
-                    {#if leftParty.commit.at}<time datetime={isoAt(leftParty.commit.at)}>{shell.forkWhen(leftParty.commit.at)}</time>{/if}
+                {#if revisions.length > 0}
+                  <span class="merge-party-revisions">
+                    {#each revisions as revision (revision.id)}
+                      <span class="merge-party-revision">
+                        <span class="merge-party-revision-head">
+                          <span class="merge-party-subject" title={revision.subject}>{revision.subject}</span>
+                          {#if revision.at}<time class="merge-party-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                        </span>
+                        <span class="merge-party-meta">
+                          <code title={revision.id}>{revision.short}</code>
+                          <span title={revision.email}>{revision.author}</span>
+                          {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                        </span>
+                      </span>
+                    {/each}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(leftParty.bytes)}</span>
@@ -434,13 +451,23 @@
               {#if rightParty && rightParty.state !== "unchanged"}<span class="merge-party-state">{stateText(rightParty.state)}</span>{/if}
             </label>
             {#if rightParty}
+              {@const revisions = revisionsOf(rightParty)}
               <div class="merge-party-info">
-                {#if rightParty.commit}
-                  <span class="merge-party-subject" title={rightParty.commit.subject}>{rightParty.commit.subject}</span>
-                  <span class="merge-party-meta">
-                    <code>{rightParty.commit.short}</code>
-                    <span title={rightParty.commit.email}>{rightParty.commit.author}</span>
-                    {#if rightParty.commit.at}<time datetime={isoAt(rightParty.commit.at)}>{shell.forkWhen(rightParty.commit.at)}</time>{/if}
+                {#if revisions.length > 0}
+                  <span class="merge-party-revisions">
+                    {#each revisions as revision (revision.id)}
+                      <span class="merge-party-revision">
+                        <span class="merge-party-revision-head">
+                          <span class="merge-party-subject" title={revision.subject}>{revision.subject}</span>
+                          {#if revision.at}<time class="merge-party-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                        </span>
+                        <span class="merge-party-meta">
+                          <code title={revision.id}>{revision.short}</code>
+                          <span title={revision.email}>{revision.author}</span>
+                          {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                        </span>
+                      </span>
+                    {/each}
                   </span>
                 {:else}
                   <span class="merge-party-meta">{formatBytes(rightParty.bytes)}</span>
@@ -547,7 +574,7 @@
           <button class="text-button merge-continue" type="button" disabled={shell.mergeApplying || shell.conflicted} onclick={() => void shell.continueFlow()}>{shell.flowLabel()}</button>
         {/if}
         <button class="text-button" type="button" disabled={shell.mergeApplying} onclick={() => closePanel()}>{shell.tr("chrome.cancel")}</button>
-        <button class="commit" type="button" disabled={shell.mergeApplying || !canResolve} title={!canResolve ? shell.tr(shell.mergeKind === "file" ? "dialog.mergePickFile" : "dialog.mergeUnresolved", shell.mergeKind === "file" ? {} : { count: String(unresolved) }) : undefined} onclick={() => void resolve()}>{shell.tr("dialog.mergeResolve")}</button>
+        <button class="commit" type="button" data-dialog-primary disabled={shell.mergeApplying || !canResolve} title={!canResolve ? shell.tr(shell.mergeKind === "file" ? "dialog.mergePickFile" : "dialog.mergeUnresolved", shell.mergeKind === "file" ? {} : { count: String(unresolved) }) : shell.shortcutTitle(shell.tr("dialog.mergeResolve"), "dialogConfirm")} onclick={() => void resolve()}>{shell.tr("dialog.mergeResolve")}</button>
       </footer>
     </div>
 {/snippet}
@@ -562,17 +589,27 @@
         {#if party}<span class="merge-file-size">{formatBytes(party.bytes)}</span>{/if}
       {/if}
       {#if party}
+        {@const revisions = revisionsOf(party)}
         <div class="merge-file-title">
           <strong class="merge-file-side">{party.label}</strong>
           {#if party.state !== "unchanged"}<span class="merge-file-state">{stateText(party.state)}</span>{/if}
         </div>
-        {#if party.commit}
-          <p class="merge-file-subject" title={party.commit.subject}>{party.commit.subject}</p>
-          <dl class="merge-file-meta">
-            <div><dt>{shell.tr("chrome.commit")}</dt><dd><code>{party.commit.short}</code></dd></div>
-            <div><dt>{shell.tr("chrome.author")}</dt><dd title={party.commit.email}>{party.commit.author}</dd></div>
-            <div><dt>{shell.tr("dialog.mergeTime")}</dt><dd>{shell.forkWhen(party.commit.at)}</dd></div>
-          </dl>
+        {#if revisions.length > 0}
+          <span class="merge-file-revisions">
+            {#each revisions as revision (revision.id)}
+              <span class="merge-file-revision">
+                <span class="merge-file-revision-head">
+                  <span class="merge-file-subject" title={revision.subject}>{revision.subject}</span>
+                  {#if revision.at}<time class="merge-file-when" datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>{/if}
+                </span>
+                <span class="merge-file-meta-line">
+                  <code title={revision.id}>{revision.short}</code>
+                  <span title={revision.email}>{revision.author}</span>
+                  {#if revision.at}<time datetime={isoAt(revision.at)} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>{/if}
+                </span>
+              </span>
+            {/each}
+          </span>
         {/if}
         <button class="merge-file-choice" class:selected={side === fileSide} type="button" disabled={shell.mergeApplying} onclick={() => chooseFileSide(side)}>
           {shell.tr("dialog.mergeKeepSide", { name: party.label })}

@@ -61,6 +61,7 @@ for (const kind of ["tree", "blob", "history"] as const) {
           patchGen: 0, openGen: 0, contextGen: 0,
           path: "D:/history-review/old", repoPath() { return this.path; },
           viewing(path: string) { return path === this.path; }, message: String,
+          saveLayoutState() {},
           selectCommit: async () => { throw new Error("must not select an old commit"); },
         };
         try {

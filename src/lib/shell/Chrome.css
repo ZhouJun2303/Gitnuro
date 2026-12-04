@@ -513,7 +513,7 @@
 
 .tab-worktree-short { display: none; }
 
-@container tab-label (max-width: 88px) {
+@container tab-label (max-width: 104px) {
     .tab-worktree { padding-inline: 3px; }
     .tab-worktree-full { display: none; }
     .tab-worktree-short { display: inline; }

@@ -7,6 +7,7 @@
   import SplitHandle from "../SplitHandle.svelte";
   import CommitDetail from "./CommitDetail.svelte";
   import PaneMaxButton from "./PaneMaxButton.svelte";
+  import PaneFloatButton from "./PaneFloatButton.svelte";
   import WorktreeHistoryBar from "./WorktreeHistoryBar.svelte";
   import { worktreeName } from "./worktrees";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -54,8 +55,14 @@
   }
 </script>
 
-<div class="history-stage flex-fill">
-        {#if shell.maximizedPane !== "detail"}
+<div class="history-stage flex-fill" class:history-detached={shell.detachedPane === "history"} class:detail-detached={shell.detachedPane === "detail"} data-detached={shell.detachedPane ?? undefined}>
+        {#if shell.detachedPane === "history"}
+          <div class="detached-note" role="status">
+            <span>{shell.tr("chrome.detachedHistory")}</span>
+            <button class="text-button" type="button" onclick={() => shell.dockDetachedPane()}>{shell.tr("chrome.dockPane")}</button>
+          </div>
+        {:else if shell.maximizedPane !== "detail"}
+        <div class="history-panel">
         <div class="history-head">
           {#if shell.worktreeHistory}
             {#key shell.worktreeHistory.path}<WorktreeHistoryBar />{/key}
@@ -67,14 +74,14 @@
           {/if}
           <div class="pane-head">
             {#if shell.searchOpen.commit}
-              <input class="search" placeholder={shell.tr("chrome.findCommits")} aria-label={shell.tr("chrome.findCommits")} bind:this={shell.searchEl} bind:value={shell.commitQuery} use:focusOnMount oninput={onCommitQuery} oncompositionend={onCommitQuery} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); shell.commitSearchEnter(event); return; } if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); shell.stepCommitMatch(event.key === "ArrowDown" ? 1 : -1); return; } shell.searchKeys("commit", event); }} onblur={() => shell.searchBlur("commit")} />
+              <input class="search" data-panel-search="commit" placeholder={shell.tr("chrome.findCommits")} aria-label={shell.tr("chrome.findCommits")} bind:value={shell.commitQuery} use:focusOnMount oninput={onCommitQuery} oncompositionend={onCommitQuery} onkeydown={(event) => { if (event.isComposing) return; if (!event.ctrlKey && !event.metaKey && !event.altKey) { if (event.key === "Enter") { event.preventDefault(); shell.commitSearchEnter(event); return; } if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); shell.stepCommitMatch(event.key === "ArrowDown" ? 1 : -1); return; } } shell.searchKeys("commit", event); }} onblur={() => shell.searchBlur("commit")} />
               {#if shell.commitQuery.trim() && !/^[sg]:/i.test(shell.commitQuery.trim())}
                 <span class="count match-count" data-match-count={shell.commitMatchIndexes.length} aria-live="polite">{shell.commitMatchLabel()}</span>
                 {#if shell.commitMatchIndexes.length > 1}
-                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.previousMatch")} title={shell.tr("chrome.previousMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(-1)}>
+                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.previousMatch")} title={shell.shortcutTitle(shell.tr("chrome.previousMatch"), "previousMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(-1)}>
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5 8 5.5l4 5"/></svg>
                   </button>
-                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.nextMatch")} title={shell.tr("chrome.nextMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(1)}>
+                  <button class="icon-btn match-nav" type="button" aria-label={shell.tr("chrome.nextMatch")} title={shell.shortcutTitle(shell.tr("chrome.nextMatch"), "nextMatch")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.stepCommitMatch(1)}>
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5 8 10.5l4-5"/></svg>
                   </button>
                 {/if}
@@ -84,9 +91,10 @@
             {/if}
             {@render searchToggle("commit", shell.tr("chrome.findCommits"))}
             {#if shell.historyFilter}
-              <button class="text-button" type="button" onclick={() => { shell.historyFilter = ""; void shell.loadContext(); }}>{shell.tr("chrome.allCommits")}</button>
+              <button class="text-button" type="button" onclick={() => shell.clearHistoryFileFilter()}>{shell.tr("chrome.allCommits")}</button>
             {/if}
-            <PaneMaxButton pane="history" />
+            {#if !shell.standalone}<PaneMaxButton pane="history" />{/if}
+            <PaneFloatButton pane="history" />
           </div>
         </div>
         <section class="history flex-fill" bind:this={shell.historyEl} bind:clientHeight={shell.historyHeight} use:syncVirtualScroll={{ ...historyScrollSync, contentKey: historyContentKey }} onscroll={onHistoryScroll}>
@@ -253,9 +261,10 @@
             {/if}
           {/if}
         </section>
+        </div>
         {/if}
 
-        {#if !shell.maximizedPane}
+        {#if !shell.maximizedPane && !shell.detachedPane && shell.standalone !== "commits"}
         <SplitHandle
           direction="horizontal"
           bind:size={shell.historyDetailHeight}
@@ -268,8 +277,15 @@
         />
         {/if}
 
-        {#if shell.maximizedPane !== "history"}
+        {#if shell.maximizedPane !== "history" && shell.detachedPane !== "detail" && shell.standalone !== "commits"}
         <CommitDetail />
+        {/if}
+
+        {#if shell.detachedPane === "detail"}
+          <div class="detached-note bottom" role="status">
+            <span>{shell.tr("chrome.detachedDetail")}</span>
+            <button class="text-button" type="button" onclick={() => shell.dockDetachedPane()}>{shell.tr("chrome.dockPane")}</button>
+          </div>
         {/if}
 
       </div>
@@ -354,7 +370,7 @@
     {/snippet}
 
 {#snippet searchToggle(key: SearchKey, label: string)}
-    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" aria-label={label} aria-pressed={shell.searchOpen[key]} title={label} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
+    <button class="icon-btn search-toggle" class:on={shell.searchOpen[key]} type="button" data-panel-search-toggle={key} aria-label={label} aria-pressed={shell.searchOpen[key]} title={shell.shortcutTitle(label, "search")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch(key)}>
       {#if shell.searchOpen[key]}
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
       {:else}

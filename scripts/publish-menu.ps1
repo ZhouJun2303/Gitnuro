@@ -340,12 +340,7 @@ function Install-FastLocalApp([string]$Version) {
 
     $running = Get-InstallProcess $installedExe
     if ($running.Count -gt 0) {
-        Write-Host "AweGit 正在运行，替换前要先关闭它。"
-        $answer = Read-Host "直接回车关闭并继续，输入 n 取消替换"
-        if ($answer -and $answer -ne "y" -and $answer -ne "Y") {
-            Write-Host "没有替换本机版本。构建好的程序在 $built"
-            return
-        }
+        Write-Host "AweGit 正在运行，自动关闭以便替换本机 exe"
         foreach ($item in $running) { Stop-Process -Id $item.Id -Force -ErrorAction SilentlyContinue }
         for ($i = 0; $i -lt 20; $i++) {
             if ((Get-InstallProcess $installedExe).Count -eq 0) { break }
@@ -393,6 +388,8 @@ function Install-FastLocalApp([string]$Version) {
         Write-Host "本机 $installedExe 是 $found，和刚构建的 $marker 不一致，替换没有生效，请确认。"
     } else {
         Write-Host "已替换本机安装：$installedExe（$marker，版本 $Version，本地快速构建，没有改版本号，也没有上传）"
+        Start-Process -FilePath $installedExe -WorkingDirectory $installDir
+        Write-Host "已启动 AweGit"
     }
 }
 
@@ -644,20 +641,11 @@ function Invoke-ReleaseFlow {
         Write-Host "只打包，不上传"
     }
 
-    if (-not $Confirm) {
-        if ($FastInstall) {
-            # Item 9 is the quick local loop: Enter starts, n cancels.
-            $answer = Read-Host "直接回车开始，输入 n 取消"
-            if ($answer -and $answer -ne "y" -and $answer -ne "Y") {
-                Write-Host "已取消"
-                return $false
-            }
-        } else {
-            $answer = Read-Host "输入 y 开始"
-            if ($answer -ne "y" -and $answer -ne "Y") {
-                Write-Host "已取消"
-                return $false
-            }
+    if (-not $Confirm -and -not $FastInstall) {
+        $answer = Read-Host "输入 y 开始"
+        if ($answer -ne "y" -and $answer -ne "Y") {
+            Write-Host "已取消"
+            return $false
         }
     }
 

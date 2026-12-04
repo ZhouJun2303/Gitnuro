@@ -147,7 +147,8 @@ export function reloadWorktreeHistory(shell: ShellState) {
   shell.commitSelection.clear();
   shell.historyTop = 0;
   shell.commitsLive = [];
-  void shell.loadContext(undefined, { history: true, flow: false }).catch((error) => {
+  shell.shareHistoryScope();
+  void shell.loadContext(undefined, { history: true, flow: false }, { cancel: shell.standalone !== "commits" }).catch((error) => {
     shell.actionError = shell.message(error);
   });
 }

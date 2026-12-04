@@ -2,8 +2,9 @@
 //! never a copy of the whole graph. Git remains the authority for resolution.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -211,6 +212,8 @@ fn open(repo: &Path, id: &str) {
             Some(id),
             Some(1280.0),
             Some(840.0),
+            None,
+            None,
         ) {
             super::perf::write("WARN", "operation-flow-window", &error);
         }
@@ -237,17 +240,18 @@ impl Session {
             let path = self
                 .directory
                 .join(format!("{}.jsonl", data.snapshot.summary.id));
-            let mut file = OpenOptions::new()
+            let file = OpenOptions::new()
                 .append(true)
                 .create(true)
                 .open(path)
                 .map_err(|error| error.to_string())?;
-            serde_json::to_writer(&mut file, &delta).map_err(|error| error.to_string())?;
-            file.write_all(b"\n").map_err(|error| error.to_string())?;
+            let mut journal = BufWriter::new(file);
+            serde_json::to_writer(&mut journal, &delta).map_err(|error| error.to_string())?;
+            journal.write_all(b"\n").map_err(|error| error.to_string())?;
+            journal.flush().map_err(|error| error.to_string())?;
             // The summary is a small index. The append-only journal is authoritative.
-            let index = self
-                .directory
-                .join(format!("{}.json", data.snapshot.summary.id));
+            let name = OsString::from(format!("{}.json", data.snapshot.summary.id));
+            let index = self.directory.join(&name);
             let temporary = index.with_extension("tmp");
             fs::write(
                 &temporary,
@@ -257,8 +261,8 @@ impl Session {
             fs::rename(&temporary, &index).map_err(|error| error.to_string())?;
             let history = history_index(&self.directory);
             let mut history = history.lock().unwrap_or_else(|error| error.into_inner());
-            history.paths.insert(index.clone());
-            history.summaries.insert(index.clone(), (file_stamp(&index), data.snapshot.summary.clone()));
+            history.names.insert(name.clone());
+            history.summaries.insert(name, (file_stamp(&index), data.snapshot.summary.clone()));
             Ok(())
         })();
         if let Err(error) = result {
@@ -285,10 +289,10 @@ impl Session {
         let round = at
             .map(|index| data.snapshot.nodes[index].round)
             .unwrap_or(data.round);
-        let event_paths: HashSet<_> = event.files.iter().map(|file| file.path.as_str()).collect();
         let repeat_of = if let Some(index) = at {
             data.snapshot.nodes[index].repeat_of.clone()
         } else if event.kind == "conflict" {
+            let event_paths: HashSet<_> = event.files.iter().map(|file| file.path.as_str()).collect();
             data.snapshot
                 .nodes
                 .iter()
@@ -1288,8 +1292,8 @@ fn file_stamp(path: &Path) -> FileStamp {
 
 #[derive(Default)]
 struct HistoryIndex {
-    paths: BTreeSet<PathBuf>,
-    summaries: HashMap<PathBuf, (FileStamp, Summary)>,
+    names: BTreeSet<OsString>,
+    summaries: HashMap<OsString, (FileStamp, Summary)>,
     directory_stamp: FileStamp,
     verified_at: Option<Instant>,
     #[cfg(test)]
@@ -1317,27 +1321,33 @@ pub fn history(repo: &Path, offset: usize, limit: usize) -> Result<Vec<Summary>,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error.to_string()),
         };
-        index.paths = entries.filter_map(Result::ok).map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json")).collect();
-        let known = index.paths.clone();
-        index.summaries.retain(|path, _| known.contains(path));
+        let names: BTreeSet<_> = entries.filter_map(Result::ok).map(|entry| entry.file_name())
+            .filter(|name| Path::new(name).extension().is_some_and(|ext| ext == "json")).collect();
+        index.summaries.retain(|name, _| names.contains(name));
+        index.names = names;
         index.directory_stamp = stamp;
         index.verified_at = Some(Instant::now());
     }
-    let paths: Vec<_> = index.paths.iter().rev().skip(offset).take(limit.min(100)).cloned().collect();
-    let mut summaries = Vec::with_capacity(paths.len());
-    for path in paths {
-        let stamp = file_stamp(&path);
-        if let Some((cached_stamp, summary)) = index.summaries.get(&path) {
+    let names: Vec<_> = index.names.iter().rev().skip(offset).take(limit.min(100)).cloned().collect();
+    let mut summaries = Vec::with_capacity(names.len());
+    let mut bytes = Vec::new();
+    for name in names {
+        let path = directory.join(&name);
+        if let Some((cached_stamp, summary)) = index.summaries.get(&name) {
+            let stamp = file_stamp(&path);
             if stamp.is_some() && *cached_stamp == stamp {
                 summaries.push(summary.clone());
                 continue;
             }
         }
         #[cfg(test)] { index.reads += 1; }
-        if let Some(summary) = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Summary>(&bytes).ok()) {
+        let Ok(mut file) = fs::File::open(&path) else { continue };
+        let stamp = file.metadata().ok().and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+        bytes.clear();
+        if file.read_to_end(&mut bytes).is_err() { continue; }
+        if let Ok(summary) = serde_json::from_slice::<Summary>(&bytes) {
             summaries.push(summary.clone());
-            index.summaries.insert(path, (stamp, summary));
+            index.summaries.insert(name, (stamp, summary));
         }
     }
     Ok(summaries)
@@ -2536,7 +2546,7 @@ mod tests {
     }
 
     #[test]
-    fn git_directory_cache_is_shared_and_worktree_specific() {
+    fn git_directory_lookup_is_worktree_specific() {
         let repo = Repo::new();
         let linked = repo.0.join("linked");
         repo.git(&["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
@@ -2564,6 +2574,6 @@ mod tests {
                 assert_eq!(flow::git_dir(path).unwrap(), *expected);
             }
         });
-        assert_eq!(calls, 0, "directory reads must share the same cache");
+        assert_eq!(calls, 0, "directory metadata must be read without spawning Git");
     }
 }

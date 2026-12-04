@@ -73,6 +73,60 @@ test("diff toolbar hides context controls while showing the whole file", async (
   await expect(ignore).toHaveAttribute("aria-pressed", "true");
 });
 
+test("commit changes reuse the diff toolbar", async ({ page }) => {
+  await pinLabSettings(page, { diffContext: 3, showEntireFile: false, diffWordWrap: false, ignoreSpace: false });
+  await openLabScene(page, "commit-changes-long", "[data-detail-diff-toolbar] [data-diff-toolbar]", { locale: "zh" });
+  const toolbar = page.locator("[data-detail-diff-toolbar] [data-diff-toolbar]");
+  await expect(toolbar.locator(".diff-toolbar-value")).toHaveText("3");
+  await expect(toolbar.getByRole("button", { name: /显示整个文件|Show whole file/ })).toHaveAttribute("aria-pressed", "false");
+
+  const ignored = page.waitForRequest((request) => {
+    if (!request.url().includes("/__lab/invoke")) return false;
+    const body = request.postData() ?? "";
+    return body.includes('"show_commit_file"') && body.includes('"ignoreSpace":true');
+  });
+  await toolbar.getByRole("button", { name: /忽略空白|Ignore whitespace/ }).click();
+  await ignored;
+  await expect(toolbar.getByRole("button", { name: /忽略空白|Ignore whitespace/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".detail-pane .diff-body")).toBeVisible();
+
+  const narrowed = page.waitForRequest((request) => {
+    if (!request.url().includes("/__lab/invoke")) return false;
+    const body = request.postData() ?? "";
+    return body.includes('"show_commit_file"') && body.includes('"unified":4') && body.includes('"ignoreSpace":true');
+  });
+  await toolbar.getByRole("button", { name: /增加上下文行|Show more context lines/ }).click();
+  await narrowed;
+  await expect(toolbar.locator(".diff-toolbar-value")).toHaveText("4");
+});
+
+test("baseline diff reuses the diff toolbar", async ({ page }) => {
+  await pinLabSettings(page, { diffContext: 3, showEntireFile: false, ignoreSpace: false });
+  await openLabScene(page, "history-baseline", "[data-detail-diff-toolbar] [data-diff-toolbar]", { locale: "zh" });
+  const toolbar = page.locator("[data-detail-diff-toolbar] [data-diff-toolbar]");
+  const reloaded = page.waitForRequest((request) => {
+    if (!request.url().includes("/__lab/invoke")) return false;
+    const body = request.postData() ?? "";
+    return body.includes('"baseline_file"') && body.includes('"ignoreSpace":true');
+  });
+  await toolbar.getByRole("button", { name: /忽略空白|Ignore whitespace/ }).click();
+  await reloaded;
+  await expect(toolbar.getByRole("button", { name: /忽略空白|Ignore whitespace/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`commit changes toolbar renders in ${theme}`, async ({ page }) => {
+    await openLabScene(page, "commit-changes-long", "[data-detail-diff-toolbar] [data-diff-toolbar]", { theme, locale: "zh" });
+    const toolbar = page.locator("[data-detail-diff-toolbar]");
+    const fits = await toolbar.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.right <= node.ownerDocument.documentElement.clientWidth + 1;
+    });
+    expect(fits).toBe(true);
+    await expect(toolbar.getByRole("button", { name: /忽略空白|Ignore whitespace/ })).toBeVisible();
+  });
+}
+
 test("pushbox commits and pushes", async () => {
   const layout = (await lab("lab_layout")) as { pushbox: string; remotePush: string };
   const summary = `lab: record the push note ${Date.now()}`;
@@ -260,7 +314,7 @@ test("merge panel names the commit behind each side", async ({ page }) => {
   await expect(page.locator(".merge-party-subject")).toHaveCount(2);
   await expect(page.locator(".merge-party-meta code")).toHaveCount(2);
   await expect(page.locator(".merge-file-subject")).toHaveCount(2);
-  await expect(page.locator(".merge-file-meta dd").first()).not.toBeEmpty();
+  await expect(page.locator(".merge-file-meta-line").first()).not.toBeEmpty();
 });
 
 test("rebase rows start checked and can be excluded", async ({ page }) => {
@@ -1076,6 +1130,26 @@ test("commit detail filter narrows files in every tab", async ({ page }) => {
 
   await page.locator(".detail-filter").press("Escape");
   await expect(page.locator(".detail-filter")).toHaveCount(0);
+});
+
+test("clearing the file filter keeps the selected file in the cumulative diff", async ({ page }) => {
+  await openLabScene(page, "history-baseline", ".baseline-bar", { locale: "zh" });
+  const selected = page.locator(".detail-tree .tree-row.selected");
+  await page.locator(".detail-tree .tree-row", { hasText: "file-03.txt" }).first().click();
+  await expect(page.locator(".history-file-head span")).toHaveText("pending/file-03.txt");
+
+  // Fold the folder that holds the selected file, so clearing the filter has to
+  // reopen it instead of hiding the selection again.
+  await page.locator(".detail-tree .tree-row").filter({ has: page.locator(".tree-icon.folder") }).filter({ hasText: /pending/ }).first().click();
+  await expect(selected).toHaveCount(0);
+
+  await page.locator(".detail-tools .search-toggle").click();
+  await page.locator(".detail-filter").fill("file-03.txt");
+  await expect(selected).toBeVisible();
+
+  await page.locator(".detail-tools .search-toggle").click();
+  await expect(page.locator(".detail-filter")).toHaveCount(0);
+  await expect(selected.locator(".name")).toHaveText("file-03.txt");
 });
 
 test("history restores its scroll position after switching sections", async ({ page }) => {

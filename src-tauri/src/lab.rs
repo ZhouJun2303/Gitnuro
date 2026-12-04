@@ -374,6 +374,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "id")?,
             req(args, "file")?,
             req(args, "unified")?,
+            req(args, "ignore_space")?,
         )),
         "in_progress" => done_result(super::in_progress(req(args, "path")?)),
         "file_history" => done_result(super::file_history(req(args, "path")?, req(args, "file")?, req(args, "limit")?, req(args, "offset")?)),
@@ -450,7 +451,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
                 paste_required: args.get("kind").and_then(Value::as_str) == Some("desktop"),
             })
         }
-        "clipboard_text" => done("lab clipboard"),
+        "clipboard_text" => done("https://example.invalid/team/clipboard-demo.git"),
         "pick_directory" => done(Some(lab_root()?.join("repos").display().to_string())),
         "pick_file" => {
             let kind: Option<String> = req(args, "kind")?;
@@ -501,6 +502,21 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "to")?,
             req(args, "file")?,
             req(args, "unified")?,
+            req(args, "ignore_space")?,
+        )),
+        "commit_on_branch" => done_result(super::commit_on_branch(req(args, "path")?, req(args, "id")?)),
+        "baseline_files" => done_result(super::baseline_files(req(args, "path")?, req(args, "base")?, req(args, "fakeIgnore")?)),
+        "baseline_file" => done_result(super::baseline_file(
+            req(args, "path")?,
+            req(args, "base")?,
+            req(args, "file")?,
+            req(args, "unified")?,
+            req(args, "ignore_space")?,
+        )),
+        "baseline_file_history" => done_result(super::baseline_file_history(
+            req(args, "path")?,
+            req(args, "base")?,
+            req(args, "file")?,
         )),
         "set_repo_author" => done_result(super::set_repo_author(req(args, "path")?, req(args, "name")?, req(args, "email")?)),
         "revision_preview" => done_result(super::revision_preview(req(args, "path")?, req(args, "rev")?, req(args, "file")?)),

@@ -1172,3 +1172,4 @@ input[type="checkbox"]:disabled,
 .twist { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary); }
 
 .summary-input.over { color: var(--deleted); }
+

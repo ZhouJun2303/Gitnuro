@@ -311,3 +311,59 @@ fn excel_diff_reads_two_revisions_and_a_missing_side() {
     assert!(added.old.is_none());
     assert_eq!(status_of(&added, "Data"), ExcelSheetStatus::Inserted);
 }
+
+#[test]
+fn excel_diff_reads_unmerged_conflict_stages() {
+    let repo = repo();
+    write_book(
+        &repo,
+        "book.xlsx",
+        &xlsx(&[("Data", &[&["name", "value"], &["a", "1"]])]),
+    );
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "base"]);
+    repo.git(&["checkout", "-b", "topic"]);
+    write_book(
+        &repo,
+        "book.xlsx",
+        &xlsx(&[("Data", &[&["name", "value"], &["a", "2"]])]),
+    );
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "topic"]);
+    repo.git(&["checkout", "main"]);
+    write_book(
+        &repo,
+        "book.xlsx",
+        &xlsx(&[("Data", &[&["name", "value"], &["a", "3"]])]),
+    );
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "main"]);
+    assert_eq!(repo.code(&["merge", "topic"]), 1);
+
+    // Stage 3 is the incoming side and stage 2 the current one.
+    let diff = excel_diff(
+        &repo.path,
+        "book.xlsx",
+        None,
+        Some(&ExcelSource::Stage { stage: 3 }),
+        Some(&ExcelSource::Stage { stage: 2 }),
+    )
+    .unwrap();
+    assert_eq!(status_of(&diff, "Data"), ExcelSheetStatus::Modified);
+    let sheet = &diff.sheets[0];
+    assert_eq!(sheet.changes.len(), 1);
+    assert_eq!(sheet.changes[0].status, CELL_MODIFIED);
+    assert_eq!(sheet.changes[0].old_row, Some(1));
+    assert_eq!(sheet.changes[0].new_row, Some(1));
+
+    let with_base = excel_diff(
+        &repo.path,
+        "book.xlsx",
+        None,
+        Some(&ExcelSource::Stage { stage: 1 }),
+        Some(&ExcelSource::Stage { stage: 2 }),
+    )
+    .unwrap();
+    assert!(with_base.old.is_some());
+    assert_eq!(status_of(&with_base, "Data"), ExcelSheetStatus::Modified);
+}

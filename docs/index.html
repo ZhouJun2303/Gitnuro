@@ -408,8 +408,8 @@ bonus = 1</pre>
       <p class="kicker" data-zh>快捷键</p><p class="kicker" data-en>Shortcuts</p>
       <h2 data-zh>键盘上能做完的事</h2>
       <h2 data-en>Most things have a key</h2>
-      <p class="sub" data-zh>下面是 Windows 上的按键。macOS 上，除了切换标签的 Ctrl+Tab / Ctrl+Shift+Tab 和最大化区域的 Ctrl+M，其余带 Ctrl 的组合改为 Command；方向键仍是上、下。Escape 关闭当前对话框。快捷键可以在偏好设置 → 键盘快捷键里录制、清除和恢复默认。终端可以在仓库菜单或 Ctrl+Alt+Shift+T 打开。</p>
-      <p class="sub" data-en>These are the Windows keys. On macOS, every Ctrl combination becomes Command except Ctrl+Tab / Ctrl+Shift+Tab for tab switching and Ctrl+M for maximizing a pane; the arrow keys stay the same. Escape closes the current dialog. Shortcuts can be recorded, cleared, and reset under Preferences → Shortcuts. The terminal opens from the repository menu or with Ctrl+Alt+Shift+T.</p>
+      <p class="sub" data-zh>下面是 Windows 上的按键。macOS 上，切换标签的 Ctrl+Tab / Ctrl+Shift+Tab、最大化区域的 Ctrl+M 和独立窗口的 Ctrl+D 使用 Control，其余带 Ctrl 的组合使用 Command。搜索、确认和浏览快捷键由当前面板或最上层弹窗处理。Escape 优先清空有内容的弹窗搜索框，再关闭当前弹窗。快捷键可以在偏好设置 → 键盘快捷键里录制、清除和恢复默认。</p>
+      <p class="sub" data-en>These are the Windows keys. On macOS, tab switching, pane maximization, and window detachment use Control. The other Ctrl combinations use Command. Search, confirm, and browse shortcuts follow the active pane or topmost dialog. Escape clears the focused dialog search field first, then closes the dialog. Record, clear, or reset keys under Preferences → Shortcuts.</p>
       <table class="keys">
         <tbody>
           <tr><td><span data-zh>刷新</span><span data-en>Refresh</span></td><td><span class="kbd">F5</span> / <span class="kbd">Ctrl+R</span></td></tr>
@@ -431,13 +431,20 @@ bonus = 1</pre>
           <tr><td><span data-zh>打开仓库</span><span data-en>Open repository</span></td><td><span class="kbd">Ctrl+O</span> / <span class="kbd">Ctrl+T</span></td></tr>
           <tr><td><span data-zh>关闭标签页</span><span data-en>Close tab</span></td><td><span class="kbd">Ctrl+W</span></td></tr>
           <tr><td><span data-zh>重新打开关闭的标签</span><span data-en>Reopen closed tab</span></td><td><span class="kbd">Ctrl+Shift+T</span></td></tr>
-          <tr><td><span data-zh>上一个 / 下一个标签</span><span data-en>Previous / next tab</span></td><td><span class="kbd">Ctrl+Shift+Tab</span> / <span class="kbd">Ctrl+Tab</span></td></tr>
+          <tr><td><span data-zh>上一个 / 下一个标签或弹窗页签</span><span data-en>Previous / next repository or dialog tab</span></td><td><span class="kbd">Ctrl+Shift+Tab</span> / <span class="kbd">Ctrl+Tab</span></td></tr>
           <tr><td><span data-zh>变更 / 历史</span><span data-en>Changes / history</span></td><td><span class="kbd">Ctrl+1</span> / <span class="kbd">Ctrl+2</span></td></tr>
           <tr><td><span data-zh>当前分支 / 所有分支</span><span data-en>Current / all branches</span></td><td><span class="kbd">Ctrl+Shift+A</span></td></tr>
           <tr><td><span data-zh>定位当前分支</span><span data-en>Reveal current branch</span></td><td><span class="kbd">Ctrl+0</span></td></tr>
           <tr><td><span data-zh>最大化 / 恢复当前区域</span><span data-en>Maximize / restore the current pane</span></td><td><span class="kbd">Ctrl+M</span></td></tr>
+          <tr><td><span data-zh>独立窗口 / 还原提交列表或详情</span><span data-en>Detach / dock the commit list or detail</span></td><td><span class="kbd">Ctrl+D</span></td></tr>
           <tr><td><span data-zh>快速启动</span><span data-en>Quick launch</span></td><td><span class="kbd">Ctrl+K</span> / <span class="kbd">Ctrl+P</span></td></tr>
-          <tr><td><span data-zh>搜索提交</span><span data-en>Search commits</span></td><td><span class="kbd">Ctrl+F</span></td></tr>
+          <tr><td><span data-zh>搜索当前面板</span><span data-en>Search current panel</span></td><td><span class="kbd">Ctrl+F</span></td></tr>
+          <tr><td><span data-zh>搜索提交</span><span data-en>Search commits</span></td><td><span class="kbd">Ctrl+Shift+2</span></td></tr>
+          <tr><td><span data-zh>下一条 / 上一条提交匹配</span><span data-en>Next / previous commit match</span></td><td><span class="kbd">F3</span> / <span class="kbd">Shift+F3</span></td></tr>
+          <tr><td><span data-zh>仓库管理器</span><span data-en>Repository manager</span></td><td><span class="kbd">Ctrl+Shift+O</span></td></tr>
+          <tr><td><span data-zh>命令历史</span><span data-en>Command history</span></td><td><span class="kbd">Ctrl+Shift+J</span></td></tr>
+          <tr><td><span data-zh>确认当前弹窗</span><span data-en>Confirm the active dialog</span></td><td><span class="kbd">Ctrl+Enter</span></td></tr>
+          <tr><td><span data-zh>浏览当前弹窗的文件或目录</span><span data-en>Browse for a file or folder in the active dialog</span></td><td><span class="kbd">Ctrl+O</span></td></tr>
           <tr><td><span data-zh>后退 / 前进</span><span data-en>Back / forward</span></td><td><span class="kbd">Alt+Left</span> / <span class="kbd">Alt+Right</span></td></tr>
           <tr><td><span data-zh>设置</span><span data-en>Settings</span></td><td><span class="kbd">Ctrl+,</span></td></tr>
           <tr><td><span data-zh>切换中英文</span><span data-en>Switch Chinese / English</span></td><td><span class="kbd">Ctrl+Alt+L</span></td></tr>
@@ -462,6 +469,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>仓库本身</h3><h3 data-en>The repository</h3>
+          <p data-zh>主窗口在前台空闲时，检测到剪贴板里的 Git 仓库地址就会打开克隆窗口并填好地址。同一个地址每次运行只提示一次，确认后开始克隆。</p>
+          <p data-en>When the main window is idle in the foreground, a Git repository URL on the clipboard opens a prefilled Clone dialog. Each URL prompts once per run. Confirm the dialog to start cloning.</p>
           <p data-zh>文件菜单可以克隆、打开或新建仓库。克隆在后台进行，并连同子模块一起检出。Git Flow 从仓库菜单打开。子模块和工作树列在侧栏，子模块会标出分支与配置不符、游离 HEAD、提交与主仓库记录不一致、未初始化和未提交改动，正常时显示所在分支或固定提交。LFS 文件可以查看，也可以锁定和解锁。已合并的分支可以一批删掉。自定义命令可以给所有仓库，也可以只给当前仓库，需要时再提问。SSH 配置可以在这里改。终端和资源管理器从仓库菜单打开。项目标签的 AgentGUI 打开已经检测到的 Agent 桌面，并带上当前仓库；没检测到的不显示。</p>
           <p data-en>The File menu clones, opens, or creates a repository. A clone runs in the background and checks out its submodules too. Git Flow opens from the repository menu. Submodules and worktrees sit in the sidebar. A submodule is marked when its branch differs from the configuration, when it sits on a detached HEAD, when its commit differs from the superproject record, when it is not initialized, or when it has uncommitted changes; a healthy one shows its branch or pinned commit. LFS files can be listed, locked, and unlocked. Merged branches can be deleted together. A custom command can be shared or limited to one repository, and it can ask for a value. The SSH config can be edited here. Terminal and the file manager open from the repository menu. AgentGUI on a project tab opens a detected agent desktop on that repository and stays hidden until detection finds one.</p>
         </article>
@@ -504,8 +513,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>界面一直能点</h3><h3 data-en>The window stays usable</h3>
-          <p data-zh>长列表只画窗口里的行。耗时的获取、拉取、推送和检出会显示阶段百分比进度，切换仓库先画一页历史，其余在后台补齐。写操作按仓库排队，后台慢的时候界面先保持可操作。语言可以中文、英文或跟随系统。主题提供 Apple Liquid Glass（默认）、经典白色和 VS Code 黑色，也支持跟随系统。历史的侧栏、提交列表和提交详情各有一个最大化按钮，Ctrl+M 也能切换；外观菜单里的「重置布局」一键恢复各面板的默认大小。Windows 安装包自带 MinGit，macOS 使用系统 Git。</p>
-          <p data-en>A long list draws the rows in the window. Long fetches, pulls, pushes, and checkouts show phase percentages, and switching repositories draws the first page of history before the rest arrives in the background. Writes queue per repository, so a slow git leaves the window usable. Language is Chinese, English, or the system. Choose Apple Liquid Glass (default), Classic White, VS Code Dark, or follow the system. The sidebar, commit list, and commit detail each have a maximize button, Ctrl+M toggles the pane under the pointer, and Reset layout in the Appearance menu restores the default pane sizes. Windows builds include MinGit. macOS uses the system Git.</p>
+          <p data-zh>长列表只画窗口里的行。耗时的获取、拉取、推送和检出会显示阶段百分比进度，切换仓库先画一页历史，其余在后台补齐。写操作按仓库排队，后台慢的时候界面先保持可操作。语言可以中文、英文或跟随系统。主题提供 Apple Liquid Glass（默认）、经典白色和 VS Code 黑色，也支持跟随系统。历史的侧栏、提交列表和提交详情各有一个最大化按钮，Ctrl+M 也能切换；提交列表和提交详情还能在独立窗口中打开，可自由调整大小和位置并记住，Ctrl+D 也能切换，关掉窗口或选「重置布局」放回。外观菜单里的「重置布局」一键恢复各面板的默认大小。Windows 安装包自带 MinGit，macOS 使用系统 Git。</p>
+          <p data-en>A long list draws the rows in the window. Long fetches, pulls, pushes, and checkouts show phase percentages, and switching repositories draws the first page of history before the rest arrives in the background. Writes queue per repository, so a slow git leaves the window usable. Language is Chinese, English, or the system. Choose Apple Liquid Glass (default), Classic White, VS Code Dark, or follow the system. The sidebar, commit list, and commit detail each have a maximize button, and Ctrl+M toggles the pane under the pointer. The commit list and commit detail can also open in their own windows, which can be resized, moved, and remember their geometry; Ctrl+D toggles that window, and closing it or choosing Reset layout docks the pane. Reset layout in the Appearance menu restores the default pane sizes. Windows builds include MinGit. macOS uses the system Git.</p>
         </article>
       </div>
     </section>

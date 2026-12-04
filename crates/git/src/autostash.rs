@@ -70,6 +70,7 @@ pub(crate) fn push_for_tree(repo: &Path, label: &str, target: Option<&str>) -> R
     let mut args = vec![
         "stash",
         "push",
+        "--quiet",
         "-m",
         message.as_str(),
     ];
@@ -101,7 +102,7 @@ pub(crate) fn push_for_tree(repo: &Path, label: &str, target: Option<&str>) -> R
     }
     if let Err(error) = set_pending_autostash(repo, Some(&oid), &index_only) {
         // Do not leave the work tree empty behind an error the caller will report.
-        if run(repo, &["stash", "apply", "--index", "stash@{0}"])
+        if run(repo, &["stash", "apply", "--quiet", "--index", "stash@{0}"])
             .and_then(|_| restore_worktree_deletions(repo, &oid, &index_only)).is_ok() {
             let _ = run(repo, &["stash", "drop", "stash@{0}"]);
         }
@@ -151,7 +152,8 @@ fn finish_saved(repo: &Path) -> Result<Restored, Error> {
     let mut restored_without_index = false;
     let applied = {
         let _phase = crate::timing_phase("autostash-restore");
-        let indexed = run(repo, &["stash", "apply", "--index", &oid]);
+        // The caller refreshes the workspace after applying the saved index.
+        let indexed = run(repo, &["stash", "apply", "--quiet", "--index", &oid]);
         // Git applies the saved index patch before touching the worktree. This
         // specific failure means that patch no longer fits the new HEAD; Git
         // explicitly asks us to merge the saved contents without --index.
@@ -159,7 +161,7 @@ fn finish_saved(repo: &Path) -> Result<Restored, Error> {
         let applied = match indexed {
             Err(error) if error.to_string().contains("conflicts in index. Try without --index.") && !has_unmerged(repo) => {
                 restored_without_index = true;
-                run(repo, &["stash", "apply", &oid])
+                run(repo, &["stash", "apply", "--quiet", &oid])
             }
             result => result,
         };

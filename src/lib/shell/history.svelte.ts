@@ -25,6 +25,7 @@ import {
 import type { StoredError } from "./types";
 import type { ShellState } from "./state.svelte";
 import type { CommitSelectionEvent } from "./commitSelection.svelte";
+import { closeBaseline } from "./baseline.svelte";
 
 const ERROR_KEY = "awegit-errors";
 const PATCH_CACHE_LIMIT = 100;
@@ -239,13 +240,14 @@ function readCancelled(error: unknown) {
     return /awegit:cancelled:/i.test(text);
 }
 
-export function loadContext(shell: ShellState, operation?: string, parts: ContextParts = { history: true, flow: true }): Promise<void> {
+export function loadContext(shell: ShellState, operation?: string, parts: ContextParts = { history: true, flow: true }, options: { cancel?: boolean } = {}): Promise<void> {
     // Publishing the status and refs changes the resolved branch scope during an open.
     const key = JSON.stringify([shell.openGen, historyInputs(shell), shell.settings.commitSort, shell.logLimit, parts, operation]);
     const current = contextReads.get(shell);
     if (current?.key === key) return current.promise;
     const path = shell.repoPath();
-    if (path) cancelReads(path, [...STATUS_READS, "repository_refs", "in_progress", "merge_state"]);
+    // A filter click in another window must not cancel the reads that window is refreshing.
+    if (path && options.cancel !== false) cancelReads(path, [...STATUS_READS, "repository_refs", "in_progress", "merge_state"]);
     const promise = readContext(shell, operation, parts).catch((error) => {
       // Changing the branch filter intentionally cancels the previous read.
       // Callers often fire-and-forget this refresh, so an expected cancellation
@@ -607,7 +609,8 @@ export function clearHistoryFilter(shell: ShellState) {
     shell.graphSolo = null;
     shell.graphBranches = [];
     shell.historyFilter = "";
-    if (shell.mode === "live") void shell.loadContext();
+    shell.shareHistoryScope();
+    if (shell.mode === "live") void shell.loadContext(undefined, { history: true, flow: true }, { cancel: shell.standalone !== "commits" });
   }
 
 export function isCommitUnpushed(shell: ShellState, commit: { unpushed?: boolean; refs?: string[]; badges?: string[]; id?: string }) {
@@ -662,6 +665,7 @@ export async function openTreeFile(shell: ShellState, file: string) {
 
 export async function compareDrops(shell: ShellState) {
     if (shell.drops.length !== 2) return;
+    closeBaseline(shell);
     const [from, to] = shell.drops;
     const path = shell.repoPath();
     const openGen = shell.openGen;
@@ -684,6 +688,7 @@ export async function compareDrops(shell: ShellState) {
   }
 
 export async function selectCommit(shell: ShellState, id: string, event?: CommitSelectionEvent) {
+    closeBaseline(shell);
     const next = shell.commitSelection.select(id, shell.selectedCommit, shell.historyItems, event);
     if (event?.shiftKey) shell.drops = [...(shell.commitSelection.ids ?? [])];
     if (!next) {
@@ -703,6 +708,9 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
     if (rowAt >= 0) shell.selectedIndex = rowAt;
     shell.blameLines = null;
     shell.resetCommitView();
+    shell.emitCommitFocus(id);
+    // The list-only window keeps the other window's detail in step and loads none of its own.
+    if (shell.standalone === "commits") return;
     const gen = shell.patchGen;
     const row = shell.commitsLive.find((commit) => commit.id === id);
     const path = shell.repoPath();
@@ -744,6 +752,7 @@ export async function selectCommit(shell: ShellState, id: string, event?: Commit
             id,
             file,
             unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+            ignoreSpace: shell.settings.ignoreSpace,
           })
         : null;
       if (!current() || shell.historyFile !== file) {
@@ -790,12 +799,14 @@ export async function pickCommitFile(shell: ShellState, file: string, select = t
               to: pair[1],
               file,
               unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+              ignoreSpace: shell.settings.ignoreSpace,
             })
           : await invoke<FileDiff>("show_commit_file", {
               path,
               id: id ?? "",
               file,
               unified: shell.settings.showEntireFile ? 100000 : (shell.settings.diffContext ?? 3),
+              ignoreSpace: shell.settings.ignoreSpace,
             });
         if (!current()) return;
         cachePatch(shell, file, diff);
@@ -816,6 +827,24 @@ export async function pickCommitFile(shell: ShellState, file: string, select = t
 export async function ensurePatch(shell: ShellState, file: string) {
     if (shell.mode !== "live" || shell.patchCache[file] || (!shell.selectedCommit && !shell.comparePair)) return;
     await pickCommitFile(shell, file, false);
+  }
+
+/** Reload commit and file-history patches after a shared diff option changes. */
+export function reloadHistoryPatches(shell: ShellState) {
+    if (shell.mode !== "live" || (!shell.selectedCommit && !shell.comparePair)) return;
+    if (!shell.historyDiff && Object.keys(shell.patchCache).length === 0) return;
+    const selected = shell.historyFile;
+    const open = [...shell.openPatches];
+    shell.patchGen += 1;
+    shell.patchCache = {};
+    shell.patchVersion += 1;
+    shell.patchHeights = {};
+    shell.clearPatchQueue();
+    shell.historyDiff = null;
+    if (selected) void pickCommitFile(shell, selected, true);
+    for (const file of open) {
+      if (file !== selected) shell.requestPatch(file);
+    }
   }
 
 export function togglePatch(shell: ShellState, path: string) {
@@ -990,6 +1019,7 @@ export function linkParts(shell: ShellState, text: string) {
   }
 
 export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes" | "tree") {
+    if (shell.baseline) closeBaseline(shell);
     shell.historyTab = tab;
     shell.saveLayoutState({ historyTab: tab });
     if (!shell.selectedCommit) return;
@@ -1026,6 +1056,7 @@ export async function openHistoryTab(shell: ShellState, tab: "commit" | "changes
   }
 
 export function selectSample(shell: ShellState, id: string, event?: CommitSelectionEvent) {
+    closeBaseline(shell);
     const next = shell.commitSelection.select(id, shell.selectedCommit, shell.sampleShown, event);
     if (!next) {
       shell.selectedCommit = null;

@@ -26,6 +26,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Tab") {
       open = false;
       return;
@@ -44,11 +45,11 @@
     } else if (event.key === "Home" || event.key === "End") {
       open = true;
       active = event.key === "Home" ? 0 : modes.length - 1;
-    } else if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+    } else {
       const index = modes.findIndex((mode) => mode.shortcut.toLowerCase() === event.key.toLowerCase());
       if (index < 0) return;
       choose(index);
-    } else return;
+    }
     event.preventDefault();
     event.stopPropagation();
   }
@@ -128,7 +129,7 @@
 
   <div class="composer-row actions">
     <button class="text-button" type="button" disabled={shell.switching} onclick={() => { shell.dialog = null; }}>{shell.tr("dialog.cancel")}</button>
-    <button class="commit" class:reset-danger={shell.resetMode === "hard"} type="submit" disabled={shell.writeBlocked || !!shell.progress || !shell.draft}>{shell.tr("menu.reset")}</button>
+    <button class="commit" class:reset-danger={shell.resetMode === "hard"} type="submit" data-dialog-primary title={shell.shortcutTitle(shell.tr("menu.reset"), "dialogConfirm")} disabled={shell.writeBlocked || !!shell.progress || !shell.draft}>{shell.tr("menu.reset")}</button>
   </div>
 </div>
 

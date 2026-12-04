@@ -3,22 +3,126 @@
   import StashPlates from "./StashPlates.svelte";
   import RefChip from "./RefChip.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffRows from "./DiffRows.svelte";
+  import DiffToolbar from "./DiffToolbar.svelte";
   import RevisionImages from "./RevisionImages.svelte";
   import RevisionExcel from "./RevisionExcel.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import { isExcelPreviewPath } from "../excel";
-  import { fileMarkKind } from "../fileType";
+  import { fileExtension, fileMarkKind } from "../fileType";
   import "./CommitDetail.css";
   import SplitHandle from "../SplitHandle.svelte";
   import PaneMaxButton from "./PaneMaxButton.svelte";
+  import PaneFloatButton from "./PaneFloatButton.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { diffs } from "../sample";
   import { onVirtualScroll, type SplitRow } from "../view";
-  import WrappedRows from "../WrappedRows.svelte";
-  import type { DiffLine } from "../status";
   import type { Row, Side, TreeEntry } from "./types";
 
+  type FileBrowser = "changes" | "tree" | "baseline";
+
   const shell = getShell();
+  let fileTree = $state<HTMLElement | null>(null);
+  let baselineTreeScroll = 0;
+  let filterButton: HTMLButtonElement | null = $state(null);
+
+  const extensionCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const file of shell.commitFiles) {
+      const extension = fileExtension(file.path);
+      counts.set(extension, (counts.get(extension) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  $effect(() => {
+    if (!shell.baseline || shell.baselineHistory) shell.baselineFilterOpen = false;
+  });
+
+  function patchRows<T>(file: string, rows: T[]) {
+    const view = shell.patchView[file];
+    const start = view?.start ?? 0;
+    return { start, rows: rows.slice(start, view?.end ?? 0) };
+  }
+
+  function openFileMenu(event: MouseEvent, file: string) {
+    shell.openMenu(event, shell.baseline ? shell.baselineFileMenu(file) : shell.revisionFileMenu(file));
+  }
+
+  function onFilterPointer(event: PointerEvent) {
+    if (!shell.baselineFilterOpen) return;
+    const node = event.target instanceof Element ? event.target : null;
+    if (node?.closest(".baseline-filter") || node?.closest(".baseline-filter-menu")) return;
+    shell.baselineFilterOpen = false;
+  }
+
+  function onFilterKey(event: KeyboardEvent) {
+    if (!shell.baselineFilterOpen || event.key !== "Escape") return;
+    event.preventDefault();
+    shell.baselineFilterOpen = false;
+    filterButton?.focus();
+  }
+
+  // Apple's glass panes filter their backdrop, which would make a fixed menu
+  // inside them position against the pane instead of the window.
+  function portalMenu(node: HTMLElement) {
+    const anchor = document.createComment("baseline-filter-menu");
+    node.parentNode?.insertBefore(anchor, node);
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+        anchor.remove();
+      },
+    };
+  }
+
+  function placeFilterMenu(node: HTMLElement) {
+    const place = () => {
+      if (!filterButton) return;
+      const rect = filterButton.getBoundingClientRect();
+      const width = 264;
+      const gap = 6;
+      node.style.width = `${width}px`;
+      node.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+      node.style.top = `${rect.bottom + gap}px`;
+      node.style.maxHeight = `${Math.max(160, window.innerHeight - rect.bottom - gap - 8)}px`;
+    };
+    place();
+    const frame = requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    return {
+      destroy() {
+        cancelAnimationFrame(frame);
+        window.removeEventListener("resize", place);
+      },
+    };
+  }
+
+  $effect(() => {
+    if (!shell.baseline) baselineTreeScroll = 0;
+  });
+
+  // Returning from a file's commit list rebuilds the tree; put the file back where it was.
+  $effect(() => {
+    const tree = fileTree;
+    if (!tree || !shell.baseline || shell.baselineHistory) return;
+    tree.scrollTop = baselineTreeScroll;
+    tree.querySelector<HTMLElement>(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
+  });
+
+  // Closing the file filter restores every folder's own state; the selected file
+  // must stay visible instead of disappearing into a collapsed folder.
+  let wasDetailFiltering = false;
+  $effect(() => {
+    const filtering = shell.detailFiltering;
+    const cleared = wasDetailFiltering && !filtering;
+    wasDetailFiltering = filtering;
+    if (!cleared || !shell.historyFile) return;
+    if (shell.baseline || shell.historyTab === "changes") shell.commitCollapsed = shell.expandParents(shell.historyFile, shell.commitCollapsed);
+    else if (shell.historyTab === "tree") shell.treeCollapsed = shell.expandParents(shell.historyFile, shell.treeCollapsed);
+    shell.revealSelectedRow();
+  });
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onBlobScroll = onVirtualScroll((top) => (shell.blobTop = top));
@@ -29,17 +133,53 @@
   const loadCommitPatch = (node: HTMLElement, path: string) => shell.loadCommitPatch(node, path);
 </script>
 
-<section class="detail" class:maximized={shell.maximizedPane === "detail"} style:height={shell.maximizedPane === "detail" ? undefined : `${shell.historyDetailHeight}px`}>
-          <div class="detail-tabs" role="tablist">
-            <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
-            <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
-            <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
+<svelte:window onpointerdown={onFilterPointer} onkeydown={onFilterKey} />
+
+<section class="detail" class:maximized={shell.maximizedPane === "detail"} class:standalone={shell.standalone === "commit" || shell.standalone === "baseline"} style:height={shell.maximizedPane === "detail" || shell.detachedPane === "history" || shell.standalone === "commit" || shell.standalone === "baseline" ? undefined : `${shell.historyDetailHeight}px`}>
+          <div class="detail-tabs" class:baseline-bar={!!shell.baseline} role={shell.baseline ? "presentation" : "tablist"}>
+            {#if shell.baseline}
+              <button class="baseline-exit" type="button" title={shell.tr("chrome.baselineExit")} onclick={() => shell.exitBaseline()}>← {shell.tr("chrome.baselineTitle")}</button>
+              <span class="baseline-base" title={shell.baseline.summary}>{shell.tr("chrome.baselineToWorktree", { sha: shell.baseline.shortId })}</span>
+            {:else}
+              <button type="button" role="tab" data-tab="commit" aria-selected={shell.historyTab === "commit"} class:on={shell.historyTab === "commit"} onclick={() => shell.openHistoryTab("commit")}>{shell.tr("chrome.commit")}</button>
+              <button type="button" role="tab" data-tab="changes" aria-selected={shell.historyTab === "changes"} class:on={shell.historyTab === "changes"} onclick={() => shell.openHistoryTab("changes")}>{shell.tr("chrome.changes")}</button>
+              <button type="button" role="tab" data-tab="tree" aria-selected={shell.historyTab === "tree"} class:on={shell.historyTab === "tree"} onclick={() => shell.openHistoryTab("tree")}>{shell.tr("chrome.fileTree")}</button>
+            {/if}
             <div class="detail-tools" role="presentation">
+              {#if shell.baseline && !shell.baselineHistory}
+                <div class="baseline-filter">
+                  <button bind:this={filterButton} class="icon-btn filter-toggle" class:on={shell.baselineFiltering || shell.baselineFilterOpen} type="button" aria-label={shell.tr("chrome.baselineFilter")} aria-pressed={shell.baselineFilterOpen} title={shell.tr("chrome.baselineFilter")} onmousedown={(event) => event.preventDefault()} onclick={() => (shell.baselineFilterOpen = !shell.baselineFilterOpen)}>
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4.2l-2.6 1.1V8.5z"/></svg>
+                  </button>
+                  {#if shell.baselineFilterOpen}
+                    <div class="baseline-filter-menu" role="group" aria-label={shell.tr("chrome.baselineFilter")} use:portalMenu use:placeFilterMenu>
+                      <div class="filter-head">
+                        <span>{shell.tr("chrome.baselineFilter")}</span>
+                        <button class="filter-clear" type="button" disabled={!shell.baselineFiltering} onclick={() => shell.clearBaselineFilter()}>{shell.tr("chrome.baselineFilterClear")}</button>
+                      </div>
+                      <label class="filter-check">
+                        <input type="checkbox" checked={shell.baselineFilter.hideFakeignore} onchange={(event) => shell.setBaselineFilter({ ...shell.baselineFilter, hideFakeignore: event.currentTarget.checked })} />
+                        <span class="filter-ext">{shell.tr("chrome.baselineFilterFakeignore")}</span>
+                      </label>
+                      <div class="filter-section">{shell.tr("chrome.baselineFilterExtensions")}</div>
+                      <div class="filter-options">
+                        {#each shell.baselineExtensions as extension (extension || "none")}
+                          <label class="filter-check">
+                            <input type="checkbox" checked={shell.baselineFilter.extensions.includes(extension)} onchange={() => shell.toggleBaselineExtension(extension)} />
+                            <span class="filter-ext">{extension ? `.${extension}` : shell.tr("chrome.baselineNoExtension")}</span>
+                            <span class="filter-count">{extensionCounts.get(extension) ?? 0}</span>
+                          </label>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
               {#if shell.selectedCommit || shell.commitDetail}
                 {#if shell.searchOpen.detail}
-                  <input class="search detail-filter" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />
+                  <input class="search detail-filter" data-panel-search="detail" placeholder={shell.tr("chrome.filterFiles")} aria-label={shell.tr("chrome.filterFiles")} bind:value={shell.detailQuery} use:focusOnMount onkeydown={(event) => shell.searchKeys("detail", event)} onblur={() => shell.searchBlur("detail")} />
                 {/if}
-                <button class="icon-btn search-toggle" class:on={shell.searchOpen.detail} type="button" aria-label={shell.tr("chrome.filterFiles")} aria-pressed={shell.searchOpen.detail} title={shell.tr("chrome.filterFiles")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch("detail")}>
+                <button class="icon-btn search-toggle" class:on={shell.searchOpen.detail} type="button" data-panel-search-toggle="detail" aria-label={shell.tr("chrome.filterFiles")} aria-pressed={shell.searchOpen.detail} title={shell.shortcutTitle(shell.tr("chrome.filterFiles"), "search")} onmousedown={(event) => event.preventDefault()} onclick={() => shell.toggleSearch("detail")}>
                   {#if shell.searchOpen.detail}
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
                   {:else}
@@ -47,7 +187,8 @@
                   {/if}
                 </button>
               {/if}
-              <PaneMaxButton pane="detail" />
+              {#if !shell.standalone}<PaneMaxButton pane="detail" />{/if}
+              {#if shell.standalone !== "baseline"}<PaneFloatButton pane="detail" />{/if}
             </div>
           </div>
           {#if shell.selectedCommit || shell.commitDetail}
@@ -58,6 +199,7 @@
               <span class="strip-author" title={name}>{name}</span>
               <span class="strip-sha">{(shell.selectedCommit ?? "").slice(0, 7)}</span>
               <span class="strip-when">{shell.commitWhenShort()}</span>
+              {#if shell.baseline}<span class="baseline-chip">{shell.tr("chrome.baselineChip")}</span>{/if}
               {#if plate}
                 <StashPlates branch={plate.branch} message={plate.message} />
               {:else}
@@ -66,7 +208,9 @@
             </div>
           {/if}
           <div class="detail-body">
-            {#if !shell.selectedCommit && !shell.commitDetail}
+            {#if shell.baseline}
+              {@render fileBrowser("baseline")}
+            {:else if !shell.selectedCommit && !shell.commitDetail}
               <p class="empty">{shell.tr("chrome.selectCommitFile")}</p>
             {:else if shell.historyTab === "commit"}
               {@const plate = shell.stashParts(shell.commitSubject(), shell.commitRefs())}
@@ -81,7 +225,7 @@
                   {#if (shell.commitDetail?.parents.length ?? 0) > 0}
                     <div class="fork-row"><span class="k">{shell.tr("chrome.parents")}</span>
                       {#each shell.commitDetail?.parents ?? [] as parent (parent)}
-                        <button class="sha-link parent" type="button" onclick={() => { if (shell.mode === "live") void shell.selectCommit(parent); else shell.selectSample(parent); }}>{parent.slice(0, 7)}</button>
+                        <button class="sha-link parent" type="button" onclick={() => { if (shell.standalone === "baseline") return; if (shell.mode === "live") void shell.selectCommit(parent); else shell.selectSample(parent); }}>{parent.slice(0, 7)}</button>
                       {/each}
                     </div>
                   {/if}
@@ -148,69 +292,8 @@
                   {/if}
                 </div>
               </div>
-            {:else if shell.historyTab === "changes"}
-              <div class="detail-split">
-                <div class="detail-tree" style:width="{shell.detailTreeWidth}px">
-                  {#if shell.changeTree.length === 0}
-                    <p class="empty">{shell.commitFiles.length === 0 ? shell.tr("chrome.noChanges") : shell.tr("chrome.noMatch")}</p>
-                  {:else}
-                    {@render detailTree(shell.changeTree, shell.detailFiltering ? [] : shell.commitCollapsed, shell.toggleCommitDir.bind(shell), shell.selectChangeFile.bind(shell))}
-                  {/if}
-                </div>
-                <SplitHandle direction="vertical" bind:size={shell.detailTreeWidth} min={160} max={560} defaultSize={280} label={shell.tr("chrome.resizeTree")} onchange={shell.handleLayoutChange.bind(shell)} />
-                <div class="detail-pane">
-                  {#if shell.historyFile}
-                    {@render filePatch(shell.historyFile, false)}
-                  {:else}
-                    <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>
-                  {/if}
-                </div>
-              </div>
             {:else}
-              <div class="detail-split">
-                <div class="detail-tree" style:width="{shell.detailTreeWidth}px">
-                  {#if shell.repoTree.length === 0}
-                    <p class="empty">{shell.treePrepared === shell.selectedCommit ? shell.tr("chrome.noMatch") : shell.tr("chrome.reading")}</p>
-                  {:else}
-                    {@render detailTree(shell.repoTree, shell.detailFiltering ? [] : shell.treeCollapsed, shell.toggleRepoDir.bind(shell), shell.selectTreeFile.bind(shell))}
-                  {/if}
-                </div>
-                <SplitHandle direction="vertical" bind:size={shell.detailTreeWidth} min={160} max={560} defaultSize={280} label={shell.tr("chrome.resizeTree")} onchange={shell.handleLayoutChange.bind(shell)} />
-                <div class="detail-pane">
-                  {#if shell.historyFile}
-                    <div class="blob-tab">{@render typeIcon(shell.historyFile)}<span>{shell.fileName(shell.historyFile)}</span></div>
-                    {#if shell.preview?.mime.startsWith("image/")}
-                      <img class="blob-image" alt={shell.historyFile ?? ""} src={shell.preview.dataUrl} />
-                    {:else if shell.preview?.mime === "application/pdf"}
-                      <embed class="pdf-view" title={shell.historyFile} src={shell.preview.dataUrl} type="application/pdf" />
-                    {:else if shell.treeBinary}
-                      {#if isExcelPreviewPath(shell.historyFile ?? "")}
-                        <ExcelDiff file={shell.historyFile ?? ""} before={null} after={{ kind: "rev", rev: shell.selectedCommit ?? "HEAD" }} />
-                      {:else}
-                        <p class="diff-empty">{shell.tr("chrome.binary")}</p>
-                      {/if}
-                    {:else if shell.treeTruncated && shell.blobLines.length === 0}
-                      <p class="diff-empty">{shell.tr("chrome.truncated")}</p>
-                    {:else if shell.blobLines.length > 0}
-                      {#if shell.treeTruncated}<p class="meta patch-note">{shell.tr("chrome.truncated")}</p>{/if}
-                      <div class="blob-body" class:select-all={shell.textWhere === "blob"} onscroll={onBlobScroll}>
-                        <div class="blob-window" style:height="{shell.blobLines.length * 18}px">
-                          {#each shell.blobWindow.rows as line, index (`b-${shell.blobWindow.start + index}`)}
-                            <div class="blob-line" style:top="{(shell.blobWindow.start + index) * 18}px">
-                              <span class="blob-no">{shell.blobWindow.start + index + 1}</span>
-                              <span class="blob-code">{#each shell.paint(line, shell.historyFile) as token, tokenIndex (`bt-${index}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span>
-                            </div>
-                          {/each}
-                        </div>
-                      </div>
-                    {:else}
-                      <p class="diff-empty">{shell.mode === "live" ? shell.tr("chrome.reading") : shell.tr("chrome.noChanges")}</p>
-                    {/if}
-                  {:else}
-                    <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>
-                  {/if}
-                </div>
-              </div>
+              {@render fileBrowser(shell.historyTab)}
             {/if}
           </div>
         </section>
@@ -301,78 +384,150 @@
           {@render treeLine(true, !collapsed.includes(entry.path), entry.path, "")}
         </button>
       {:else if entry.file}
-        <button class="tree-row" class:selected={shell.historyFile === entry.file.path} type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onFile(entry.file?.path ?? "")} oncontextmenu={(event) => shell.openMenu(event, shell.revisionFileMenu(entry.file?.path ?? ""))}>
-          {@render treeLine(false, false, entry.file.path, entry.file.letter)}
+        {@const file = entry.file}
+        <button class="tree-row" class:selected={shell.historyFile === file.path} type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onFile(file.path)} oncontextmenu={(event) => openFileMenu(event, file.path)}>
+          {@render treeLine(false, false, file.path, file.letter)}
         </button>
       {/if}
     {/each}
   {/snippet}
 
-{#snippet splitCell(row: SplitRow, side: "left" | "right", file: string, key: string, lineIndex: number | null = null)}
-    {@const kind = side === "left" ? row.leftKind : row.rightKind}
-    {@const mark = side === "left" ? "delete" : "add"}
-    {@const text = side === "left" ? row.left : row.right}
-    {@const other = side === "left" ? row.right : row.left}
-    {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
-    {@const picked = lineIndex != null && shell.diffPicked.has(lineIndex)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
-  {/snippet}
-
-{#snippet splitBar(actions = false)}
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="left"><div></div></div>
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="right"><div></div></div>
-    {#if actions}<span class="split-bar-pad"></span>{/if}
-  {/snippet}
-
-{#snippet splitPatch(rows: SplitRow[], file: string, columns: { left: number; right: number })}
-    {@const view = shell.patchView[file] ?? { start: 0, end: 0 }}
-    <div class="diff-body split pick-{shell.splitPick}" class:virtual={!shell.settings.diffWordWrap} class:select-all={shell.textFile === file} data-file={file} data-select-side={shell.textFile === file ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" onmousedown={shell.pickSplitSide.bind(shell)} use:splitScroller={columns} use:patchWindow={{ file, count: shell.settings.diffWordWrap ? 0 : rows.length, rowHeight: shell.splitRowHeight }}>
-      {#if shell.settings.diffWordWrap}
-        <WrappedRows items={rows} rowHeight={shell.splitRowHeight} split>
-          {#snippet children(row, index)}{@render patchSplitRow(row, file, index)}{/snippet}
-        </WrappedRows>
-      {:else}
-      {#if view.start > 0}<div class="split-gap" style:height="{view.start * shell.splitRowHeight}px"></div>{/if}
-      {#each rows.slice(view.start, view.end) as row, offset (`${file}-s-${view.start + offset}`)}
-        {@render patchSplitRow(row, file, view.start + offset)}
-      {/each}
-      {#if view.end < rows.length}<div class="split-gap" style:height="{(rows.length - view.end) * shell.splitRowHeight}px"></div>{/if}
-      {/if}
-      {@render splitBar()}
+{#snippet fileBrowser(view: FileBrowser)}
+  {@const browseTree = view === "tree"}
+  {@const entries = browseTree ? shell.repoTree : shell.changeTree}
+  {@const file = shell.historyFile}
+  {#key view}
+    <div class="detail-split">
+      <div class="detail-tree" bind:this={fileTree} style:width="{shell.detailTreeWidth}px"
+        onscroll={view === "baseline" ? (event) => {
+          if (!shell.baselineHistory) baselineTreeScroll = event.currentTarget.scrollTop;
+        } : undefined}
+      >
+        {#if view === "baseline" && shell.baselineHistory}
+          {@render baselineHistory(shell.baselineHistory)}
+        {:else if entries.length === 0}
+          {#if browseTree}
+            <p class="empty">{shell.tr(shell.treePrepared === shell.selectedCommit ? "chrome.noMatch" : "chrome.reading")}</p>
+          {:else}
+            <p class="empty">{shell.tr(shell.commitFiles.length === 0 ? "chrome.noChanges" : "chrome.noMatch")}</p>
+          {/if}
+        {:else}
+          {@render detailTree(
+            entries,
+            shell.detailFiltering ? [] : browseTree ? shell.treeCollapsed : shell.commitCollapsed,
+            browseTree ? shell.toggleRepoDir.bind(shell) : shell.toggleCommitDir.bind(shell),
+            browseTree ? shell.selectTreeFile.bind(shell)
+              : view === "baseline" ? shell.selectBaselineFile.bind(shell) : shell.selectChangeFile.bind(shell),
+          )}
+        {/if}
+      </div>
+      <SplitHandle direction="vertical" bind:size={shell.detailTreeWidth} min={160} max={560} defaultSize={280} label={shell.tr("chrome.resizeTree")} onchange={shell.handleLayoutChange.bind(shell)} />
+      <div class="detail-pane">
+        {#if view === "baseline" && shell.baselineHistory && shell.baselineEntry}
+          <div class="baseline-entry-head">
+            {#if shell.baselineEntry.kind === "worktree"}
+              <span>{shell.tr("chrome.baselineWorktree")}</span>
+            {:else}
+              <span class="baseline-entry-meta">{shell.baselineEntry.shortId}</span>
+              <span title={shell.baselineEntry.summary}>{shell.baselineEntry.summary}</span>
+            {/if}
+          </div>
+        {/if}
+        {#if !file}
+          <p class="diff-empty">{shell.tr("chrome.selectCommitFile")}</p>
+        {:else if browseTree}
+          {@render filePreview(file)}
+        {:else}
+          {@const patch = view === "baseline" && shell.mode !== "live" ? null : shell.patchOf(file)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <header class="history-file-head" title={file} oncontextmenu={(event) => openFileMenu(event, file)}>
+            <span>{file}</span>
+          </header>
+          {#if !patch?.binary && !isExcelPreviewPath(file) && fileMarkKind(file) !== "image"}
+            <div data-detail-diff-toolbar><DiffToolbar /></div>
+          {/if}
+          {@render filePatch(file, false)}
+        {/if}
+      </div>
     </div>
-  {/snippet}
+  {/key}
+{/snippet}
 
-{#snippet patchSplitRow(row: SplitRow, file: string, index: number)}
-  {#if row.meta}
-    <div class="split-meta" data-line={row.lineIndex}>{row.left}</div>
+{#snippet baselineHistory(history: NonNullable<typeof shell.baselineHistory>)}
+  <div class="baseline-history">
+    <div class="baseline-history-head">
+      <button class="baseline-back" type="button" title={shell.tr("chrome.baselineBack")} aria-label={shell.tr("chrome.baselineBack")} onclick={() => shell.closeBaselineFileHistory()}>←</button>
+      <span class="baseline-history-file" title={history.file}>{shell.fileName(history.file)}</span>
+    </div>
+    <button class="baseline-entry" class:selected={!shell.baselineEntry} type="button" onclick={() => void shell.selectBaselineEntry(null)}>
+      <span class="baseline-entry-title">{shell.tr("chrome.baselineCumulative")}</span>
+    </button>
+    {#if shell.baselineLocalChange(history.file)}
+      <button class="baseline-entry" class:selected={shell.baselineEntry?.kind === "worktree"} type="button" onclick={() => void shell.selectBaselineEntry({ kind: "worktree" })}>
+        <span class="baseline-entry-title">{shell.tr("chrome.baselineWorktree")}</span>
+      </button>
+    {/if}
+    {#each history.commits as commit (commit.id)}
+      <button class="baseline-entry" class:selected={shell.baselineEntry?.kind === "commit" && shell.baselineEntry.id === commit.id} type="button" onclick={() => void shell.selectBaselineEntry({ kind: "commit", id: commit.id, shortId: commit.shortId, summary: commit.summary })}>
+        <span class="baseline-entry-title" title={commit.summary}>{commit.summary}</span>
+        <span class="baseline-entry-meta">{commit.shortId} · {commit.when}</span>
+      </button>
+    {/each}
+    {#if history.commits.length === 0 && !shell.baselineLocalChange(history.file)}
+      <p class="empty">{shell.tr("chrome.noChanges")}</p>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet filePreview(file: string)}
+  <div class="blob-tab">{@render typeIcon(file)}<span>{shell.fileName(file)}</span></div>
+  {#if shell.preview?.mime.startsWith("image/")}
+    <img class="blob-image" alt={file} src={shell.preview.dataUrl} />
+  {:else if shell.preview?.mime === "application/pdf"}
+    <embed class="pdf-view" title={file} src={shell.preview.dataUrl} type="application/pdf" />
+  {:else if shell.treeBinary}
+    {#if isExcelPreviewPath(file)}
+      <ExcelDiff file={file} before={null} after={{ kind: "rev", rev: shell.selectedCommit ?? "HEAD" }} />
+    {:else}
+      <p class="diff-empty">{shell.tr("chrome.binary")}</p>
+    {/if}
+  {:else if shell.treeTruncated && shell.blobLines.length === 0}
+    <p class="diff-empty">{shell.tr("chrome.truncated")}</p>
+  {:else if shell.blobLines.length > 0}
+    {#if shell.treeTruncated}<p class="meta patch-note">{shell.tr("chrome.truncated")}</p>{/if}
+    <div class="blob-body" class:select-all={shell.textWhere === "blob"} onscroll={onBlobScroll}>
+      <div class="blob-window" style:height="{shell.blobLines.length * 18}px">
+        {#each shell.blobWindow.rows as line, index (`b-${shell.blobWindow.start + index}`)}
+          <div class="blob-line" style:top="{(shell.blobWindow.start + index) * 18}px">
+            <span class="blob-no">{shell.blobWindow.start + index + 1}</span>
+            <span class="blob-code">{#each shell.paint(line, file) as token, tokenIndex (`bt-${index}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span>
+          </div>
+        {/each}
+      </div>
+    </div>
   {:else}
-    <div class="split-row">
-      {@render splitCell(row, "left", file, `${file}-sl-${index}`)}
-      {@render splitCell(row, "right", file, `${file}-sr-${index}`)}
-    </div>
+    <p class="diff-empty">{shell.mode === "live" ? shell.tr("chrome.reading") : shell.tr("chrome.noChanges")}</p>
   {/if}
 {/snippet}
 
-{#snippet patchUnifiedRow(line: DiffLine, file: string, index: number)}
-  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} style:top="{index * shell.diffRowHeight}px"><span class="diff-line-text">{#each shell.paint(line.text, file) as token, tokenIndex (`ut-${index}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span></span>
+{#snippet splitPatch(rows: SplitRow[], file: string, columns: { left: number; right: number })}
+  {@const wrap = shell.settings.diffWordWrap}
+  <div class="diff-body split pick-{shell.splitPick}" class:virtual={!wrap} class:select-all={shell.textFile === file} data-file={file} data-select-side={shell.textFile === file ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" onmousedown={shell.pickSplitSide.bind(shell)} use:splitScroller={columns} use:patchWindow={{ file, count: wrap ? 0 : rows.length, rowHeight: shell.splitRowHeight }}>
+    <DiffRows source="revision" {file} layout={{ style: "split", rows, window: wrap ? undefined : patchRows(file, rows) }} />
+  </div>
 {/snippet}
 
 {#snippet filePatch(file: string, embedded: boolean)}
+    {@const sides = shell.patchSides(file)}
     {#if shell.mode === "live"}
       {@const live = shell.patchOf(file)}
       {#if !live}
         <p class="diff-empty slim">{shell.tr("chrome.reading")}</p>
       {:else if live.binary}
         {#if isExcelPreviewPath(file)}
-          <RevisionExcel {file} diff={live} />
+          <RevisionExcel {file} diff={live} sides={sides} />
         {:else if fileMarkKind(file) === "image"}
-          <RevisionImages {file} diff={live} compact />
+          <RevisionImages {file} diff={live} compact sides={sides} />
         {:else}
           <BinaryDiff path={file} oldBytes={live.oldBytes} newBytes={live.newBytes} compact />
         {/if}
@@ -383,21 +538,8 @@
         {@render splitPatch(packed.rows, file, packed.columns)}
         {#if live.truncated}<p class="meta patch-note">{shell.tr("chrome.truncated")}</p>{/if}
       {:else}
-        {@const view = shell.patchView[`${file}:uni`] ?? { start: 0, end: 0 }}
-        {@const diffRow = shell.diffRowHeight}
         <div class="diff-body" class:flow={embedded} class:select-all={shell.textFile === file} data-file={file} data-select-side={shell.textFile === file ? shell.textSide : undefined}>
-          {#if shell.settings.diffWordWrap}
-            <WrappedRows items={live.lines} rowHeight={diffRow}>
-              {#snippet children(line, index)}{@render patchUnifiedRow(line, file, index)}{/snippet}
-            </WrappedRows>
-          {:else}
-          <div class="commit-window" style:height="{live.lines.length * diffRow}px" use:patchWindow={{ file: `${file}:uni`, count: live.lines.length, rowHeight: diffRow }}>
-            {#each live.lines.slice(view.start, view.end) as line, offset (`uni-${file}-${view.start + offset}`)}
-              {@const index = view.start + offset}
-              {@render patchUnifiedRow(line, file, index)}
-            {/each}
-          </div>
-          {/if}
+          <DiffRows source="revision" {file} layout={{ style: "unified", rows: live.lines, window: shell.settings.diffWordWrap ? undefined : patchRows(file + ":uni", live.lines) }} />
         </div>
       {/if}
     {:else}

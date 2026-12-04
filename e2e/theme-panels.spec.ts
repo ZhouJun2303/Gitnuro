@@ -27,19 +27,27 @@ type PanelPage = {
 const pages: PanelPage[] = [
   { name: "welcome", scene: "welcome", panels: [".welcome-view", ".welcome-titles", ".welcome-actions"] },
   { name: "changes", scene: "changes", sidebar: true, typeMenu: true, panels: [".chrome", ".chrome-tabs", ".sidebar", ".changes-column", ".unstaged-pane", ".staged-pane", ".composer"] },
+  { name: "changes combined", scene: "changes-combined", panels: [".changes-column", ".file-list button.side"] },
+  { name: "changes ignored", scene: "ignored", panels: [".unstaged-pane .file-list .side.quiet", ".staged-pane"] },
   { name: "diff text", scene: "diff-text", panels: ["section.diff", ".diff-body"] },
   { name: "diff image", scene: "diff-image", panels: [".image-stage"] },
   { name: "diff binary", scene: "diff-binary", panels: [".binary-diff"] },
   { name: "diff excel", scene: "diff-excel", panels: [".excel-diff", ".excel-toolbar", ".excel-tabs", ".excel-cell.modified"] },
   { name: "history", scene: "history", history: true, panels: [".history-stage", ".history", ".commit-row"] },
+  { name: "baseline diff", scene: "history-baseline", history: true, panels: [".detail", ".baseline-bar", ".detail-tree", ".detail-pane .diff-body"] },
+  { name: "baseline window", scene: "history-baseline-window", panels: [".detail", ".baseline-bar", ".detail-tree", ".detail-pane .diff-body"] },
+  { name: "baseline filter", scene: "history-baseline-filter", history: true, panels: [".baseline-filter-menu", ".baseline-filter-menu .filter-check", ".filter-clear"] },
   { name: "history maximized", scene: "pane-max-history", panels: [".history-stage", ".history", ".history-head .pane-max.on"] },
   { name: "detail maximized", scene: "pane-max-detail", panels: [".history-stage", ".detail", ".detail-tabs .pane-max.on"] },
+  { name: "history detached", scene: "pane-window-history", panels: ['.history-stage[data-detached="history"]', ".detached-note", ".detail"] },
+  { name: "detail detached", scene: "pane-window-detail", panels: ['.history-stage[data-detached="detail"]', ".history", ".detached-note.bottom"] },
   { name: "sidebar maximized", scene: "pane-max-sidebar", panels: [".sidebar", ".sidebar .pane-max.on"] },
   { name: "history remote", scene: "history-remote", remote: true, panels: [".history", ".commit-row.remote-only"] },
   { name: "commit detail", scene: "commit", panels: [".detail", ".detail-tabs", ".detail-message"] },
   { name: "commit changes", scene: "commit-changes-long", panels: [".detail", ".detail-tree", ".detail-pane .diff-body"] },
   { name: "file tree", scene: "tree", panels: [".detail", ".detail-tree", ".tree-row"] },
   { name: "conflict", scene: "conflict", panels: [".conflict-pane", ".conflict-title", ".conflict-file"] },
+  { name: "conflict spreadsheet", scene: "conflict-compact", panels: [".conflict-spreadsheet", ".conflict-spreadsheet .excel-cell.modified"] },
   { name: "merge text", scene: "text-merge-window", merge: true, panels: [".merge-panel.standalone", ".merge-panel-title", ".merge-parties", ".merge-top", ".merge-result-pane", ".merge-panel-foot"] },
   { name: "merge binary", scene: "file-merge", merge: true, panels: [".merge-panel.standalone", ".merge-panel-title", ".merge-parties", ".merge-stage.files", ".merge-panel-foot"] },
   { name: "merge hunks", scene: "text-merge-many", merge: true, panels: [".merge-panel.standalone", ".merge-count", ".merge-top", ".merge-result-pane", ".merge-panel-foot"] },
@@ -143,7 +151,14 @@ for (const theme of themes) {
           expect(radius).toBe(theme.name === "apple" ? 24 : theme.name === "light" ? 14 : 8);
         }
         if (item.tool) await expect(page.locator(".tool-tabs")).toHaveAttribute("data-tool-kind", item.tool);
-        if (item.typeMenu) await expectComposerTypeMenu(page);
+        if (item.typeMenu) {
+          await expectComposerTypeMenu(page);
+          await page.setViewportSize({ width: 960, height: 640 });
+          const summary = page.locator(".composer .summary-input");
+          await expect.poll(async () => (await summary.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(170);
+          await expect(page.locator(".composer .suggest-message")).toBeInViewport();
+          await expectComposerTypeMenu(page);
+        }
         if (item.history) await expectHistoryWeights(page, theme.name);
         if (item.remote) await expectRemoteSubject(page);
         if (item.merge) await expectMergeFrame(page, theme.name);

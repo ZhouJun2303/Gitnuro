@@ -416,6 +416,7 @@
   }
 
 .composer {
+    container: commit-composer / inline-size;
     flex: none;
     background: var(--panel-head);
     border-top: 1px solid var(--line);
@@ -664,6 +665,21 @@ textarea:focus,
   }
 
 .suggest-message:disabled:not([aria-busy="true"]) { opacity: 0.4; }
+
+@container commit-composer (max-width: 460px) {
+  .type-picker { max-width: 35%; }
+  .type-chip { max-width: 100%; gap: 4px; padding-right: 5px; }
+  .type-chip .type-swatch { width: 4px; }
+  .type-chip .chevron { width: 10px; }
+  .type-chip .type-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .suggest-message { width: 30px; justify-content: center; padding: 0; }
+  .suggest-message span { display: none; }
+}
 
 .summary-input.warn { color: var(--modified); }
 

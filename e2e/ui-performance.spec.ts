@@ -130,7 +130,7 @@ for (const kind of ["compare", "reflog", "branch", "locate", "commit", "patch"] 
             allBranches: true, refs: { branches: kind === "branch" ? [{ name: "main" }] : [], remotes: [], tags: [] },
             commitQuery: "", historyFilter: "", logLimit: 500, tr: String, message: (error: unknown) => error instanceof Error ? error.message : String(error),
             withWork: (_label: string, body: () => Promise<void>) => body(),
-            resetCommitView() { this.patchGen++; }, openHistory() {}, exactRefs: () => [],
+            resetCommitView() { this.patchGen++; }, openHistory() {}, exactRefs: () => [], emitCommitFocus() {},
             async selectCommit(id: string) { this.selectedCommit = id; }, scrollToCommit() {}, async pickCommitFile() {},
           };
           const task = kind === "compare" ? history.compareDrops(shell) : kind === "reflog" ? history.showReflog(shell)

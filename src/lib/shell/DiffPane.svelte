@@ -4,15 +4,16 @@
   import "./DiffPane.css";
   import { invoke } from "../perf";
   import { sampleConflictText, sampleImages } from "../sample";
-  import { onVirtualScroll, type SplitRow } from "../view";
-  import WrappedRows from "../WrappedRows.svelte";
+  import { onVirtualScroll } from "../view";
   import type { MergePiece, MergePick, Row, Side } from "./types";
   import { applyConflictChoice, clearPixel, loadBlameRange, mergeToolLabel, mergeToolMissing, openConflictTool } from "./diff.svelte";
   import BinaryDiff from "./BinaryDiff.svelte";
+  import DiffRows from "./DiffRows.svelte";
+  import DiffToolbar from "./DiffToolbar.svelte";
   import ExcelDiff from "./ExcelDiff.svelte";
   import ImageComparison from "./ImageComparison.svelte";
-  import { changesExcelSides, isExcelPreviewPath } from "../excel";
-  import { formatBytes } from "../format";
+  import { changesExcelSides, conflictExcelSides, isExcelPreviewPath } from "../excel";
+  import { formatAgo, formatBytes, formatInt } from "../format";
   import type { CommitRow, ConflictParty, ConflictSides, DiffLine, SubmoduleRow } from "../status";
   import { submoduleHealth } from "./sideRows";
 
@@ -192,7 +193,6 @@
   const litRange = $derived(hunkList.find((range) => range.index === litHunk) ?? null);
   const litStart = $derived(litRange?.start ?? -1);
   const litEnd = $derived(litRange == null ? -1 : litRange.end - 1);
-  const litOn = (at: number | null) => at != null && at >= litStart && at <= litEnd;
   const hoveredRange = $derived(hoveredHunk == null ? null : hunkList.find((range) => range.index === hoveredHunk) ?? null);
   const hoveredSelected = $derived(
     hoveredRange
@@ -511,6 +511,25 @@
                   {/if}
                 </div>
                 </div>
+                {#if shell.mode === "live" && view.binary && isExcelPreviewPath(shell.selectedPath ?? "")}
+                  {@const sheetSides = conflictExcelSides()}
+                  <section class="conflict-spreadsheet" data-conflict-spreadsheet aria-label={shell.tr("chrome.conflictSheetPreview")}>
+                    <header class="conflict-spreadsheet-head">
+                      <strong>{shell.tr("chrome.conflictSheetPreview")}</strong>
+                      <span>{shell.tr("chrome.conflictSheetPreviewHint")}</span>
+                    </header>
+                    <ExcelDiff
+                      file={view.oursPath ?? shell.selectedPath ?? ""}
+                      oldFile={view.theirsPath ?? null}
+                      before={sheetSides.before}
+                      after={sheetSides.after}
+                      oldBytes={view.theirs.bytes}
+                      newBytes={view.ours.bytes}
+                      oldLabel={view.theirs.label}
+                      newLabel={view.ours.label}
+                    />
+                  </section>
+                {/if}
                 {#if !view.binary && conflictPreview && conflictPreviewPieces.length > 0}
                   <section class="conflict-preview" aria-label={shell.tr("chrome.conflictPreview")}>
                     <div class="conflict-preview-head">
@@ -606,7 +625,7 @@
               {/if}
             </header>
             {#if !submodule && !shell.diff?.binary && shell.preview?.mime !== "application/pdf"}
-              {@render diffToolbar()}
+              <DiffToolbar />
             {/if}
             {#if shell.diff && shell.diff.lines.length > 0 && !submodule}
               <div class="minimap" role="presentation">
@@ -716,65 +735,39 @@
               </div>
             {:else if shell.diff.lines.length === 0}
               <p class="diff-empty">{shell.tr("chrome.noChanges")}</p>
-            {:else if shell.settings.diffStyle === "split"}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="diff-body split pick-{shell.splitPick}" class:virtual={!shell.settings.diffWordWrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} use:splitScroller={shell.splitColumns}>
-                {#if shell.settings.diffWordWrap}
-                  <WrappedRows items={shell.splitRows} rowHeight={shell.splitRowHeight} split bind:this={wrapped}>
-                    {#snippet children(row, index)}{@render liveSplitRow(row, index)}{/snippet}
-                  </WrappedRows>
-                {:else}
-                {#if shell.splitWindow.beforePx > 0}<div class="split-gap" style:height="{shell.splitWindow.beforePx}px"></div>{/if}
-                {#each shell.splitWindow.rows as row, offset (shell.splitWindow.start + offset)}
-                  {@render liveSplitRow(row, shell.splitWindow.start + offset)}
-                {/each}
-                {#if shell.splitWindow.afterPx > 0}<div class="split-gap" style:height="{shell.splitWindow.afterPx}px"></div>{/if}
-                {/if}
-                {#if shell.diff.truncated}<span class="meta split-meta">{shell.tr("chrome.truncated")}</span>{/if}
-                {@render splitBar()}
-              </div>
-              {@render hunkActions()}
-              </div>
             {:else}
+              {@const file = shell.selectedPath ?? ""}
+              {@const wrap = shell.settings.diffWordWrap}
+              {#snippet truncation()}
+                {#if shell.diff?.truncated}
+                  <span class="meta" class:split-meta={shell.settings.diffStyle === "split"}>{shell.tr("chrome.truncated")}</span>
+                {/if}
+              {/snippet}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="diff-viewport" onmousemove={hoverDiffLine} onmouseleave={clearHunkHover}>
-              <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll}>
-                {#if shell.settings.diffWordWrap}
-                  <WrappedRows items={shell.diffLines} rowHeight={shell.diffRowHeight} bind:this={wrapped}>
-                    {#snippet children(line, at)}{@render liveUnifiedRow(line, at)}{/snippet}
-                  </WrappedRows>
+                {#if shell.settings.diffStyle === "split"}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div class="diff-body split pick-{shell.splitPick}" class:virtual={!wrap} class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} style:--split-row="{shell.splitRowHeight}px" role="presentation" bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onmousedown={shell.pickSplitSide.bind(shell)} onscroll={onDiffScroll} use:splitScroller={shell.splitColumns}>
+                    <DiffRows source="worktree" {file} layout={{ style: "split", rows: shell.splitRows, window: wrap ? undefined : shell.splitWindow }}
+                      hunkStart={litStart} hunkEnd={litEnd} bind:wrapped footer={truncation} />
+                  </div>
                 {:else}
-                <div class="commit-window" style:height="{shell.diffWindow.height}px">
-                  {#each shell.diffWindow.rows as line, index (`d${shell.diffWindow.start + index}`)}
-                    {@render liveUnifiedRow(line, shell.diffWindow.start + index)}
-                  {/each}
-                </div>
+                  <div class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} bind:this={shell.diffEl} bind:clientHeight={shell.diffHeight} onscroll={onDiffScroll}>
+                    <DiffRows source="worktree" {file} layout={{ style: "unified", rows: shell.diffLines, window: wrap ? undefined : shell.diffWindow }}
+                      hunkStart={litStart} hunkEnd={litEnd} bind:wrapped footer={truncation} />
+                  </div>
                 {/if}
-                {#if shell.diff.truncated}<span class="meta">{shell.tr("chrome.truncated")}</span>{/if}
-              </div>
-              {@render hunkActions()}
+                {@render hunkActions()}
               </div>
             {/if}
           {:else if shell.section === "changes" && shell.selectedPath && shell.selectedDiff.length > 0}
             <header class="diff-head">
               <span>{shell.selectedPath}</span>
             </header>
-            {@render diffToolbar()}
+            <DiffToolbar />
             {#if shell.settings.diffStyle === "split"}
               <div class="diff-body split pick-{shell.splitPick}" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined} role="presentation" onmousedown={shell.pickSplitSide.bind(shell)} use:splitScroller={shell.splitColumnsOf(shell.sampleSplit)}>
-                {#each shell.sampleSplit as row, index (index)}
-                  {#if row.meta}
-                    <div class="split-meta" data-line={row.lineIndex}>{row.left}</div>
-                  {:else}
-                    <div class="split-row">
-                      {@render splitCell(row, "left", shell.selectedPath ?? "", `sl${index}`)}
-                      {@render splitCell(row, "right", shell.selectedPath ?? "", `sr${index}`)}
-                    </div>
-                  {/if}
-                {/each}
-                {@render splitBar()}
+                <DiffRows source="sample" file={shell.selectedPath} layout={{ style: "split", rows: shell.sampleSplit }} />
               </div>
             {:else}
               <pre class="diff-body" class:select-all={shell.textWhere === "changes"} data-select-side={shell.textWhere === "changes" ? shell.textSide : undefined}>{#each shell.selectedDiff as line, index (index)}<span class:add={line.startsWith("+") && !line.startsWith("+++")} class:del={line.startsWith("-") && !line.startsWith("---")} class:hunk={line.startsWith("@@")}>{line + "\n"}</span>{/each}</pre>
@@ -785,54 +778,6 @@
             <p class="diff-empty">{shell.tr("chrome.selectFile")}</p>
           {/if}
         </section>
-{#snippet liveSplitRow(row: SplitRow, index: number)}
-  {@const leftAt = shell.splitLineAt(row, "left")}
-  {@const rightAt = shell.splitLineAt(row, "right")}
-  {@const rowLit = litOn(leftAt) || litOn(rightAt)}
-  {#if row.meta}
-    <div class="split-meta" class:hunk-hover={rowLit} class:hunk-top={rowLit && (leftAt === litStart || rightAt === litStart)} class:hunk-bottom={rowLit && (leftAt === litEnd || rightAt === litEnd)} data-line={row.lineIndex}>{row.left}</div>
-  {:else}
-    <div class="split-row" class:hunk-hover={rowLit} class:hunk-top={rowLit && (leftAt === litStart || rightAt === litStart)} class:hunk-bottom={rowLit && (leftAt === litEnd || rightAt === litEnd)}>
-      {@render splitCell(row, "left", shell.selectedPath ?? "", `l${index}`, leftAt)}
-      {@render splitCell(row, "right", shell.selectedPath ?? "", `r${index}`, rightAt)}
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet liveUnifiedRow(line: DiffLine, at: number)}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span class="virtual-row {line.kind}" class:add={line.kind === "add"} class:del={line.kind === "delete"} class:hunk={line.kind === "hunk"} class:meta={line.kind === "meta"} class:picked={shell.diffPicked.has(at)} class:hunk-hover={litOn(at)} class:hunk-top={at === litStart} class:hunk-bottom={at === litEnd} data-line={at} style:top="{at * shell.diffRowHeight}px" onclick={(event) => shell.clickDiffLine(at, event)} oncontextmenu={(event) => shell.openMenu(event, shell.diffLineMenu(at))}>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="gutter" onmousedown={(event) => shell.dragDiffLine(at, event)}>{shell.shownDiffLines[at]?.oldNo ?? ""}</span>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="gutter" onmousedown={(event) => shell.dragDiffLine(at, event)}>{shell.shownDiffLines[at]?.newNo ?? ""}</span>
-    <span class="diff-line-text">{#each shell.paint(line.text, shell.selectedPath ?? "") as token, tokenIndex (`d${at}-${tokenIndex}`)}<span class={token.cls}>{token.text}</span>{/each}</span>
-  </span>
-{/snippet}
-
-{#snippet splitCell(row: SplitRow, side: "left" | "right", file: string, key: string, lineIndex: number | null = null)}
-    {@const kind = side === "left" ? row.leftKind : row.rightKind}
-    {@const mark = side === "left" ? "delete" : "add"}
-    {@const text = side === "left" ? row.left : row.right}
-    {@const other = side === "left" ? row.right : row.left}
-    {@const paired = Boolean(row.left && row.right && row.left !== row.right && (row.leftKind === "delete" || row.rightKind === "add"))}
-    {@const picked = lineIndex != null && shell.diffPicked.has(lineIndex)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-no" class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked data-line={lineIndex ?? undefined} onmousedown={(event) => lineIndex != null && shell.dragDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}>{(side === "left" ? row.leftNo : row.rightNo) ?? ""}</span>
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="split-code" data-side={side} data-line={lineIndex ?? undefined} class:del={kind === "delete"} class:add={kind === "add"} class:meta={kind === "meta"} class:picked onclick={(event) => lineIndex != null && shell.clickDiffLine(lineIndex, event)} oncontextmenu={(event) => lineIndex != null && shell.openMenu(event, shell.diffLineMenu(lineIndex))}><span class="split-text">{#if shell.settings.showDiffMarks && kind === mark}{side === "left" ? "-" : "+"}{/if}{#each shell.markedLine(text, paired ? other : "", file) as token, tokenIndex (`${key}-${tokenIndex}`)}<span class={token.cls} class:intra={token.hot}>{token.text}</span>{/each}</span></span>
-  {/snippet}
-
-{#snippet splitBar(actions = false)}
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="left"><div></div></div>
-    <span class="split-bar-pad"></span>
-    <div class="split-bar" data-bar="right"><div></div></div>
-    {#if actions}<span class="split-bar-pad"></span>{/if}
-  {/snippet}
-
 {#snippet hunkActions()}
   {#if hoveredRange && shell.mode === "live"}
     <div class="diff-hunk-actions" style:top="{hunkActionTop}px">
@@ -848,34 +793,38 @@
 
 {#snippet conflictCard(party: ConflictParty, side: "ours" | "theirs")}
   {@const on = side === "ours" ? pickOurs : pickTheirs}
+  {@const revisions = party.revisions.length > 0 ? party.revisions : party.commit ? [party.commit] : []}
   <label class="conflict-card" class:on for="conflict-{side}">
-    <svg class="branch" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M4 2.2v7.2a2.2 2.2 0 1 0 2.2 2.2"/><circle cx="4" cy="12.2" r="1.35"/><circle cx="12" cy="3.6" r="1.35"/><path fill="none" stroke="currentColor" stroke-width="1.3" d="M12 5a4.2 4.2 0 0 1-6 2.6"/></svg>
-    <span class="name" title={party.label}>{party.label}</span>
-    {#if party.commit?.short}<code class="conflict-commit" title={party.commit.subject}>{party.commit.short}</code>{/if}
-    {#if sideText(party)}<span class="conflict-pill {party.state}">{sideText(party)}</span>{/if}
+    <span class="conflict-card-head">
+      <svg class="branch" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M4 2.2v7.2a2.2 2.2 0 1 0 2.2 2.2"/><circle cx="4" cy="12.2" r="1.35"/><circle cx="12" cy="3.6" r="1.35"/><path fill="none" stroke="currentColor" stroke-width="1.3" d="M12 5a4.2 4.2 0 0 1-6 2.6"/></svg>
+      <span class="name" title={party.label}>{party.label}</span>
+      {#if party.bytes > 0}<span class="conflict-size" title={`${formatInt(party.bytes, shell.activeLocale)} B`}>{formatBytes(party.bytes, shell.activeLocale)}</span>{/if}
+      {#if sideText(party)}<span class="conflict-pill {party.state}">{sideText(party)}</span>{/if}
+    </span>
+    {#if revisions.length > 0}
+      <span class="conflict-revisions">
+        {#each revisions as revision (revision.id)}
+          <span class="conflict-revision">
+            <span class="conflict-revision-head">
+              <span class="conflict-subject" title={revision.subject}>{revision.subject}</span>
+              {#if revision.at}
+                <time class="conflict-when" datetime={new Date(revision.at * 1000).toISOString()} title={shell.forkWhenFull(revision.at)}>{shell.forkWhen(revision.at)}</time>
+              {/if}
+            </span>
+            <span class="conflict-meta">
+              <code class="conflict-commit" title={revision.id}>{revision.short}</code>
+              <span class="conflict-author" title={revision.email}>{revision.author}</span>
+              {#if revision.at}
+                <time datetime={new Date(revision.at * 1000).toISOString()} title={shell.forkWhenFull(revision.at)}>{formatAgo(revision.at, shell.activeLocale)}</time>
+              {/if}
+            </span>
+          </span>
+        {/each}
+      </span>
+    {/if}
   </label>
 {/snippet}
 
 {#snippet imageCompare(before: string | null, after: string | null, oldBytes: number | null | undefined = null, newBytes: number | null | undefined = null)}
   <ImageComparison {before} {after} {oldBytes} {newBytes} mode={shell.imageMode} bind:position={shell.imagePos} pixelUrl={shell.pixelUrl} pixelStatus={shell.pixelStatus} onmodechange={(mode) => pickImageMode(mode, before, after)} />
-{/snippet}
-
-{#snippet diffToolbar()}
-  <div class="diff-toolbar" data-diff-toolbar role="toolbar" aria-label={shell.tr("chrome.diffToolbar")}>
-    <div class="diff-toolbar-group diff-toolbar-view" role="group" aria-label={shell.tr("chrome.diffView")}>
-      <button class:active={shell.settings.diffStyle === "split"} type="button" title={shell.tr("dialog.diffSplit")} aria-label={shell.tr("dialog.diffSplit")} onclick={() => shell.setDiffStyle("split")}>↔</button>
-      <button class:active={shell.settings.diffStyle !== "split"} type="button" title={shell.tr("dialog.diffUnified")} aria-label={shell.tr("dialog.diffUnified")} onclick={() => shell.setDiffStyle("unified")}>≡</button>
-    </div>
-    <div class="diff-toolbar-group diff-toolbar-context" role="group" aria-label={shell.tr("dialog.diffContext")}>
-      {#if !shell.settings.showEntireFile}
-        <span class="diff-toolbar-label">{shell.tr("dialog.diffContext")}</span>
-        <button type="button" aria-label={shell.tr("chrome.diffContextDecrease")} title={shell.tr("chrome.diffContextDecrease")} onclick={() => shell.setDiffContext(shell.settings.diffContext - 1)}>−</button>
-        <span class="diff-toolbar-value">{shell.settings.diffContext}</span>
-        <button type="button" aria-label={shell.tr("chrome.diffContextIncrease")} title={shell.tr("chrome.diffContextIncrease")} onclick={() => shell.setDiffContext(shell.settings.diffContext + 1)}>+</button>
-      {/if}
-      <button class:active={shell.settings.showEntireFile} type="button" title={shell.tr("chrome.diffShowWhole")} aria-pressed={shell.settings.showEntireFile} onclick={() => shell.toggleShowEntireFile()}>{shell.tr("chrome.diffShowWhole")}</button>
-    </div>
-    <button class:active={shell.settings.diffWordWrap} type="button" title={shell.tr("dialog.wordWrap")} aria-pressed={shell.settings.diffWordWrap} onclick={() => shell.toggleDiffWordWrap()}>{shell.tr("dialog.wordWrap")}</button>
-    <button class:active={shell.settings.ignoreSpace} type="button" title={shell.tr("dialog.ignoreSpace")} aria-pressed={shell.settings.ignoreSpace} onclick={() => shell.toggleIgnoreSpace()}>{shell.tr("dialog.ignoreSpace")}</button>
-  </div>
 {/snippet}

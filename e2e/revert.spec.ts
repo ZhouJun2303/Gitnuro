@@ -9,7 +9,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await pinLabSettings(page, { locale: "en", theme });
     await page.route("**/__lab/invoke", async (route) => {
       const { cmd, args } = route.request().postDataJSON();
-      if (cmd !== "mutate" || args.request?.action !== "revert") return route.continue();
+      if (cmd !== "mutate" || args.request?.action !== "revert") return route.fallback();
       requests.push(args.request);
       return route.fulfill({ json: { ok: false, error: "Revert request captured in UI test" } });
     });
@@ -56,7 +56,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await pinLabSettings(page, { locale: "zh", theme });
     await page.route("**/__lab/invoke", async (route) => {
       const { cmd, args } = route.request().postDataJSON();
-      if (cmd !== "mutate" || args.request?.action !== "revert") return route.continue();
+      if (cmd !== "mutate" || args.request?.action !== "revert") return route.fallback();
       requests.push(args.request);
       return route.fulfill({ json: { ok: false, error: "Revert request captured in UI test" } });
     });

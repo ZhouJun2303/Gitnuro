@@ -8,7 +8,14 @@ export type Side = "staged" | "unstaged";
 /** A main-window region that can take over the body: the sidebar, the history list, or the commit detail. */
 export type PaneId = "sidebar" | "history" | "detail";
 
+/** A commit pane that can open in its own window. */
+export type DetachedPaneId = "history" | "detail";
+
 export type Row = { path: string; letter: string; tone: "added" | "modified" | "deleted" };
+
+export type PatchSide = { kind: "rev"; rev: string; file: string } | { kind: "worktree"; file: string };
+
+export type PatchSides = { before: PatchSide | null; after: PatchSide };
 
 export type Dialog =
     | "branch"

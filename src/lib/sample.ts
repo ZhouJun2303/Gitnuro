@@ -6,8 +6,8 @@ export type FileChange = {
 };
 
 export type SampleConflictView = {
-  ours: { label: string; state: "added" | "modified" | "deleted" | "unchanged"; bytes: number; commit?: ConflictCommit | null };
-  theirs: { label: string; state: "added" | "modified" | "deleted" | "unchanged"; bytes: number; commit?: ConflictCommit | null };
+  ours: { label: string; state: "added" | "modified" | "deleted" | "unchanged"; bytes: number; commit?: ConflictCommit | null; revisions: ConflictCommit[] };
+  theirs: { label: string; state: "added" | "modified" | "deleted" | "unchanged"; bytes: number; commit?: ConflictCommit | null; revisions: ConflictCommit[] };
   binary: boolean;
   kind?: "content" | "binary" | "deleteModify" | "rename" | "path";
   basePath?: string | null;
@@ -19,6 +19,13 @@ const sampleAuthors = { name: "AweGit Lab", email: "lab@example.com" };
 
 function sampleCommit(short: string, subject: string, at: number): ConflictCommit {
   return { id: `${short}${"0".repeat(40 - short.length)}`, short, subject, author: sampleAuthors.name, email: sampleAuthors.email, at };
+}
+
+type SampleParty = SampleConflictView["ours"];
+
+function sampleParty(label: string, state: SampleParty["state"], bytes: number, commits: ConflictCommit | ConflictCommit[]): SampleParty {
+  const revisions = Array.isArray(commits) ? commits : [commits];
+  return { label, state, bytes, commit: revisions[0] ?? null, revisions };
 }
 
 /** Working copies with conflict markers, so sample data can open the text merger. */
@@ -62,40 +69,36 @@ export const sampleConflictViews: Record<string, SampleConflictView> = {
   "data/Y语言表_Data_Language.xlsx": {
     binary: true,
     kind: "binary",
-    theirs: {
-      label: "stash/patch",
-      state: "modified",
-      bytes: 56484,
-      commit: sampleCommit("7c41e0a", "WIP on main: 3f9a2c1 语言表补充越南语", 1793758920),
-    },
-    ours: {
-      label: "main",
-      state: "modified",
-      bytes: 54061,
-      commit: sampleCommit("3f9a2c1", "整理语言表列宽", 1793600000),
-    },
+    theirs: sampleParty("stash/patch", "modified", 56484, sampleCommit("7c41e0a", "WIP on main: 3f9a2c1 语言表补充越南语", 1793758920)),
+    ours: sampleParty("main", "modified", 54061, sampleCommit("3f9a2c1", "整理语言表列宽", 1793600000)),
   },
   "src/merge/both-sides.ts": {
     binary: false,
-    theirs: { label: "feature", state: "modified", bytes: 48, commit: sampleCommit("b2d9f41", "调整结算汇率", 1793700000) },
-    ours: { label: "main", state: "modified", bytes: 46, commit: sampleCommit("3f9a2c1", "重构结算函数", 1793600000) },
+    theirs: sampleParty("feature", "modified", 48, [
+      sampleCommit("b2d9f41", "调整结算汇率", 1793700000),
+      sampleCommit("6a7b8c9", "修正手续费取整", 1793200000),
+    ]),
+    ours: sampleParty("main", "modified", 46, [
+      sampleCommit("3f9a2c1", "重构结算函数", 1793600000),
+      sampleCommit("d0e1f2a", "补充汇率边界注释", 1793000000),
+    ]),
   },
   "src/merge/both-added.ts": {
     binary: false,
-    theirs: { label: "feature", state: "added", bytes: 34, commit: sampleCommit("b2d9f41", "新增语言表导出", 1793700000) },
-    ours: { label: "main", state: "added", bytes: 31, commit: sampleCommit("3f9a2c1", "新增语言表入口", 1793600000) },
+    theirs: sampleParty("feature", "added", 34, sampleCommit("b2d9f41", "新增语言表导出", 1793700000)),
+    ours: sampleParty("main", "added", 31, sampleCommit("3f9a2c1", "新增语言表入口", 1793600000)),
   },
   "docs/removed-there.md": {
     binary: false,
     kind: "deleteModify",
-    theirs: { label: "feature", state: "deleted", bytes: 0, commit: sampleCommit("b2d9f41", "移除旧文档", 1793700000) },
-    ours: { label: "main", state: "modified", bytes: 28, commit: sampleCommit("3f9a2c1", "更新文档标题", 1793600000) },
+    theirs: sampleParty("feature", "deleted", 0, sampleCommit("b2d9f41", "移除旧文档", 1793700000)),
+    ours: sampleParty("main", "modified", 28, sampleCommit("3f9a2c1", "更新文档标题", 1793600000)),
   },
   "art/removed-here.png": {
     binary: true,
     kind: "binary",
-    theirs: { label: "feature", state: "modified", bytes: 18432, commit: sampleCommit("b2d9f41", "替换标记图", 1793700000) },
-    ours: { label: "main", state: "deleted", bytes: 0, commit: sampleCommit("3f9a2c1", "删除旧标记图", 1793600000) },
+    theirs: sampleParty("feature", "modified", 18432, sampleCommit("b2d9f41", "替换标记图", 1793700000)),
+    ours: sampleParty("main", "deleted", 0, sampleCommit("3f9a2c1", "删除旧标记图", 1793600000)),
   },
 };
 

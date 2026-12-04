@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cli::{check_path, commit_config, run, run_capped, run_paths, run_stdin};
+use crate::cli::{check_path, check_rev, commit_config, run, run_capped, run_paths, run_stdin, with_read};
 use crate::{in_progress, Error, InProgress};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -896,6 +896,8 @@ pub struct ConflictParty {
     pub state: String,
     pub bytes: u64,
     pub commit: Option<ConflictCommit>,
+    /// Commits since the two sides diverged that changed this side's file.
+    pub revisions: Vec<ConflictCommit>,
 }
 
 /// Labels and change kinds for the two sides of an unmerged file.
@@ -934,6 +936,11 @@ pub fn conflict_view(repo: &Path, path: &str) -> Result<ConflictView, Error> {
     let ours_state = side_state(base, stages[2].as_deref());
     let theirs_state = side_state(base, stages[3].as_deref());
     let (base_path, ours_path, theirs_path) = conflict_paths(repo, &entries, path);
+    let (ours_revisions, theirs_revisions) = conflict_revision_lists(
+        repo,
+        theirs_path.as_deref().unwrap_or(path),
+        ours_path.as_deref().unwrap_or(path),
+    );
     let paths_differ = [base_path.as_deref(), ours_path.as_deref(), theirs_path.as_deref()]
         .into_iter()
         .flatten()
@@ -958,12 +965,14 @@ pub fn conflict_view(repo: &Path, path: &str) -> Result<ConflictView, Error> {
             state: ours_state.into(),
             bytes: stages[2].as_ref().and_then(|oid| sizes.get(oid)).copied().unwrap_or(0),
             commit: ours_commit,
+            revisions: ours_revisions,
         },
         theirs: ConflictParty {
             label: their_label,
             state: theirs_state.into(),
             bytes: stages[3].as_ref().and_then(|oid| sizes.get(oid)).copied().unwrap_or(0),
             commit: theirs_commit,
+            revisions: theirs_revisions,
         },
         binary,
         kind: kind.into(),
@@ -1018,6 +1027,64 @@ fn conflict_commits(repo: &Path, theirs: Option<&str>) -> (Option<ConflictCommit
         }
     }
     (commit_info(repo, "HEAD"), commit_info(repo, theirs))
+}
+
+/// Commit lists for both sides, so the conflict card can name the commits
+/// that actually changed each version of the file.
+///
+/// A replay (rebase, cherry-pick, revert) lists just the commit being replayed
+/// on the incoming side, while the current side lists every commit from the
+/// merge base to HEAD that touched the file. A merge lists both sides from the
+/// merge base. Stash and patch conflicts have no commit range and stay empty.
+fn conflict_revision_lists(
+    repo: &Path,
+    theirs_path: &str,
+    ours_path: &str,
+) -> (Vec<ConflictCommit>, Vec<ConflictCommit>) {
+    let (src, replay) = match in_progress(repo).ok().flatten() {
+        Some(InProgress::Rebase) => (revision_of(repo, "REBASE_HEAD"), true),
+        Some(InProgress::CherryPick) => (revision_of(repo, "CHERRY_PICK_HEAD"), true),
+        Some(InProgress::Revert) => (revision_of(repo, "REVERT_HEAD"), true),
+        Some(InProgress::Merge) => (revision_of(repo, "MERGE_HEAD"), false),
+        Some(InProgress::Am) | None => (None, false),
+    };
+    let Some(src) = src else { return (Vec::new(), Vec::new()) };
+    let Some(base) = git_text(repo, &["merge-base", &src, "HEAD"]) else { return (Vec::new(), Vec::new()) };
+    let base = base.trim();
+    if !matches!(base.len(), 40 | 64) {
+        return (Vec::new(), Vec::new());
+    }
+    let src_from = if replay { format!("{src}~") } else { base.to_string() };
+    let ours = revisions_between(repo, base, "HEAD", ours_path);
+    let theirs = revisions_between(repo, &src_from, &src, theirs_path);
+    (ours, theirs)
+}
+
+fn revision_of(repo: &Path, rev: &str) -> Option<String> {
+    git_text(repo, &["rev-parse", "--verify", "--quiet", rev]).and_then(|text| {
+        text.lines()
+            .next()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn revisions_between(repo: &Path, from: &str, to: &str, path: &str) -> Vec<ConflictCommit> {
+    let range = format!("{from}..{to}");
+    let args = [
+        "log",
+        "--no-show-signature",
+        "--date-order",
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%at%x1e",
+        range.as_str(),
+        "--",
+        path,
+    ];
+    let Some(text) = git_text(repo, &args) else { return Vec::new() };
+    text.split('\x1e')
+        .filter_map(|record| parse_conflict_commit(record.trim()))
+        .collect()
 }
 
 fn conflict_sizes(repo: &Path, stages: &[Option<String>; 4]) -> HashMap<String, u64> {
@@ -1679,6 +1746,55 @@ pub fn file_diff_with(
         let (old_bytes, new_bytes) = side_sizes(repo, path, staged);
         parsed.old_bytes = old_bytes;
         parsed.new_bytes = new_bytes;
+    }
+    Ok(parsed)
+}
+
+/// Net diff from `base` to the working tree for one path.
+pub fn baseline_file(repo: &Path, base: &str, path: &str, context: u32) -> Result<FileDiff, Error> {
+    baseline_file_with(repo, base, path, context, false)
+}
+
+pub fn baseline_file_with(
+    repo: &Path,
+    base: &str,
+    path: &str,
+    context: u32,
+    ignore_space: bool,
+) -> Result<FileDiff, Error> {
+    let base = check_rev(base)?;
+    let path = check_path(path)?;
+    if !crate::model::commit_on_branch(repo, base)? {
+        return Err(Error::Git("baseline is not on the current branch".into()));
+    }
+    let unified = format!("--unified={}", context.min(1_000_000));
+    let (output, capped) = with_read(|| {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "--submodule=short",
+            unified.as_str(),
+        ];
+        if ignore_space {
+            args.push("--ignore-all-space");
+        }
+        args.extend([base, "--", path]);
+        run_capped(repo, &args, MAX_DIFF_BYTES)
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    if text.trim().is_empty() && !in_index(repo, path)? && repo.join(path).is_file() {
+        return diff_untracked(repo, path, false);
+    }
+    let mut parsed = parse_diff(path, false, &text);
+    parsed.truncated |= capped;
+    if parsed.binary {
+        parsed.old_bytes = spec_size(repo, &format!("{base}:{path}"));
+        parsed.new_bytes = std::fs::metadata(repo.join(path))
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len());
     }
     Ok(parsed)
 }
@@ -2512,8 +2628,12 @@ fn launch_template(
         ));
     }
     let cursor_args;
+    let program = match editor_window {
+        Some(_) => preferred_editor_program(program),
+        None => program.clone(),
+    };
     let rest = match editor_window {
-        Some(window) if is_cursor_editor(program) => {
+        Some(window) if is_cursor_editor(&program) => {
             cursor_args = match window {
                 EditorWindow::Project => cursor_project_arguments(cwd, rest),
                 EditorWindow::Separate => cursor_separate_arguments(rest),
@@ -2522,11 +2642,11 @@ fn launch_template(
         }
         _ => rest,
     };
-    match classify_program(program) {
-        ToolLaunch::Missing => Err(tool_failure("missing", program, raw, &command, file, None)),
+    match classify_program(&program) {
+        ToolLaunch::Missing => Err(tool_failure("missing", &program, raw, &command, file, None)),
         ToolLaunch::Directory => Err(tool_failure(
             "directory",
-            program,
+            &program,
             raw,
             &command,
             file,
@@ -2534,15 +2654,15 @@ fn launch_template(
         )),
         ToolLaunch::NotProgram => Err(tool_failure(
             "not-program",
-            program,
+            &program,
             raw,
             &command,
             file,
             None,
         )),
-        ToolLaunch::Direct | ToolLaunch::Batch => spawn_tool(program, rest, cwd)
+        ToolLaunch::Direct | ToolLaunch::Batch => spawn_tool(&program, rest, cwd)
             .map(|_| ())
-            .map_err(|source| tool_failure("spawn", program, raw, &command, file, Some(&source))),
+            .map_err(|source| tool_failure("spawn", &program, raw, &command, file, Some(&source))),
     }
 }
 
@@ -2550,6 +2670,36 @@ fn is_cursor_editor(program: &str) -> bool {
     Path::new(program).file_name().and_then(|name| name.to_str()).is_some_and(|name| {
         ["cursor", "cursor.exe", "cursor.cmd"].iter().any(|cursor| name.eq_ignore_ascii_case(cursor))
     })
+}
+
+/// Cursor's CLI shim starts Node before the app; the app executable beside it opens faster.
+fn preferred_editor_program(program: &str) -> String {
+    let shim = Path::new(program);
+    let is_shim = shim.file_name().and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cursor.cmd"));
+    if !is_shim {
+        return program.to_string();
+    }
+    let Some(mut install) = shim.parent() else {
+        return program.to_string();
+    };
+    for part in ["bin", "app", "resources"] {
+        let matched = install.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(part));
+        if !matched {
+            return program.to_string();
+        }
+        let Some(parent) = install.parent() else {
+            return program.to_string();
+        };
+        install = parent;
+    }
+    let exe = install.join("Cursor.exe");
+    if exe.is_file() {
+        exe.display().to_string()
+    } else {
+        program.to_string()
+    }
 }
 
 fn cursor_project_arguments(folder: &Path, args: &[String]) -> Vec<String> {
@@ -2904,6 +3054,30 @@ mod porcelain_tests {
             super::cursor_separate_arguments(&["--profile=Custom".into()]),
             ["--classic", "--new-window", "--profile=Custom"]
         );
+    }
+
+    #[test]
+    fn cursor_cli_shim_launches_the_app_executable() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("awegit-cursor-shim-{nanos}"));
+        let shim = root.join("resources").join("app").join("bin").join("cursor.cmd");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(
+            super::preferred_editor_program(&shim.display().to_string()),
+            shim.display().to_string()
+        );
+        let exe = root.join("Cursor.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        assert_eq!(
+            super::preferred_editor_program(&shim.display().to_string()),
+            exe.display().to_string()
+        );
+        assert_eq!(super::preferred_editor_program("code"), "code");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

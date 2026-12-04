@@ -1,5 +1,22 @@
 mod common;
 
+#[test]
+fn metadata_lookup_never_uses_the_parent_of_a_missing_nested_repository() {
+    let parent = common::TempRepo::new();
+    parent.git(&["init", "-b", "main"]);
+    let child = parent.path.join("child");
+    std::fs::create_dir(&child).unwrap();
+
+    assert!(awegit_git::flow::git_dir(&child).is_err());
+
+    parent.git(&["init", "-b", "main", "child"]);
+    let git = awegit_git::flow::git_dir(&child).unwrap();
+    assert_eq!(git.canonicalize().unwrap(), child.join(".git").canonicalize().unwrap());
+    awegit_git::write_sign_off(&child, true, "").unwrap();
+    assert!(git.join("awegit").is_file());
+    assert!(!parent.path.join(".git/awegit").exists());
+}
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -635,4 +652,33 @@ fn worktree_can_be_created_from_bare_repository() {
     assert!(worktree::is_linked(&checkout).unwrap());
     assert_eq!(status(&checkout).unwrap().branch.as_deref(), Some("main"));
     assert!(repository_refs(&checkout).unwrap().branches[0].current);
+}
+
+#[test]
+fn worktree_list_orders_linked_checkouts_by_latest_activity() {
+    let repo = repository();
+    add(&repo, "older", "older", AddMode::New, None);
+    add(&repo, "newer", "newer", AddMode::New, None);
+    let branches = |rows: Vec<worktree::WorktreeRow>| {
+        rows.into_iter()
+            .map(|row| row.branch.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        branches(worktree::list(&repo.path).unwrap()),
+        ["main", "newer", "older"]
+    );
+
+    let touched = repo.path.join("older").join("touched.txt");
+    fs::write(&touched, "recent activity\n").unwrap();
+    fs::remove_file(&touched).unwrap();
+    assert_eq!(
+        branches(worktree::list(&repo.path).unwrap()),
+        ["main", "older", "newer"]
+    );
+
+    fs::remove_dir_all(repo.path.join("older")).unwrap();
+    let rows = worktree::list(&repo.path).unwrap();
+    assert_eq!(branches(rows.clone()), ["main", "newer", "older"]);
+    assert!(rows[2].missing);
 }

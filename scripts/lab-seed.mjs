@@ -388,7 +388,7 @@ function conflictRepo(path, pause) {
   commit(path, "docs/removed-there.md", "keep\n", "base doc");
   commit(path, "docs/removed-here.md", "keep here\n", "base kept here");
   commit(path, "art/removed-here.png", pngA, "base image");
-  commit(path, "data/sheet.xlsx", xlsx("base"), "base sheet");
+  commit(path, "data/sheet.xlsx", xlsxBook([{ name: "Data", rows: [["name", "value"], ["alpha", "1"], ["beta", "2"]] }]), "base sheet");
   commit(path, "src/shared.txt", "shared base\n", "shared name");
   commit(path, "assets/Config/Generated.asset", bigAsset("base"), "base large asset");
   for (let i = 0; i < FILL; i++) {
@@ -407,7 +407,7 @@ function conflictRepo(path, pause) {
   commit(path, "src/both-added.ts", "export const added = \"topic\";\n", "topic adds a file");
   commit(path, "art/both-added.png", pngB, "topic adds image");
   commit(path, "art/removed-here.png", pngB, "topic image");
-  commit(path, "data/sheet.xlsx", xlsx("topic"), "topic sheet");
+  commit(path, "data/sheet.xlsx", xlsxBook([{ name: "Data", rows: [["name", "value"], ["alpha", "10"], ["beta", "2"]] }]), "topic sheet");
   git(path, ["mv", "src/shared.txt", "src/shared-topic.txt"]);
   git(path, ["commit", "-m", "topic renames shared"]);
   for (let i = 0; i < FILL; i++) {
@@ -431,7 +431,7 @@ function conflictRepo(path, pause) {
   commit(path, "src/both-added.ts", "export const added = \"main\";\n", "main adds a file");
   commit(path, "art/both-added.png", pngC, "main adds image");
   commit(path, "art/removed-here.png", pngC, "main image");
-  commit(path, "data/sheet.xlsx", xlsx("main"), "main sheet");
+  commit(path, "data/sheet.xlsx", xlsxBook([{ name: "Data", rows: [["name", "value"], ["alpha", "20"], ["beta", "2"]] }]), "main sheet");
   git(path, ["mv", "src/shared.txt", "src/shared-main.txt"]);
   git(path, ["commit", "-m", "main renames shared"]);
   for (let i = 0; i < FILL; i++) {
@@ -1029,13 +1029,10 @@ if (only.length > 0) {
 
 console.log("seeding", lab);
 mkdirSync(lab, { recursive: true });
-// A running AweGit or lab keeps its debug log open on Windows. Wiping the log
-// folder then fails and aborts the whole seed, so leave logs and test scratch
-// alone; every fixture directory is rebuilt below.
-for (const name of readdirSync(lab)) {
-  if (name === "logs" || name === "submodule-tests") continue;
-  wipe(join(lab, name));
-}
+// The other generated repositories reset themselves in their seed functions.
+// Keep performance datasets, audit results, and logs across a fixture reset.
+for (const path of [repos, remote, remotePush, subBare]) wipe(path);
+for (const name of ["settings.json", "settings.json.bak", "secrets", "status-cache"]) wipe(join(lab, name));
 mkdirSync(repos, { recursive: true });
 mkdirSync(shelf, { recursive: true });
 writeFileSync(join(lab, "gitconfig"), "");

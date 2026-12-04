@@ -275,7 +275,7 @@
             class:tone-error={tone === "error"}
             data-layer={notice?.dataLayer}
           >
-            <button class="icon-btn history-btn" class:on={shell.commandLogOpen} class:alert={shell.unseenErrors > 0} type="button" bind:this={shell.commandButton} title={shell.unseenErrors > 0 ? `${shell.tr("chrome.commandHistory")} (${shell.unseenErrors})` : shell.tr("chrome.commandHistory")} aria-label={shell.unseenErrors > 0 ? `${shell.tr("chrome.commandHistory")} (${shell.unseenErrors})` : shell.tr("chrome.commandHistory")} aria-expanded={shell.commandLogOpen} aria-haspopup="dialog" onclick={() => (shell.commandLogOpen ? (shell.commandLogOpen = false) : shell.openCommandLog())}>
+            <button class="icon-btn history-btn" class:on={shell.commandLogOpen} class:alert={shell.unseenErrors > 0} type="button" bind:this={shell.commandButton} title={shell.shortcutTitle(shell.tr("chrome.commandHistory"), "commandLog")} aria-label={shell.unseenErrors > 0 ? `${shell.tr("chrome.commandHistory")} (${shell.unseenErrors})` : shell.tr("chrome.commandHistory")} aria-expanded={shell.commandLogOpen} aria-haspopup="dialog" onclick={() => (shell.commandLogOpen ? (shell.commandLogOpen = false) : shell.openCommandLog())}>
               {#if shell.unseenErrors > 0}
                 <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 2.6 23 21.4H1L12 2.6z"/><path d="M12 8.3v6.2" stroke="var(--deleted)" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="17.9" r="1.05" fill="var(--deleted)" stroke="none"/></svg>
               {:else}
@@ -379,7 +379,7 @@
         <button class="tab active" type="button">{shell.tabLabel}</button>
       {/each}
       </div>
-      <button class="tab-add" type="button" bind:this={shell.repoPickerButton} title={shell.tr("chrome.manager")} aria-label={shell.tr("chrome.manager")} aria-expanded={shell.repoPickerOpen} aria-haspopup="dialog" onclick={() => void shell.toggleRepoPicker()}>
+      <button class="tab-add" type="button" bind:this={shell.repoPickerButton} title={shell.shortcutTitle(shell.tr("chrome.manager"), "repositoryManager")} aria-label={shell.tr("chrome.manager")} aria-expanded={shell.repoPickerOpen} aria-haspopup="dialog" onclick={() => void shell.toggleRepoPicker()}>
         <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </div>

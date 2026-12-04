@@ -288,6 +288,8 @@ export type Messages = {
     conflictPreview: string;
     conflictPreviewHint: string;
     conflictPreviewReadOnly: string;
+    conflictSheetPreview: string;
+    conflictSheetPreviewHint: string;
     conflictBlocks: string;
     conflictBlock: string;
     conflictOpenMerge: string;
@@ -431,6 +433,7 @@ export type Messages = {
     combined: string;
     shared: string;
     repositories: string;
+    searchRepositories: string;
     noRecentRepos: string;
     noRepositories: string;
     welcomeTitle: string;
@@ -456,6 +459,23 @@ export type Messages = {
     resizeDetail: string;
     maximizePane: string;
     restorePane: string;
+    floatPane: string;
+    dockPane: string;
+    detachedHistory: string;
+    detachedDetail: string;
+    baselineTitle: string;
+    baselineExit: string;
+    baselineToWorktree: string;
+    baselineWorktree: string;
+    baselineCumulative: string;
+    baselineBack: string;
+    baselineOffBranch: string;
+    baselineChip: string;
+    baselineFilter: string;
+    baselineFilterClear: string;
+    baselineFilterFakeignore: string;
+    baselineFilterExtensions: string;
+    baselineNoExtension: string;
   };
   menu: {
     checkout: string;
@@ -594,6 +614,8 @@ export type Messages = {
     revealMain: string;
     copyCommitInfo: string;
     resetAtCommit: string;
+    cumulativeDiff: string;
+    baselineFileHistory: string;
   };
   dialog: {
     fonts: string;
@@ -789,6 +811,7 @@ export type Messages = {
     url: string;
     folderName: string;
     cloneInto: string;
+    cloneClipboard: string;
     cloneMissing: string;
     cloneBusy: string;
     about: string;
@@ -924,6 +947,7 @@ export type Messages = {
     shortcutGroupRepo: string;
     shortcutGroupNavigate: string;
     shortcutGroupChanges: string;
+    shortcutGroupDialogs: string;
     workspacePage: string;
     accountsPage: string;
     prefGroupGeneral: string;

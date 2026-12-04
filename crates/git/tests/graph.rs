@@ -197,6 +197,21 @@ fn repository_search_can_read_other_branches_with_an_unborn_head() {
 }
 
 #[test]
+fn repository_search_includes_detached_worktree_commits() {
+    let repo = repo();
+    repo.git(&["commit", "--allow-empty", "-m", "base"]);
+    repo.git(&["checkout", "--detach", "main"]);
+    repo.git(&["commit", "--allow-empty", "-m", "detached-search main"]);
+    repo.git(&["worktree", "add", "--detach", "linked", "main"]);
+    repo.git(&["-C", "linked", "commit", "--allow-empty", "-m", "detached-search linked"]);
+
+    let search = |scope| awegit_git::search_log(&repo.path, "message", scope, "detached-search", 20, false)
+        .unwrap().into_iter().map(|row| row.summary).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(search("repository"), ["detached-search linked".into(), "detached-search main".into()].into());
+    assert_eq!(search("branch"), ["detached-search main".into()].into());
+}
+
+#[test]
 fn branch_log_hides_other_branches() {
     let repo = repo();
     fs::write(repo.path.join("a.txt"), "one\n").unwrap();

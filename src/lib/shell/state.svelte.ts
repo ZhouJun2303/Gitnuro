@@ -1,13 +1,13 @@
 import { onMount, tick, untrack } from "svelte";
 import { pushState } from "$app/navigation";
 import { invoke, traceOperation } from "../perf";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
-import { clipboardRemote, cloneTarget, cloneUrl, remoteFromText, remoteNameFromUrl, repoNameFromUrl, safeFolderName } from "../clonePath";
+import { clipboardCloneUrl, cloneTarget, remoteNameFromUrl } from "../clonePath";
 import { featuresPageUrl } from "../featuresPage";
 import { CommitSelection, type CommitSelectionEvent } from "./commitSelection.svelte";
 import { applyFont, loadFont, useDownloadedFont, type FontStatus, type FontOption, type FontProgress } from "../fonts";
@@ -16,7 +16,7 @@ import { resolveLocale, translate } from "../i18n";
 import { broadcastLocale, onLocaleChange } from "../i18n/sync";
 import { confirmAppearance, isAppearance, onAppearanceChange, pendingAppearance, rememberAppearance, resolveAppearance, type Appearance } from "../appearance";
 import { commitTypesOf, isBuiltinCommitType, isCommentary, isCommitType, joinSubject, splitSubject, subjectFitsConvention, typeMessageKey, type CommitType } from "./commitMessage";
-import { configureShortcuts, shortcut, shortcutLabel, typing } from "../keys";
+import { configureShortcuts, editing, shortcut, shortcutLabel, typing, type Shortcut } from "../keys";
 import { branchGroup, changedRanges, commitHaystacks, commitHitIndexes, formatWhen, gravatarUrl, hitContains, markTokens, numberedDiff, orderRefNames, splitDiff, virtualLines, virtualSplit, windowSlice, type SplitRow } from "../view";
 import { CommitGraph, expandedHistory, foldHistory, graphParents, mergeCollapsed, sameGraphPrefix, type MergeCollapse } from "../commitGraph";
 import {
@@ -54,12 +54,15 @@ import {
     workspaceTabWidth,
     moveWorkspacePath,
   } from "../status";
-import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, historyFileMenu, externalItems } from "./menus";
+import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, baselineFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
-import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, reloadHistoryPatches, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { broadcastHistoryScope, onHistoryScopeChange, onHistoryScopeRequest, requestHistoryScope as sendHistoryScopeRequest, type HistoryScope } from "./history-scope";
+import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, refreshBaseline as refreshBaselineView, reloadBaselineDiff, readBaselineFilter, saveBaselineFilter, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit, type BaselineFilter } from "./baseline.svelte";
+import { fileExtension } from "../fileType";
 import type { MergeDocument } from "./mergeLayout";
 import { selectPrefTab, openLaunch, closeLaunch, runLaunch, onLaunchKey, ask, savePrefs, browseFolder, withSourceRoots, sourceRootList, addSourceRoot, removeSourceRoot, setSourceAlias, beginClone, onCloneUrl, onCloneFolder, rememberCloneRoot, pathsMatch, finishCloneOpen, cancelClone, browseCloneRoot, startClone, startInit, openResolve, openTextMerge, loadTextMerge, closeTextMerge, applyTextMerge, applyFileMerge, saveMergeDraft, hunkIncludes, chosenHunkText, openRebase, submitCommit, suggestMessage, testAiEndpoint, loadAiModels, togglePromptStyle, fillFromMessage, fillTemplate, splitConflicts, joinedPieces, saveAccount, saveCommand, removeCommand, runCommand, sendCommand, fillCommand, openCommandLog, showCommandFilter, placeCommandLog, confirmSync, beginOpen, loadMergePreview, refreshMergeSummary, readClipboardText, pastePatch, requestCheckout, quickCheckout, quick, openForge, pullRequestUrl, commitWeb, bisectMark, setRebaseVerb, moveStep, hardReset, removeBranch, cancelOperation, keepPassphrase, saveWindow, openRepoSettings, createWorkspace, renameWorkspace, deleteWorkspace, switchWorkspace, selectWorkspace, loadExternalTools, applyToolSettings, applyCommitTypes, addCommitType, renameCommitType, setCommitTypeField, removeCommitType, resetCommitTypes, openEditorImport, detectEditors, toggleEditorCandidate, importEditorCandidates, closeEditorImport, type EditorTool, type ExternalTool, type ToolKind, composeTool, browseSourceRoot, openSourceRoot, openLocal, reopenClosed, liveOnly, toolsOf, applicableTools, resolvedTool, defaultTool, selectedTool, selectTool, addTool, removeTool, moveTool, setToolExtensions, setToolField, toolTypeRows, assignToolType, removeToolType, renameToolType, setFallbackTool, browseToolPath, importTools, toolTemplate, toolLabel, toolExtensionLabel, openToolSettings, type ToolSource } from "./dialogs.svelte";
-import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId } from "./types";
+import type { Mode, Side, Row, Dialog, MergePiece, MergePick, RepoFacts, MenuItem, MenuItems, ConfirmAsk, TreeEntry, RepoEntry, CommandEntry, CommandFilter, RepoJob, PrefTab, LaunchItem, Place, SearchKey, StoredError, StatusNotice, StatusNoticeId, StatusNoticeAction, StatusTone, MergeFileEntry, AiMergeState, PaneId, DetachedPaneId, PatchSides } from "./types";
 import { STATUS_NOTICE_ENTRY } from "./types";
 import { statusPathBefore, type StatusFingerprint } from "../status";
 import { mergeWatchNote, planStatusRefresh, sameFingerprint, STATUS_PATH_LIMIT, type StatusProbe, type WatchNote } from "./status-plan";
@@ -109,10 +112,10 @@ const ERROR_ENTRY_ID = -1_000_000;
 
 const GRAPH_INITIAL_ROWS = 256;
 
-function standaloneView(): "" | "history" | "blob" | "merge" {
+function standaloneView(): "" | "history" | "blob" | "merge" | "commits" | "commit" | "baseline" {
   if (typeof window === "undefined") return "";
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "history" || view === "blob" || view === "merge" ? view : "";
+  return view === "history" || view === "blob" || view === "merge" || view === "commits" || view === "commit" || view === "baseline" ? view : "";
 }
 
 type HistoryActionRequest = {
@@ -637,6 +640,29 @@ export class ShellState {
   patchVersion = $state(0);
 
 
+  /** A cumulative view from one baseline commit to the working tree. */
+  baseline = $state.raw<BaselineState | null>(null);
+
+  baselineHistory = $state.raw<BaselineHistory | null>(null);
+
+  /** Null means the cumulative diff; a commit or the uncommitted worktree selects one detail row. */
+  baselineEntry = $state.raw<BaselineEntry | null>(null);
+
+  /** File filters for the cumulative diff, remembered per repository. */
+  baselineFilter = $state.raw<BaselineFilter>({ hideFakeignore: false, extensions: [] });
+
+  baselineFilterOpen = $state(false);
+
+  baselineTimer: ReturnType<typeof setTimeout> | null = null;
+
+  baselineToken = 0;
+
+  baselineHistoryToken = 0;
+
+  /** Stable side descriptors so preview components do not refetch on every render. */
+  patchSidesCache = new Map<string, PatchSides | null>();
+
+
   openPatches = $state.raw<string[]>([]);
 
 
@@ -947,6 +973,10 @@ export class ShellState {
 
   cloneIntent = $state<"clone" | "init">("clone");
 
+  cloneFromClipboard = $state(false);
+
+  clipboardCloneUrls = new Set<string>();
+
 
   cloneJob = $state<{ name: string; destination: string; workspace: string } | null>(null);
 
@@ -981,7 +1011,7 @@ export class ShellState {
   launchFiles = $state<string[]>([]);
 
 
-  standalone = $state<"" | "history" | "blob" | "merge">(standaloneView());
+  standalone = $state<"" | "history" | "blob" | "merge" | "commits" | "commit" | "baseline">(standaloneView());
 
 
   blobFile = $state("");
@@ -1187,7 +1217,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.1.2");
+  appVersion = $state("2.1.3");
 
   appInfo = $state<AppInfo | null>(null);
 
@@ -1215,9 +1245,6 @@ export class ShellState {
 
 
   passUser = $state("");
-
-
-  searchEl = $state<HTMLInputElement | null>(null);
 
 
   launchEl = $state<HTMLInputElement | null>(null);
@@ -1631,6 +1658,18 @@ export class ShellState {
   maximizedPane = $state<PaneId | null>(null);
 
 
+  /** The commit pane open in its own window, or null when both are docked. */
+  detachedPane = $state<DetachedPaneId | null>(null);
+
+
+  /** Last pane and repository sent to the detached window, so a repo switch navigates it once. */
+  private lastDetachedSync = "";
+
+
+  /** True while a selection from another window is being applied, which must not echo back. */
+  private remoteCommitFocus = false;
+
+
   /** The region the pointer or keyboard last touched; Ctrl+M maximizes it. */
   activePane: PaneId = "history";
 
@@ -1650,7 +1689,186 @@ export class ShellState {
       return;
     }
     if (target === "sidebar") this.sidebarCollapsed = false;
+    this.dockDetachedPane();
     this.maximizedPane = target;
+  }
+
+
+  /** Open a pane in its own window, or dock the window that is already open. */
+  async toggleDetachedPane(pane?: DetachedPaneId) {
+    if (this.standalone === "commits" || this.standalone === "commit" || this.standalone === "baseline") {
+      await this.closeStandaloneWindow();
+      return;
+    }
+    if (this.section !== "history") return;
+    if (this.detachedPane) {
+      if (!pane || pane === this.detachedPane) {
+        this.dockDetachedPane();
+        return;
+      }
+      this.dockDetachedPane();
+    }
+    const target = pane ?? (this.activePane === "history" || this.activePane === "detail" ? this.activePane : null);
+    if (!target) return;
+    const repo = this.repoPath();
+    if (!repo) return;
+    this.maximizedPane = null;
+    this.detachedPane = target;
+    this.lastDetachedSync = `${target}\0${repo}`;
+    try {
+      await invoke("open_window", { view: target === "history" ? "commits" : "commit", repo, file: target === "history" ? this.historyFilter : "", rev: this.selectedCommit ?? "", base: this.baseline?.id ?? "" });
+    } catch (error) {
+      this.detachedPane = null;
+      this.lastDetachedSync = "";
+      this.actionError = this.message(error);
+    }
+  }
+
+
+  /** The detached window closes on the dock event; this side only restores the split. */
+  dockDetachedPane() {
+    const pane = this.detachedPane;
+    if (!pane) return;
+    this.detachedPane = null;
+    this.lastDetachedSync = "";
+    if (this.inApp()) {
+      void emit("awegit-pane-dock", { pane, repo: this.repoPath() }).catch(() => {});
+    }
+  }
+
+
+  /** A repo switch while a pane is detached moves that window to the new repository. */
+  syncDetachedWindow() {
+    void (async () => {
+      const pane = this.detachedPane;
+      const repo = this.repoPath();
+      if (!pane || !repo || !this.inApp()) return;
+      const key = `${pane}\0${repo}`;
+      if (this.lastDetachedSync === key) return;
+      this.lastDetachedSync = key;
+      try {
+        await invoke("open_window", { view: pane === "history" ? "commits" : "commit", repo, file: pane === "history" ? this.historyFilter : "", rev: this.selectedCommit ?? "", focus: false, base: this.baseline?.id ?? "" });
+      } catch (error) {
+        this.lastDetachedSync = "";
+        this.actionError = this.message(error);
+      }
+    })();
+  }
+
+
+  /** Close the window this shell runs in, telling the main window to dock the pane. */
+  async closeStandaloneWindow() {
+    if (!this.inApp()) return;
+    const pane: DetachedPaneId | null = this.standalone === "commits" ? "history" : this.standalone === "commit" ? "detail" : null;
+    if (pane) await emit("awegit-pane-docked", { pane }).catch(() => {});
+    await getCurrentWindow().destroy().catch(() => {});
+  }
+
+
+  /** Tell the other window which commit is selected, so the list and detail stay together. */
+  emitCommitFocus(id: string) {
+    if (!this.inApp() || this.remoteCommitFocus || !id) return;
+    if (!this.detachedPane && this.standalone !== "commits" && this.standalone !== "commit") return;
+    void emit("awegit-commit-focus", { repo: this.repoPath(), id }).catch(() => {});
+  }
+
+
+  /** Apply a selection made in the other window without loading the detail twice. */
+  async applyCommitFocus(repo: string, id: string) {
+    if (!id || this.baseline || this.standalone === "baseline" || (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) || this.selectedCommit === id) return;
+    if (!this.standalone && !this.detachedPane) return;
+    if (this.standalone === "commits") {
+      this.highlightCommit(id);
+      return;
+    }
+    this.remoteCommitFocus = true;
+    try {
+      await this.selectCommit(id);
+    } finally {
+      this.remoteCommitFocus = false;
+    }
+  }
+
+
+  /** The filters the detached commit list mirrors while the sidebar stays in this window. */
+  historyScope(): HistoryScope {
+    const worktree = this.worktreeHistory;
+    return {
+      repo: this.repoPath() ?? "",
+      allBranches: this.allBranches,
+      branches: [...this.graphBranches],
+      solo: this.graphSolo ?? "",
+      file: this.historyFilter,
+      worktree: worktree ? { path: worktree.path, base: worktree.base, baseName: worktree.baseName } : null,
+    };
+  }
+
+
+  /** Send the current list filters to the window that shows the commit list. */
+  pushHistoryScope() {
+    if (this.standalone || this.mode !== "live" || !this.repoPath()) return;
+    broadcastHistoryScope(this.historyScope(), "main");
+  }
+
+
+  /** A filter cleared inside the list window also clears it in the sidebar window. */
+  shareHistoryScope() {
+    if (this.standalone !== "commits" || this.mode !== "live" || !this.repoPath()) return;
+    broadcastHistoryScope(this.historyScope(), "list");
+  }
+
+
+  /** Ask the sidebar window for its filters after opening or regaining focus. */
+  requestHistoryScope() {
+    if (this.standalone !== "commits") return;
+    const repo = this.repoPath();
+    if (repo) sendHistoryScopeRequest(repo);
+  }
+
+
+  /** Clearing the file filter from either window reloads the branch-scoped list. */
+  clearHistoryFileFilter() {
+    this.historyFilter = "";
+    this.shareHistoryScope();
+    if (this.mode === "live") void this.loadContext(undefined, { history: true, flow: true }, { cancel: this.standalone !== "commits" });
+  }
+
+
+  /** A filter click in the main window reloads the list window with the same scope. */
+  async applyHistoryScope(scope: HistoryScope) {
+    const repo = this.repoPath() ?? "";
+    if (!repo || (scope.repo && !this.pathsMatch(scope.repo, repo))) return;
+    const branches = [...new Set(scope.branches.filter((name) => name.length > 0))];
+    const worktree = scope.worktree;
+    const current = this.worktreeHistory;
+    const sameWorktree = !worktree === !current
+      && (!worktree || (!!current && current.path === worktree.path && current.base === worktree.base && current.baseName === worktree.baseName));
+    if (this.allBranches === scope.allBranches && this.same(this.graphBranches, branches)
+      && (this.graphSolo ?? "") === scope.solo && this.historyFilter === scope.file && sameWorktree) return;
+    this.allBranches = scope.allBranches;
+    this.graphBranches = branches;
+    this.graphSolo = scope.solo || null;
+    this.historyFilter = scope.file;
+    this.worktreeHistory = worktree ? { ...worktree } : null;
+    if (this.mode !== "live") return;
+    try {
+      await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
+  }
+
+
+  /** Selecting inside the list-only window moves the highlight and nothing else. */
+  highlightCommit(id: string) {
+    this.comparePair = null;
+    this.closeBaseline();
+    this.commitSelection.select(id, this.selectedCommit, this.historyItems);
+    this.selectedCommit = id;
+    const rowAt = this.historyItems.findIndex((row) => row.id === id);
+    if (rowAt >= 0) this.selectedIndex = rowAt;
+    this.blameLines = null;
+    this.resetCommitView();
   }
 
 
@@ -1663,6 +1881,7 @@ export class ShellState {
     this.historyDetailHeight = 280;
     this.detailTreeWidth = 280;
     this.maximizedPane = null;
+    this.dockDetachedPane();
     this.handleLayoutChange();
   }
 
@@ -2312,7 +2531,26 @@ export class ShellState {
   commitShown = $derived(this.detailFiltering ? this.commitFiles.filter((file) => this.matchesQuery(file.path, this.detailQuery)) : this.commitFiles);
 
 
-  changeTree = $derived(this.asTree(this.commitShown.map((file) => this.toRow(file)), this.detailFiltering ? [] : this.commitCollapsed));
+  /** The cumulative diff narrows the search results by the picked file extensions. */
+  baselineShown = $derived.by(() => {
+    if (!this.baseline || this.baselineFilter.extensions.length === 0) return this.commitShown;
+    const picked = new Set(this.baselineFilter.extensions);
+    return this.commitShown.filter((file) => picked.has(fileExtension(file.path)));
+  });
+
+
+  baselineExtensions = $derived.by(() => {
+    const seen = new Set<string>();
+    for (const file of this.commitFiles) seen.add(fileExtension(file.path));
+    for (const extension of this.baselineFilter.extensions) seen.add(extension);
+    return [...seen].sort((left, right) => (left || "￿").localeCompare(right || "￿"));
+  });
+
+
+  baselineFiltering = $derived(this.baselineFilter.hideFakeignore || this.baselineFilter.extensions.length > 0);
+
+
+  changeTree = $derived(this.asTree(this.baselineShown.map((file) => this.toRow(file)), this.detailFiltering || (!!this.baseline && this.baselineFilter.extensions.length > 0) ? [] : this.commitCollapsed));
 
 
   repoTree = $derived(this.asTree((this.mode === "live" ? this.treePaths : this.sampleTree).filter((path) => this.matchesQuery(path, this.detailQuery)).map((path) => ({ path, letter: "", tone: "modified" as const })), this.detailFiltering ? [] : this.treeCollapsed));
@@ -2584,10 +2822,17 @@ export class ShellState {
   });
 
 
-  shownUnstaged = $derived(this.unstaged.filter((file) => this.matchesQuery(file.path, this.fileQuery) && (!this.conflictsOnly || file.letter === "C")));
+  shownUnstaged = $derived(this.filterStatusRows(this.unstaged));
 
 
-  shownStaged = $derived(this.staged.filter((file) => this.matchesQuery(file.path, this.fileQuery) && (!this.conflictsOnly || file.letter === "C")));
+  shownStaged = $derived(this.filterStatusRows(this.staged));
+
+  filterStatusRows(files: Row[]) {
+    const needle = this.fileQuery.trim().toLowerCase();
+    const conflictsOnly = this.conflictsOnly;
+    if (!needle && !conflictsOnly) return files;
+    return files.filter((file) => (!conflictsOnly || file.letter === "C") && (!needle || file.path.toLowerCase().includes(needle)));
+  }
 
 
   pickedUnstagedDirs = $derived(fullyPickedDirs(this.shownUnstaged, this.picked));
@@ -3044,6 +3289,11 @@ export class ShellState {
   }
 
 
+  baselineFileMenu(file: string): MenuItem[] {
+    return baselineFileMenu(this, file);
+  }
+
+
   historyFileMenu(commit: CommitRow): MenuItem[] {
     return historyFileMenu(this, commit);
   }
@@ -3129,7 +3379,7 @@ export class ShellState {
   }
 
 
-  async applyWindowNav(nav: { view: string; repo: string; file: string; rev: string }) {
+  async applyWindowNav(nav: { view: string; repo: string; file: string; rev: string; base?: string }) {
     const label = this.inApp() ? getCurrentWindow().label : "";
     if (nav.view === "history") {
       if (label && label !== "history") return;
@@ -3146,6 +3396,41 @@ export class ShellState {
       this.blobRev = nav.rev;
       if (nav.repo && nav.repo !== this.repoPath()) await this.openRepo(nav.repo);
       await this.loadBlobPane();
+      return;
+    }
+    if (nav.view === "commits") {
+      if (label && label !== "commits") return;
+      this.standalone = "commits";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.file !== this.historyFilter) {
+        this.historyFilter = nav.file;
+        if (this.mode === "live") await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+      }
+      if (nav.rev) this.highlightCommit(nav.rev);
+      this.requestHistoryScope();
+      return;
+    }
+    if (nav.view === "commit") {
+      if (label && label !== "commit") return;
+      this.standalone = "commit";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.base) {
+        await this.openBaseline({ id: nav.base });
+      } else if (this.baseline && (!nav.rev || nav.rev === this.baseline.id)) {
+        this.exitBaseline();
+      } else if (nav.rev) {
+        await this.applyCommitFocus(nav.repo, nav.rev);
+      }
+      return;
+    }
+    if (nav.view === "baseline") {
+      if (label && label !== "baseline") return;
+      this.standalone = "baseline";
+      this.section = "history";
+      if (nav.repo && !this.pathsMatch(nav.repo, this.repoPath() ?? "")) await this.openRepo(nav.repo);
+      if (nav.base) await this.openBaseline({ id: nav.base });
       return;
     }
     if (nav.view === "merge") {
@@ -3580,7 +3865,7 @@ export class ShellState {
 
 
 
-  applySnapshot(value: StatusSnapshot) {
+  applySnapshot(value: StatusSnapshot, verifyDelay?: number) {
     const revision = value.revision ?? 0;
     const partialUpdate = !!value.statusPaths;
     const previousSelection = this.selectedPath;
@@ -3588,7 +3873,7 @@ export class ShellState {
     const previous = this.snapshot?.path === value.path ? this.snapshot : null;
     if (this.viewing(value.path) && value.revision != null && revision < Math.max(this.statusRevision, this.statusObservedRevision)) {
       // A late delta can cover an unrelated path; reconcile without rolling the list backward.
-      this.scheduleStageRefresh();
+      this.scheduleStageRefresh(verifyDelay);
       return;
     }
     if (value.statusPaths) {
@@ -3606,7 +3891,7 @@ export class ShellState {
         staged: mergeStatusFiles(this.snapshot.staged, value.staged, scopes, touched),
         unstaged: mergeStatusFiles(this.snapshot.unstaged, value.unstaged, scopes, touched),
       };
-      this.scheduleStageRefresh();
+      this.scheduleStageRefresh(verifyDelay);
     } else if (this.stageRefreshTimer != null) {
       clearTimeout(this.stageRefreshTimer);
       this.stageRefreshTimer = null;
@@ -3644,6 +3929,7 @@ export class ShellState {
     }
     this.mode = "live";
     this.loadError = "";
+    if (this.baseline) this.scheduleBaselineRefresh();
     const tabKey = this.jobKey(value.path);
     if (tabKey && !this.repos.some((path) => this.jobKey(path) === tabKey)) this.repos = [...this.repos, value.path];
     const visible = this.pendingStages?.length ? this.stageView : value;
@@ -3690,8 +3976,8 @@ export class ShellState {
 
 
 
-  async loadDiff(loadLarge = false) {
-    return loadDiff(this, loadLarge);
+  async loadDiff(loadLarge = false, watchRevision?: number) {
+    return loadDiff(this, loadLarge, watchRevision);
   }
 
   /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
@@ -3752,9 +4038,9 @@ export class ShellState {
 
 
 
-  async loadContext(operation?: string, parts: { history: boolean; flow: boolean; deferHistory?: boolean } = { history: true, flow: true }) {
+  async loadContext(operation?: string, parts: { history: boolean; flow: boolean; deferHistory?: boolean } = { history: true, flow: true }, options: { cancel?: boolean } = {}) {
     if (parts.history) this.historyRefreshPending = false;
-    return loadContext(this, operation, parts);
+    return loadContext(this, operation, parts, options);
   }
 
   refreshPendingHistory() {
@@ -3778,7 +4064,7 @@ export class ShellState {
   stageRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Coalesce full validation after a burst of path-limited stage responses. */
-  scheduleStageRefresh() {
+  scheduleStageRefresh(delay = 250) {
     if (this.stageRefreshTimer !== null) clearTimeout(this.stageRefreshTimer);
     const path = this.repoPath(), gen = this.openGen;
     this.stageRefreshTimer = setTimeout(() => {
@@ -3786,7 +4072,7 @@ export class ShellState {
       if (gen !== this.openGen || !this.viewing(path)) return;
       this.queueWatch("status", 0);
       this.replayWatch();
-    }, 250);
+    }, delay);
   }
 
   queueWatch(scope: "status" | "full", revision: number, paths: string[] | null = null) {
@@ -3801,13 +4087,37 @@ export class ShellState {
   }
 
   replayWatch() {
-    if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath())) || !this.watchQueued) return;
+    if (!this.watchQueued || this.refreshing || (this.busy && !this.onlyDiffReads())
+      || this.backgroundFetch.has(this.jobKey(this.repoPath()))) return;
     const scope = this.watchQueued, revision = this.watchRevision;
     const paths = this.watchPaths;
     this.watchQueued = null;
     this.watchRevision = 0;
     this.watchPaths = null;
     if (!this.watchCovered(scope, revision)) void this.refresh(scope, true, paths);
+  }
+
+  onRepositoryChange(change: { refs?: boolean; path?: string; revision?: number; paths?: string[] | null } | null) {
+    const { path, refs, revision = 0, paths } = change ?? {};
+    const scope = refs === false ? "status" : "full";
+    const current = !path || this.viewing(path);
+    if (current && this.watchCovered(scope, revision)) return;
+    if (path) this.noteRepoWatch(path, scope, revision, paths);
+    if (!current) return;
+
+    const writing = this.writing || this.repoStagePending || (this.busy && !this.onlyDiffReads())
+      || this.backgroundFetch.has(this.jobKey(this.repoPath()));
+    if (writing || this.refreshing) {
+      this.queueWatch(scope, revision, paths);
+      // The open diff can read alongside a worktree scan without waiting for the index turn.
+      const selected = this.selectedPath;
+      if (!writing && scope === "status" && this.selectedSide === "unstaged" && selected
+        && paths?.some((file) => file === selected || selected.startsWith(file + "/"))) {
+        void this.loadDiff(false, revision);
+      }
+      return;
+    }
+    void this.refresh(scope, true, paths);
   }
 
 
@@ -3854,7 +4164,8 @@ export class ShellState {
         value = await invoke<StatusSnapshot>("workspace_status", { path });
       }
       if (stillCurrent()) {
-        this.applySnapshot(value);
+        // Let successive watcher batches update their paths before verifying the whole list.
+        this.applySnapshot(value, files ? 1_000 : undefined);
         if (scope === "full") this.scheduleAuxiliary(["refs", "history", "flow"]);
         if (!value.statusPaths || selected !== this.selectedPath || affectsSelection()) void this.loadDiff();
       }
@@ -5861,9 +6172,17 @@ export class ShellState {
 
 
   searchKeys(key: SearchKey, event: KeyboardEvent) {
-    if (event.key !== "Escape") return;
+    if (event.isComposing || shortcut(event) !== "exit") return;
+    event.preventDefault();
     event.stopPropagation();
     this.closeSearch(key);
+    document.querySelector<HTMLButtonElement>(`[data-panel-search-toggle="${key}"]`)?.focus();
+  }
+
+  shortcutTitle(label: string, action: Shortcut) {
+    this.settings.shortcuts;
+    const key = shortcutLabel(action);
+    return key ? `${label} (${key})` : label;
   }
 
 
@@ -6243,6 +6562,113 @@ export class ShellState {
   }
 
 
+  openBaseline(commit: BaselineCommit) {
+    if (this.standalone) return openBaselineView(this, commit);
+    return this.openBaselineWindow(commit);
+  }
+
+  /** The cumulative diff lives in its own window, so the detail pane keeps its tabs. */
+  async openBaselineWindow(commit: BaselineCommit) {
+    const repo = this.repoPath();
+    if (this.mode !== "live" || !repo) return;
+    const ok = await invoke<boolean>("commit_on_branch", { path: repo, id: commit.id }).catch(() => false);
+    if (!ok) {
+      this.actionError = this.tr("chrome.baselineOffBranch");
+      return;
+    }
+    try {
+      await invoke("open_window", { view: "baseline", repo, rev: commit.id, base: commit.id });
+    } catch (error) {
+      this.actionError = this.message(error);
+    }
+  }
+
+  /** Load the cumulative diff into this window; the lab scenes open it in place. */
+  loadBaseline(commit: BaselineCommit) {
+    return openBaselineView(this, commit);
+  }
+
+  closeBaseline() {
+    closeBaselineView(this);
+  }
+
+  exitBaseline() {
+    return exitBaselineView(this);
+  }
+
+  selectBaselineFile(file: string) {
+    return loadBaselineFileView(this, file);
+  }
+
+  openBaselineFileHistory(file: string) {
+    return openBaselineFileHistoryView(this, file);
+  }
+
+  closeBaselineFileHistory() {
+    return closeBaselineFileHistoryView(this);
+  }
+
+  selectBaselineEntry(entry: BaselineEntry | null) {
+    return selectBaselineEntryView(this, entry);
+  }
+
+  baselineLocalChange(file: string) {
+    return baselineLocalChangeView(this, file);
+  }
+
+  patchSides(file: string) {
+    const baseline = this.baseline;
+    if (!baseline) return null;
+    const entry = this.baselineEntry;
+    const entryKey = entry ? (entry.kind === "commit" ? `commit:${entry.id}` : "worktree") : "cumulative";
+    const change = this.commitFiles.find((item) => item.path === file);
+    const key = `${baseline.id}:${this.baselineHistory ? entryKey : "files"}:${file}:${change?.previousPath ?? ""}`;
+    if (this.patchSidesCache.has(key)) return this.patchSidesCache.get(key) ?? null;
+    const value = patchSidesView(this, file);
+    this.patchSidesCache.set(key, value);
+    return value;
+  }
+
+  scheduleBaselineRefresh() {
+    return scheduleBaselineRefreshView(this);
+  }
+
+  /** Change the cumulative-diff file filters; hiding `.fakeignore` matches needs a fresh list. */
+  setBaselineFilter(next: BaselineFilter) {
+    const path = this.repoPath();
+    const hideChanged = next.hideFakeignore !== this.baselineFilter.hideFakeignore;
+    this.baselineFilter = next;
+    if (path) saveBaselineFilter(path, next);
+    if (hideChanged) {
+      void refreshBaselineView(this);
+      return;
+    }
+    if (!this.baseline) return;
+    const current = this.historyFile;
+    if (current && this.baselineShown.some((file) => file.path === current)) return;
+    const first = this.baselineShown[0]?.path ?? null;
+    this.historyFile = first;
+    if (first) void loadBaselineFileView(this, first);
+    else {
+      this.historyDiff = null;
+      this.patchCache = {};
+      this.patchVersion += 1;
+    }
+  }
+
+  toggleBaselineExtension(extension: string) {
+    const picked = this.baselineFilter.extensions;
+    this.setBaselineFilter({
+      ...this.baselineFilter,
+      extensions: picked.includes(extension) ? picked.filter((item) => item !== extension) : [...picked, extension],
+    });
+  }
+
+  clearBaselineFilter() {
+    this.setBaselineFilter({ hideFakeignore: false, extensions: [] });
+  }
+
+
 
   async selectCommit(id: string, event?: CommitSelectionEvent) {
     window.clearTimeout(this.commitNavTimer);
@@ -6255,6 +6681,7 @@ export class ShellState {
     const path = this.repoPath();
     this.commitSelection.clear();
     this.comparePair = null;
+    this.closeBaseline();
     this.selectedCommit = id;
     const rowAt = this.historyItems.findIndex((row) => row.id === id);
     if (rowAt >= 0) this.selectedIndex = rowAt;
@@ -6409,6 +6836,7 @@ export class ShellState {
     if (this.snapshot?.path && !this.viewing(path)) this.drafts.set(this.snapshot.path, { summary: this.summary, description: this.description, commitType: this.commitType });
     if (!stayingOnRepo) this.openedFrom = path;
     if (!stayingOnRepo) {
+      this.closeBaseline();
       this.watchQueued = null; this.watchRevision = 0; this.watchPaths = null;
       const cached = this.repositoryViews.get(this.jobKey(path));
       let restored: { file: string | null } | null = null;
@@ -6775,8 +7203,41 @@ export class ShellState {
 
 
 
-  async beginClone(intent: "clone" | "init" = "clone") {
-    return beginClone(this, intent);
+  async beginClone(intent: "clone" | "init" = "clone", suggestedUrl?: string) {
+    return beginClone(this, intent, suggestedUrl);
+  }
+
+  private watchClipboardClone() {
+    let stopped = false;
+    let reading = false;
+    const ready = () => !stopped && !document.hidden && document.hasFocus()
+      && (this.mode === "live" || this.mode === "error") && !this.busy && !this.cloneJob
+      && !this.dialog && !this.confirmAsk && !this.textMerge && !this.launchOpen && !this.menu
+      && !this.commandLogOpen && !this.repoPickerOpen && !this.forgeOpen
+      && !editing(document.activeElement);
+    const check = async () => {
+      if (reading || !ready()) return;
+      reading = true;
+      try {
+        const text = await invoke<string>("clipboard_text");
+        if (!ready()) return;
+        const url = clipboardCloneUrl(text);
+        if (!url || this.clipboardCloneUrls.has(url)) return;
+        this.clipboardCloneUrls.add(url);
+        await this.beginClone("clone", url);
+      } catch {
+        // The clipboard can be unavailable while another application owns it.
+      } finally {
+        reading = false;
+      }
+    };
+    const stop = subscribeUpdate(check, 1500, true);
+    window.addEventListener("focus", check);
+    return () => {
+      stopped = true;
+      stop();
+      window.removeEventListener("focus", check);
+    };
   }
 
 
@@ -8313,70 +8774,77 @@ export class ShellState {
 
 
 
-  activateLayer(event: KeyboardEvent) {
-    if (event.key === "Escape" && this.confirmAsk) {
+  private activateLayer(event: KeyboardEvent, action: Shortcut | null) {
+    const root = document.querySelector<HTMLElement>(this.confirmAsk ? "[data-confirm]" : this.dialog ? "[data-dialog]" : ".merge-panel.standalone");
+    if (!root) return;
+    if (action === "exit") {
       event.preventDefault();
-      this.confirmAsk = null;
-      return true;
-    }
-    if (event.key === "Escape" && this.textMerge) {
-      event.preventDefault();
-      this.closeTextMerge();
-      return true;
-    }
-    if (event.key === "Escape" && this.dialog) {
-      event.preventDefault();
-      if (this.dialog === "editorImport") {
-        this.closeEditorImport();
-        return true;
+      if (event.repeat) return;
+      const search = event.target;
+      if (search instanceof HTMLInputElement && search.hasAttribute("data-dialog-search") && search.value) {
+        search.value = "";
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
       }
-      if (this.dialog === "prefs") void this.savePrefs(true);
-      this.dialog = null;
-      return true;
+      root.querySelector<HTMLButtonElement>("[data-dialog-cancel], .dialog-close, .merge-close")?.click();
+      return;
     }
-    const bare = event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing;
-    if (!bare || this.launchOpen || this.menu) return false;
-    if (this.confirmAsk) {
-      const target = event.target;
-      if (target instanceof Element && target.closest("[data-confirm]")) return false;
+    if (action === "search") {
       event.preventDefault();
-      if (this.confirmAsk.revert?.commit && !this.confirmAsk.revert.message.trim()) return true;
-      const run = this.confirmAsk.run;
-      this.confirmAsk = null;
-      run();
-      return true;
+      root.querySelector<HTMLElement>("[data-dialog-search]")?.focus();
+      return;
     }
-    if (this.textMerge) {
-      const target = event.target;
-      const inside = target instanceof Element && !!target.closest(".merge-panel");
-      if (inside && (typing(event) || target instanceof HTMLButtonElement)) return false;
-      const button = document.querySelector<HTMLButtonElement>(".merge-panel .commit");
-      if (button && !button.disabled) {
-        event.preventDefault();
-        button.click();
-        return true;
+    if (action === "tabLeft" || action === "tabRight") {
+      const group = root.querySelector(".pref-nav, [role=tablist]");
+      const tabs = [...(group?.querySelectorAll<HTMLButtonElement>("button.pref-nav-item, button[role=tab]:enabled") ?? [])];
+      if (tabs.length === 0) return;
+      event.preventDefault();
+      const active = tabs.findIndex((tab) => tab.matches('[aria-current="page"], [aria-selected="true"]'));
+      const next = tabs[(Math.max(0, active) + (action === "tabLeft" ? -1 : 1) + tabs.length) % tabs.length];
+      next.focus();
+      next.click();
+      return;
+    }
+    if (action === "dialogBrowse") {
+      event.preventDefault();
+      if (!event.repeat) root.querySelector<HTMLButtonElement>("[data-dialog-browse]")?.click();
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const bareEnter = event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const submitFromPanel = bareEnter && !this.confirmAsk && !typing(event) && !target?.closest("button, a");
+    if (action !== "dialogConfirm" && !submitFromPanel) return;
+    const primary = action === "dialogConfirm" ? root.querySelector<HTMLButtonElement>("[data-dialog-primary]") : null;
+    const button = primary ?? root.querySelector<HTMLButtonElement>("button.commit[type=submit], .merge-panel .commit");
+    if (action === "dialogConfirm" || button) event.preventDefault();
+    if (!button) return;
+    if (!event.repeat) button.click();
+  }
+
+  private async focusPanelSearch(target: Element | null, commitsOnly = false) {
+    let key: SearchKey = "commit";
+    if (!commitsOnly) {
+      const activePane = target === document.body ? this.activePane : null;
+      if (target?.closest(".sidebar") || this.maximizedPane === "sidebar" || activePane === "sidebar") {
+        (this.sideView === "search" ? this.commitSearchEl : this.sideFilter)?.focus();
+        return;
       }
+      if (document.querySelector(".welcome-view")) key = "recent";
+      else if (target?.closest(".detail") || this.maximizedPane === "detail" || (activePane === "detail" && this.section === "history") || this.standalone === "commit" || this.standalone === "baseline") key = "detail";
+      else if (this.section === "changes") key = "file";
     }
-    if (this.dialog) {
-      const target = event.target;
-      const inside = target instanceof Element && !!target.closest(".dialog");
-      if (inside && (typing(event) || target instanceof HTMLButtonElement)) return false;
-      if (target instanceof HTMLInputElement && ["checkbox", "radio", "range", "color", "file"].includes(target.type)) return false;
-      const form = document.querySelector(".scrim .dialog form");
-      if (form instanceof HTMLFormElement) {
-        event.preventDefault();
-        form.requestSubmit();
-        return true;
-      }
-    }
-    return false;
+    if (key === "commit") this.section = "history";
+    this.searchOpen[key] = true;
+    await tick();
+    if (!this.dialog && !this.confirmAsk) document.querySelector<HTMLInputElement>(`[data-panel-search="${key}"]`)?.focus();
   }
 
 
 
   onShortcut(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
-    const action = shortcut(event);
+    if (event.defaultPrevented || event.isComposing || event.key === "Process") return;
+    const modal = !!(this.dialog || this.textMerge || this.confirmAsk || this.standalone === "merge");
+    const action = shortcut(event, modal);
     // Print stays disabled even when the configured action is blocked by another layer.
     if (action === "launch" || ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p")) event.preventDefault();
     if (action === "switchLanguage") {
@@ -8389,8 +8857,51 @@ export class ShellState {
       window.dispatchEvent(new CustomEvent("awegit-perf"));
       return;
     }
+    if (this.menu) {
+      if (action === "exit") {
+        event.preventDefault();
+        if (!event.repeat) this.dismissMenu();
+      }
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const editor = typing(event);
+    if (editor && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+    if (modal) {
+      this.activateLayer(event, action);
+      return;
+    }
+    if (action === "search" || action === "searchCommits") {
+      event.preventDefault();
+      const filter = this.launchOpen ? this.launchEl : document.querySelector<HTMLElement>("[data-overlay-search]");
+      if (filter) filter.focus();
+      else if (!this.commandLogOpen && !this.repoPickerOpen && !this.forgeOpen
+        && this.mode !== "loading" && (this.standalone === "" || this.standalone === "commits" || this.standalone === "commit" || this.standalone === "baseline")) {
+        void this.focusPanelSearch(target, action === "searchCommits");
+      }
+      return;
+    }
+    if (!this.standalone && (action === "repositoryManager" || action === "commandLog")
+      && !this.launchOpen && !this.forgeOpen) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (action === "repositoryManager") void this.toggleRepoPicker();
+      else if (this.commandLogOpen) this.commandLogOpen = false;
+      else this.openCommandLog();
+      return;
+    }
+    const overlay = this.launchOpen || this.commandLogOpen || this.repoPickerOpen || this.forgeOpen;
+    if (overlay && action !== "exit") {
+      if (action === "launch" && this.launchOpen) this.closeLaunch();
+      return;
+    }
+    if ((action === "nextMatch" || action === "previousMatch") && this.searchOpen.commit && this.section === "history") {
+      event.preventDefault();
+      this.stepCommitMatch(action === "nextMatch" ? 1 : -1);
+      return;
+    }
     if (action === "copy") {
-      if (typing(event) || this.dialog || this.launchOpen) return;
+      if (editor) return;
       if (this.heldText) {
         event.preventDefault();
         this.copyText(this.heldText);
@@ -8404,39 +8915,25 @@ export class ShellState {
       }
       return;
     }
-    if (event.key === " " && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event) && this.section === "history" && this.selectedCommit) {
-      const target = event.target as HTMLElement | null;
+    if (!overlay && event.key === " " && !event.ctrlKey && !event.metaKey && !event.altKey && !editor && this.section === "history" && this.selectedCommit) {
       if (!target?.closest("button, a, input, textarea")) {
         event.preventDefault();
         void this.selectCommit(this.selectedCommit);
         return;
       }
     }
-    if (this.activateLayer(event)) return;
-    if (this.dialog || this.textMerge || this.confirmAsk) return;
     if (!action) return;
-    // Command log, repository picker, menus, quick launch and forge are modal enough
-    // that shortcuts must not write behind them. Escape still closes the top layer.
-    const overlay = this.menu || this.launchOpen || this.commandLogOpen || this.repoPickerOpen || this.forgeOpen;
-    const launchKeys = this.launchOpen && (action === "up" || action === "down");
-    if (overlay && action !== "exit" && !launchKeys) {
-      if (action === "launch" && this.launchOpen) this.closeLaunch();
-      return;
-    }
     if (action === "maximize") {
       event.preventDefault();
       if (!event.repeat && !event.isComposing) this.toggleMaximizedPane();
       return;
     }
-    const editor = typing(event);
-    if (this.launchOpen && (action === "up" || action === "down" || action === "exit")) {
+    if (action === "detach") {
       event.preventDefault();
-      if (action === "exit") this.closeLaunch();
-      else if (action === "down") this.launchIndex = Math.min(this.matches.length - 1, this.launchIndex + 1);
-      else this.launchIndex = Math.max(0, this.launchIndex - 1);
+      if (!event.repeat && !event.isComposing) void this.toggleDetachedPane();
       return;
     }
-    if ((action === "up" || action === "down") && (event.target as HTMLElement | null)?.closest(".sidebar")) {
+    if (!editor && (action === "up" || action === "down") && target?.closest(".sidebar")) {
       event.preventDefault();
       this.moveSide(action === "down" ? 1 : -1);
       return;
@@ -8444,20 +8941,8 @@ export class ShellState {
     if (editor && action !== "commit" && action !== "commitPush" && action !== "exit" && action !== "launch") return;
     if (action === "exit") {
       event.preventDefault();
-      if (this.menu) {
-        this.dismissMenu();
-        return;
-      }
-      if (this.textMerge) {
-        this.closeTextMerge();
-        return;
-      }
       if (this.forgeOpen) {
         this.forgeOpen = null;
-        return;
-      }
-      if (this.dialog) {
-        this.dialog = null;
         return;
       }
       if (this.launchOpen) {
@@ -8517,10 +9002,6 @@ export class ShellState {
     } else if (action === "zoomOut") {
       this.settings.uiScale = Math.max(11, this.settings.uiScale - 1);
       void this.savePrefs(false);
-    } else if (action === "search") {
-      this.section = "history";
-      this.searchOpen.commit = true;
-      queueMicrotask(() => this.searchEl?.focus());
     } else if (action === "stageToggle" && this.selectedPath) {
       const rows = this.selectedSide === "staged" ? this.shownStaged : this.shownUnstaged;
       const chosen = this.pickedIn(rows);
@@ -8577,6 +9058,18 @@ export class ShellState {
       untrack(() => this.rememberHistoryFilter());
     });
     $effect(() => {
+      // The commit list may live in its own window; mirror every sidebar filter change there.
+      this.detachedPane;
+      this.allBranches;
+      this.graphBranches;
+      this.graphSolo;
+      this.historyFilter;
+      this.worktreeHistory;
+      this.snapshot?.path;
+      this.mode;
+      untrack(() => this.pushHistoryScope());
+    });
+    $effect(() => {
       if (!this.busy) this.releaseWriteWaiters();
     });
     $effect(() => {
@@ -8624,6 +9117,20 @@ export class ShellState {
       if (key === requestedDiffKey && (this.diff || this.diffError || this.conflictView)) return;
       requestedDiffKey = key;
       void this.loadDiff();
+    });
+    let requestedHistoryDiffKey = "";
+    $effect(() => {
+      // Commit and file-history patches share the toolbar options; reload them when one changes.
+      const showEntireFile = this.settings.showEntireFile;
+      const diffContext = this.settings.diffContext;
+      const ignoreSpace = this.settings.ignoreSpace;
+      const key = `${showEntireFile ? "all" : diffContext}\0${ignoreSpace ? "ignore" : "keep"}`;
+      if (key === requestedHistoryDiffKey) return;
+      requestedHistoryDiffKey = key;
+      untrack(() => {
+        if (this.baseline) reloadBaselineDiff(this);
+        else reloadHistoryPatches(this);
+      });
     });
     $effect(() => {
       if (this.busy) return;
@@ -8682,6 +9189,15 @@ export class ShellState {
     if (this.standalone === "merge") {
       parts.push(this.tr("dialog.mergeTitle"));
       if (this.mergeFile) parts.push(`${this.mergeDirty ? "* " : ""}${this.mergeFile}`);
+    }
+    if (this.standalone === "commits") parts.push(this.tr("chrome.allCommits"));
+    if (this.standalone === "commit") {
+      parts.push(this.tr(this.baseline ? "chrome.baselineTitle" : "chrome.commit"));
+      if (this.selectedCommit) parts.push(this.selectedCommit.slice(0, 7));
+    }
+    if (this.standalone === "baseline") {
+      parts.push(this.tr("chrome.baselineTitle"));
+      if (this.baseline) parts.push(this.baseline.shortId);
     }
     if (this.settings.workspaceShowTitle && this.currentWorkspace) parts.push(this.workspaceName(this.currentWorkspace));
     if (this.snapshot?.path) parts.push(this.folderName(this.snapshot.path));
@@ -8795,12 +9311,22 @@ export class ShellState {
     this.goBack();
     };
     const onShortcut = this.onShortcut.bind(this);
+    let focusStatusTimer = 0;
     const onWindowFocus = () => {
       if (this.inApp() && !document.hidden) {
         this.checkUpdateForCurrentDay();
         this.requestAutomaticFetch("focus");
+        if (this.standalone === "commits") this.requestHistoryScope();
         if (!this.standalone && this.mode === "live" && this.snapshot && !this.refreshing) {
-          void this.refresh("status", true);
+          const gen = this.openGen, statusGen = this.statusGen;
+          window.clearTimeout(focusStatusTimer);
+          // Give the watcher time to deliver file paths before scanning the whole worktree.
+          focusStatusTimer = window.setTimeout(() => {
+            if (gen === this.openGen && statusGen === this.statusGen && !document.hidden && !this.refreshing
+              && this.stageRefreshTimer === null) {
+              void this.refresh("status", true);
+            }
+          }, 650);
         }
       }
     };
@@ -8815,7 +9341,23 @@ export class ShellState {
       if (this.prefsBaseline) this.prefsBaseline = { ...this.prefsBaseline, theme };
       if (!pendingAppearance()) this.settings.theme = theme;
     });
+    const stopHistoryScope = onHistoryScopeChange((scope) => {
+      if (this.standalone === "commits") {
+        if (scope.from === "main") void this.applyHistoryScope(scope);
+        return;
+      }
+      if (!this.standalone && scope.from === "list") void this.applyHistoryScope(scope);
+    });
+    const stopHistoryScopeRequest = onHistoryScopeRequest((repo) => {
+      if (this.standalone || this.mode !== "live") return;
+      const current = this.repoPath() ?? "";
+      if (repo && current && !this.pathsMatch(repo, current)) return;
+      broadcastHistoryScope(this.historyScope(), "main", true);
+    });
     const onRememberPointer = this.rememberPointer.bind(this);
+    const clipboardCloneWindow = this.inApp() ? getCurrentWindow().label === "main"
+      : this.labPage && new URLSearchParams(window.location.search).get("scene") === "clipboard-clone";
+    const stopClipboardClone = clipboardCloneWindow ? this.watchClipboardClone() : () => {};
     window.addEventListener("keydown", onShortcut);
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -8826,14 +9368,18 @@ export class ShellState {
     const historyTimer = window.setTimeout(addHistoryEntry, 0);
     window.addEventListener("popstate", onPop);
     const detachNav = () => {
+    stopClipboardClone();
     stopTasks();
     stopTaskMonitor();
     stopLocale();
     stopAppearance();
+    stopHistoryScope();
+    stopHistoryScopeRequest();
     this.stopDailyUpdateCheck();
     window.clearTimeout(historyTimer);
     window.removeEventListener("keydown", onShortcut);
     window.removeEventListener("focus", onWindowFocus);
+    window.clearTimeout(focusStatusTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("mousedown", onMouseNav);
     window.removeEventListener("mousedown", onRememberPointer, true);
@@ -8855,6 +9401,9 @@ export class ShellState {
     let unmoved = () => {};
     let unresized = () => {};
     let unnav = () => {};
+    let unfocus = () => {};
+    let undocked = () => {};
+    let udock = () => {};
     let unreveal = () => {};
     let ukept = () => {};
     let unhistoryAction = () => {};
@@ -8900,23 +9449,7 @@ export class ShellState {
     }
     }
     try {
-    unlisten = await listen<{ refs?: boolean; path?: string; revision?: number; paths?: string[] | null } | null>("repo-changed", (event) => {
-      const path = event.payload?.path;
-      const scope = event.payload?.refs === false ? "status" : "full";
-      const revision = event.payload?.revision ?? 0;
-      if (path && !this.viewing(path)) {
-        this.noteRepoWatch(path, scope, revision, event.payload?.paths);
-        return;
-      }
-      if (this.watchCovered(scope, revision)) return;
-      if (path) this.noteRepoWatch(path, scope, revision, event.payload?.paths);
-      if (this.busy || this.refreshing || this.backgroundFetch.has(this.jobKey(this.repoPath()))) {
-        // A write ignores refreshes for its whole duration; replay the newest event when it ends.
-        this.queueWatch(scope, revision, event.payload?.paths);
-        return;
-      }
-      void this.refresh(scope, true, event.payload?.paths);
-    });
+    unlisten = await listen<Parameters<ShellState["onRepositoryChange"]>[0]>("repo-changed", (event) => this.onRepositoryChange(event.payload));
     unprogress = await listen<{ path: string; percent: number }>("git-progress", (event) => {
     const percent = event.payload?.percent;
     const path = event.payload?.path;
@@ -8942,8 +9475,25 @@ export class ShellState {
     /* placement events are optional */
     }
     try {
-    unnav = await listen<{ view: string; repo: string; file: string; rev: string }>("awegit-navigate", (event) => {
+    unnav = await listen<{ view: string; repo: string; file: string; rev: string; base?: string }>("awegit-navigate", (event) => {
       void this.applyWindowNav(event.payload);
+    });
+    unfocus = await listen<{ repo?: string; id?: string }>("awegit-commit-focus", (event) => {
+      const id = event.payload?.id ?? "";
+      if (id) void this.applyCommitFocus(event.payload?.repo ?? "", id);
+    });
+    undocked = await listen<{ pane?: string }>("awegit-pane-docked", (event) => {
+      if (this.standalone) return;
+      const pane = event.payload?.pane;
+      if ((pane === "history" || pane === "detail") && this.detachedPane === pane) this.detachedPane = null;
+    });
+    udock = await listen<{ pane?: string; repo?: string }>("awegit-pane-dock", (event) => {
+      if (this.standalone !== "commits" && this.standalone !== "commit") return;
+      const pane = this.standalone === "commits" ? "history" : "detail";
+      if (event.payload?.pane && event.payload.pane !== pane) return;
+      const repo = event.payload?.repo ?? "";
+      if (repo && !this.pathsMatch(repo, this.repoPath() ?? "")) return;
+      void this.closeStandaloneWindow();
     });
     unreveal = await listen<{ repo: string; id: string }>("awegit-reveal", (event) => {
       if (this.standalone) return;
@@ -8967,6 +9517,8 @@ export class ShellState {
     const queryRepo = params.get("repo");
     const queryFile = params.get("file");
     const queryView = params.get("view");
+    const queryRev = params.get("rev") ?? "";
+    const queryBase = params.get("base") ?? "";
     if (queryRepo) {
     targeted = true;
     await this.openRepo(queryRepo, { file: queryView === "history" ? queryFile : null });
@@ -8978,6 +9530,25 @@ export class ShellState {
       await this.loadBlobPane();
     }
     if (queryView === "merge" && queryFile) await this.openTextMerge(queryFile);
+    if (queryView === "baseline" && queryBase) {
+      this.section = "history";
+      await this.openBaseline({ id: queryBase });
+    }
+    if (queryView === "commits" || queryView === "commit") {
+      this.section = "history";
+      if (queryView === "commit" && queryBase) await this.openBaseline({ id: queryBase });
+      else if (queryRev) {
+        if (queryView === "commit") await this.selectCommit(queryRev);
+        else this.highlightCommit(queryRev);
+      }
+      if (queryView === "commits") {
+        if ((queryFile ?? "") !== this.historyFilter) {
+          this.historyFilter = queryFile ?? "";
+          if (this.mode === "live") await this.loadContext(undefined, { history: true, flow: false }, { cancel: false });
+        }
+        this.requestHistoryScope();
+      }
+    }
     return;
     }
     const workspace = this.settings.workspaces.find((item) => item.id === this.settings.currentWorkspace);
@@ -9029,6 +9600,9 @@ export class ShellState {
     unmoved();
     unresized();
     unnav();
+    unfocus();
+    undocked();
+    udock();
     unreveal();
     ukept();
     unupdate();
