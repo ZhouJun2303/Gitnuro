@@ -97,15 +97,27 @@ export function pickSplitSide(shell: ShellState, event: MouseEvent) {
   }
 
 export function splitColumnsOf(shell: ShellState, rows: SplitRow[]) {
+    const cached = splitColumnsCache.get(rows);
+    const whitespace = shell.settings.showWhitespace;
+    const marks = shell.settings.showDiffMarks;
+    if (cached?.whitespace === whitespace && cached.marks === marks) return cached.value;
     let left = 0;
     let right = 0;
     for (const row of rows) {
       left = Math.max(left, textColumns(shell, row.left));
       right = Math.max(right, textColumns(shell, row.right));
     }
-    const mark = shell.settings.showDiffMarks ? 1 : 0;
-    return { left: left + mark, right: right + mark };
+    const mark = marks ? 1 : 0;
+    const value = { left: left + mark, right: right + mark };
+    splitColumnsCache.set(rows, { whitespace, marks, value });
+    return value;
   }
+
+const splitColumnsCache = new WeakMap<object, {
+  whitespace: boolean;
+  marks: boolean;
+  value: { left: number; right: number };
+}>();
 
 export function cachedSplit(shell: ShellState, file: string, lines: DiffLine[]) {
     const context = shell.baseline
@@ -648,10 +660,16 @@ export async function showBlame(shell: ShellState, file: string) {
   }
 
 export function flatEntries(shell: ShellState, files: Row[]) {
-    return [...files]
+    const cached = flatEntryCache.get(files);
+    if (cached) return cached;
+    const entries = [...files]
       .sort((a, b) => a.path.localeCompare(b.path))
       .map((file) => ({ key: `file:${file.path}`, kind: "file" as const, path: file.path, file, depth: 0 }));
+    flatEntryCache.set(files, entries);
+    return entries;
   }
+
+const flatEntryCache = new WeakMap<object, TreeEntry[]>();
 
 export function asTree(shell: ShellState, files: Row[], collapsed = shell.collapsedDirs) {
     type Node = { name: string; path: string; kind: "dir" | "file"; file?: Row; children: Node[] };

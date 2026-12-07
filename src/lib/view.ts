@@ -307,16 +307,23 @@ export type SplitRow = {
   meta?: boolean;
 };
 
+// Diff lines are replaced when a read completes, so their array identity is a
+// stable and safe cache key. This lets the main diff, file history, and commit
+// detail panels reuse the same split layout.
+const splitRowsCache = new WeakMap<object, SplitRow[]>();
+
 /** Pair removed and added lines inside each hunk for a split diff. */
 export function splitDiff(lines: DiffLine[]): SplitRow[] {
+  const cached = splitRowsCache.get(lines);
+  if (cached) return cached;
+
   const rows: SplitRow[] = [];
-  let pending: { line: DiffLine; index: number }[] = [];
+  let removed: { line: DiffLine; index: number }[] = [];
+  let added: { line: DiffLine; index: number }[] = [];
   let hunkIndex = -1;
   let oldNo = 0;
   let newNo = 0;
   const flush = () => {
-    const removed = pending.filter((item) => item.line.kind === "delete");
-    const added = pending.filter((item) => item.line.kind === "add");
     const count = Math.max(removed.length, added.length);
     for (let index = 0; index < count; index += 1) {
       const left = removed[index];
@@ -334,11 +341,16 @@ export function splitDiff(lines: DiffLine[]): SplitRow[] {
         rightIndex: right?.index,
       });
     }
-    pending = [];
+    removed = [];
+    added = [];
   };
   lines.forEach((line, index) => {
-    if (line.kind === "add" || line.kind === "delete") {
-      pending.push({ line, index });
+    if (line.kind === "delete") {
+      removed.push({ line, index });
+      return;
+    }
+    if (line.kind === "add") {
+      added.push({ line, index });
       return;
     }
     flush();
@@ -366,6 +378,7 @@ export function splitDiff(lines: DiffLine[]): SplitRow[] {
     }
   });
   flush();
+  splitRowsCache.set(lines, rows);
   return rows;
 }
 

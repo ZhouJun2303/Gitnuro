@@ -56,7 +56,7 @@ import {
   } from "../status";
 import { branchItems, fileViewMenu, fileMenu, commitMenu, reflogMenu, viewItems, stashItems, appearanceItems, fileItems, repositoryItems, windowItems, helpItems, commitExtras, dirMenu, commandItems, workspaceItems, diffLineMenu, revisionFileMenu, baselineFileMenu, historyFileMenu, externalItems } from "./menus";
 import { textColumns, cachedSplit, splitColumnsOf, sampleSplitOf, pickSplitSide, splitScroller, loadDiff, moveHunk, copyPatch, markedLine, patchOf, lineText, splitLineAt, selectDiffRange, toggleDiffLine, clickDiffLine, dragDiffLine, chosenDiffLines, hunkOf, hunkRanges, editorLineNo, removesOnApply, applyLineOps, showLineHistory, toggleAllDiffLines, fitImage, paintPixel, paint, selectFile, selectFolder, fileTargetRows, selectAllFiles, collapseFileSelection, selectAllHere, pathsForCopy, fullPath, diffSide, blockText, activeTextRoot, clearTextSelection, rememberPointer, discardableEntries, stageChosen, flipStage, stagePicked, unstagePicked, resolvePicked, pickedConflicts, discardPicked, deletePicked, confirmPicked, discardChosen, deleteChosen, pickedIn, showBlame, selectChangeFile, selectTreeFile, toggleDir, toggleCommitDir, setFolderFold, setLayout, setConflictsOnly, fileKind, expandParents, collapseTreeExcept, flatEntries, asTree, toRow, sampleRow, groupLabel, ignoreTargets, addIgnore, stageFolder, filesInDir, openStash, fileName, parentDir, folderName, normalPath, copyText, toggleFakeIgnore, openFileView, sampleBlob, tabText, tabDisplay, tabColor, pairSetting } from "./diff.svelte";
-import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, reloadHistoryPatches, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
+import { loadCommits, loadContext, selectCommit, pickCommitFile, ensurePatch, reloadHistoryPatches, togglePatch, toggleAllPatches, showReflog, openHistoryTab, selectSample, showFileHistory, scrollToCommit, locateRef, revealCommit, followCommitQuery, stepCommitMatch, locateStash, openHistory, revealHead, dropCommits, toggleDrop, trackPatch, whenLabel, commitSubject, commitAuthorName, commitWhenShort, commitRefs, mergeRoute, differentCommitter, resetCommitView, openTreeFile, exactRefs, soloBranch, toggleHistoryScope, clearHistoryFilter, isCommitUnpushed, branchRefLabels, plainRefLabels, refLabels, refKind, stashParts, forkWhen, forkWhenFull, linkParts, issueHref, avatarColor, searchContent, currentFilterRefs, compareDrops, previewCherry, showSideRefs, showSideSearch, queueCommitSearch, pickCommitSearch, pickCommitScope, queueHistoryFill, readErrorLog, writeErrorLog } from "./history.svelte";
 import { broadcastHistoryScope, onHistoryScopeChange, onHistoryScopeRequest, requestHistoryScope as sendHistoryScopeRequest, type HistoryScope } from "./history-scope";
 import { openBaseline as openBaselineView, closeBaseline as closeBaselineView, exitBaseline as exitBaselineView, loadBaselineFile as loadBaselineFileView, openBaselineFileHistory as openBaselineFileHistoryView, closeBaselineFileHistory as closeBaselineFileHistoryView, selectBaselineEntry as selectBaselineEntryView, patchSides as patchSidesView, baselineLocalChange as baselineLocalChangeView, scheduleBaselineRefresh as scheduleBaselineRefreshView, refreshBaseline as refreshBaselineView, reloadBaselineDiff, readBaselineFilter, saveBaselineFilter, type BaselineState, type BaselineHistory, type BaselineEntry, type BaselineCommit, type BaselineFilter } from "./baseline.svelte";
 import { fileExtension } from "../fileType";
@@ -1064,6 +1064,17 @@ export class ShellState {
     return byCommit;
   });
 
+  worktreePathsByBranch = $derived.by(() => {
+    const byBranch = new Map<string, string[]>();
+    for (const row of this.refs?.worktrees ?? []) {
+      if (!row.branch) continue;
+      const paths = byBranch.get(row.branch);
+      if (paths) paths.push(row.path);
+      else byBranch.set(row.branch, [row.path]);
+    }
+    return byBranch;
+  });
+
   branchFilterSet = $derived(new Set(this.allBranches ? [] : this.graphBranches.length ? this.graphBranches : this.graphSolo ? [this.graphSolo] : []));
 
   storedHistoryFilter = "";
@@ -1114,6 +1125,8 @@ export class ShellState {
 
   /** Commit ids whose full message matched the history find query. */
   commitQueryMessageHits = $state<string[]>([]);
+
+  commitQueryMessageHitSet = $derived(new Set(this.commitQueryMessageHits));
 
   /** Index into `commitMatchIndexes`, not into the history list. */
   commitMatchCursor = $state(0);
@@ -2778,9 +2791,22 @@ export class ShellState {
     if (stashes.length === 0 || rows.length === 0) return rows;
     const byParent = new Map<string, CommitRow[]>();
     const idLength = rows[0].id.length;
+    const resolvedParents = new Map<string, string>();
     for (const stash of stashes) {
       const sha = stash.parent;
-      const parent = sha && (sha.length < idLength ? rows.find((row) => row.id.startsWith(sha))?.id : sha);
+      let parent: string | undefined;
+      if (sha) {
+        if (sha.length < idLength) {
+          parent = resolvedParents.get(sha);
+          if (parent === undefined) {
+            parent = rows.find((row) => row.id.startsWith(sha))?.id;
+            resolvedParents.set(sha, parent ?? "");
+          }
+          if (!parent) parent = undefined;
+        } else {
+          parent = sha;
+        }
+      }
       if (!parent) continue;
       const siblings = byParent.get(parent) ?? [];
       siblings.push({ id: stash.id || stash.name, shortId: stash.name, summary: stash.summary, author: "", when: "", parents: [parent], refs: ["stash"], lane: 0, at: 0, email: "", unpushed: true });
@@ -2816,7 +2842,7 @@ export class ShellState {
       cached = { rows, text: commitHaystacks(rows) };
       this.commitNeedles = cached;
     }
-    return commitHitIndexes(rows, query, cached.text, new Set(this.commitQueryMessageHits));
+    return commitHitIndexes(rows, query, cached.text, this.commitQueryMessageHitSet);
   });
 
   commitMatchCurrent = $derived.by(() => {
@@ -2968,16 +2994,7 @@ export class ShellState {
   splitWindow = $derived(virtualSplit(this.splitRows, this.diffTop, this.splitRowHeight, this.diffHeight, this.settings.diffWordWrap));
 
 
-  splitColumns = $derived.by(() => {
-    let left = 0;
-    let right = 0;
-    for (const row of this.splitRows) {
-      left = Math.max(left, this.textColumns(row.left));
-      right = Math.max(right, this.textColumns(row.right));
-    }
-    const mark = this.settings.showDiffMarks ? 1 : 0;
-    return { left: left + mark, right: right + mark };
-  });
+  splitColumns = $derived(splitColumnsOf(this, this.splitRows));
 
 
   textColumns(text: string) {
@@ -6279,6 +6296,12 @@ export class ShellState {
 
   branchRefLabels(labels: string[]) {
     return branchRefLabels(this, labels);
+  }
+
+
+
+  refLabels(labels: string[]) {
+    return refLabels(this, labels);
   }
 
 
