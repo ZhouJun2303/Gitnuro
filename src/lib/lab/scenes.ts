@@ -117,6 +117,7 @@ export const surfaceScenes: LabScene[] = [
   scene({ id: "diff-image-size", group: "主界面", title: "图片差异 · 尺寸与大小", repo: "history-images", ready: ".image-metadata" }),
   scene({ id: "diff-image-staged", group: "主界面", title: "图片差异 · 暂存版本", repo: "history-images", ready: ".image-metadata" }),
   scene({ id: "diff-binary", group: "主界面", title: "二进制差异", repo: "full", ready: ".binary-diff" }),
+  scene({ id: "diff-python-bytecode", group: "主界面", title: "Python 字节码差异", repo: "python-bytecode", ready: ".binary-diff" }),
   scene({ id: "diff-binary-large", group: "主界面", title: "超大二进制差异", repo: "full", ready: ".binary-diff" }),
   scene({ id: "diff-excel", group: "主界面", title: "Excel 表格差异", repo: "full", ready: ".excel-diff" }),
   scene({ id: "diff-excel-added", group: "主界面", title: "Excel 表格差异 · 新增文件", repo: "full", ready: ".excel-diff" }),

@@ -3,7 +3,7 @@
   import { folderPathItems } from "./menus";
   import StashPlates from "./StashPlates.svelte";
   import RefChip from "./RefChip.svelte";
-  import BinaryDiff from "./BinaryDiff.svelte";
+  import RevisionBinary from "./RevisionBinary.svelte";
   import DiffRows from "./DiffRows.svelte";
   import DiffToolbar from "./DiffToolbar.svelte";
   import RevisionImages from "./RevisionImages.svelte";
@@ -276,7 +276,7 @@
                       {@const path = entry.path}
                       {@const spreadsheet = isExcelPreviewPath(path)}
                       <!-- Image rows grow after their previews load. -->
-                      {@const fixedHeight = shell.settings.diffWordWrap || fileMarkKind(path) === "image" || spreadsheet ? undefined : shell.patchHeights[path]}
+                      {@const fixedHeight = shell.settings.diffWordWrap || shell.patchOf(path)?.binary || fileMarkKind(path) === "image" || spreadsheet ? undefined : shell.patchHeights[path]}
                       <div
                         class="commit-patch"
                         class:spreadsheet
@@ -531,7 +531,7 @@
         {:else if fileMarkKind(file) === "image"}
           <RevisionImages {file} diff={live} compact sides={sides} />
         {:else}
-          <BinaryDiff path={file} oldBytes={live.oldBytes} newBytes={live.newBytes} compact />
+          <RevisionBinary {file} diff={live} {sides} compact />
         {/if}
       {:else if live.lines.length === 0}
         <p class="diff-empty slim">{shell.tr("chrome.noChanges")}</p>

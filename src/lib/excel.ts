@@ -71,7 +71,7 @@ export function conflictExcelSides(): { before: ExcelSource; after: ExcelSource 
   };
 }
 
-const previewExtensions = new Set(["xlsx", "xlsm", "xlsb", "xls", "xltx", "xltm", "xlt", "ods"]);
+const previewExtensions = new Set(["xlsx", "xlsm", "xlsb", "xls", "xltx", "xltm", "xlt", "ods", "xla", "xlam"]);
 
 export function isExcelPreviewPath(path: string) {
   const name = path.split(/[\\/]/).pop() ?? "";

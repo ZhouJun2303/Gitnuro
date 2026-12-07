@@ -2,6 +2,20 @@ import { expect, test } from "@playwright/test";
 import type { ExcelDiffData } from "../src/lib/excel";
 import { openLabScene } from "./helpers";
 
+for (const [theme, view] of [["apple", "Change list"], ["light", "Split view"], ["dark", "File view"]] as const) {
+  test(`${theme}: remembers ${view} after reloading a workbook diff`, async ({ page }) => {
+    await openLabScene(page, "diff-excel", ".excel-diff", { locale: "en", theme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const button = page.getByRole("button", { name: view, exact: true });
+    await expect(page.locator(".excel-tab").first()).toBeVisible();
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(page.locator(view === "File view" ? ".excel-single .excel-pane" : ".excel-tab").first()).toBeVisible();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+  });
+}
+
 test("excel diff shows changed cells, switches sheets, and toggles the file view", async ({ page }) => {
   await openLabScene(page, "diff-excel", ".excel-diff", { locale: "en" });
 

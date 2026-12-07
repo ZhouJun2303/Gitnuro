@@ -2,7 +2,7 @@
   import { invoke } from "../perf";
   import type { FileDiff, FilePreview } from "../status";
   import { getShell } from "./context";
-  import BinaryDiff from "./BinaryDiff.svelte";
+  import RevisionBinary from "./RevisionBinary.svelte";
   import ImageComparison from "./ImageComparison.svelte";
   import type { PatchSides } from "./types";
 
@@ -65,7 +65,7 @@
     <ImageComparison before={before?.dataUrl ?? null} after={after?.dataUrl ?? null} oldBytes={diff.oldBytes} newBytes={diff.newBytes} onerror={() => (failed = true)} />
   </div>
 {:else}
-  <BinaryDiff path={file} oldBytes={diff.oldBytes} newBytes={diff.newBytes} {compact} />
+  <RevisionBinary {file} {diff} {sides} {compact} />
 {/if}
 
 <style>

@@ -19,6 +19,8 @@
 
   const shell = getShell();
   const excelSides = $derived(changesExcelSides(shell.selectedSide === "staged"));
+  const previousPath = $derived((shell.selectedSide === "staged" ? shell.stagedFiles : shell.unstagedFiles)
+    .find((file) => file.path === shell.selectedPath)?.previousPath ?? null);
   const splitScroller = (node: HTMLElement, columns?: { left: number; right: number }) => shell.splitScroller(node, columns);
   const onDiffScroll = onVirtualScroll((top) => {
     shell.diffTop = top;
@@ -715,11 +717,11 @@
               <embed class="pdf-view" title={shell.selectedPath} src={shell.preview.dataUrl} type="application/pdf" />
             {:else if shell.diff.binary}
               {#if isExcelPreviewPath(shell.selectedPath ?? "")}
-                <ExcelDiff file={shell.selectedPath ?? ""} before={excelSides.before} after={excelSides.after} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} />
+                <ExcelDiff file={shell.selectedPath ?? ""} before={excelSides.before} after={excelSides.after} oldFile={previousPath} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} />
               {:else if shell.imageOld || shell.imageNew}
                 {@render imageCompare(shell.imageOld, shell.imageNew, shell.diff.oldBytes, shell.diff.newBytes)}
               {:else}
-                <BinaryDiff path={shell.selectedPath ?? ""} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} />
+                <BinaryDiff path={shell.selectedPath ?? ""} oldFile={previousPath} oldBytes={shell.diff.oldBytes} newBytes={shell.diff.newBytes} before={excelSides.before} after={excelSides.after} diff={shell.diff} />
               {/if}
             {:else if shell.diff.loadable && shell.diff.lines.length === 0}
               <div class="diff-empty diff-load">

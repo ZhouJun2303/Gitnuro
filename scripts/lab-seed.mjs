@@ -827,6 +827,14 @@ function seedDeletedFileRepo() {
   commit(path, file, "fileFormatVersion: 2\n", "restore Unity metadata");
 }
 
+function seedPythonBytecodeRepo() {
+  const path = join(repos, "python-bytecode");
+  wipe(path);
+  initWork(path);
+  commit(path, "data/module.pyc", Buffer.from("a70d0d0a00000000000000000000000001", "hex"), "add bytecode fixture");
+  write(path, "data/module.pyc", Buffer.from("a70d0d0a00000000000000000000000002", "hex"));
+}
+
 function seedHistoryImagesRepo() {
   const path = join(repos, "history-images");
   wipe(path);
@@ -995,6 +1003,7 @@ const restore = {
   "stage-dense": () => seedStageManyRepo("stage-dense", true),
   "commit-deleted-file": seedDeletedFileRepo,
   "history-images": seedHistoryImagesRepo,
+  "python-bytecode": seedPythonBytecodeRepo,
   "checkout-dirty": () => seedCheckoutRepo(),
   "checkout-index": () => seedCheckoutRepo("checkout-index"),
   "checkout-conflict": () => seedCheckoutRepo("checkout-conflict"),
@@ -1254,6 +1263,7 @@ seedTagsRepo();
 seedRefspecsPatchesRepo();
 seedDeletedFileRepo();
 seedHistoryImagesRepo();
+seedPythonBytecodeRepo();
 seedStageManyRepo();
 seedStageManyRepo("stage-dense", true);
 seedGoneUpstreamRepo();

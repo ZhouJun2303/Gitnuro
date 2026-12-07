@@ -50,7 +50,22 @@
   let loading = $state(true);
   let retry = $state(0);
   let generation = 0;
-  let preferredView = $state<ExcelView | null>(null);
+  const viewKey = "awegit.excelDiff.view";
+  let preferredView = $state<ExcelView | null>(readPreferredView());
+
+  function readPreferredView(): ExcelView | null {
+    try {
+      const view = localStorage.getItem(viewKey);
+      return view === "changes" || view === "split" || view === "file" ? view : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function selectView(view: ExcelView) {
+    preferredView = view;
+    try { localStorage.setItem(viewKey, view); } catch { /* The current view still changes. */ }
+  }
   let panelWidth = $state(0);
   let sheetIndex = $state(0);
   let changeIndex = $state(0);
@@ -433,9 +448,9 @@
 <div class="excel-diff" data-excel-diff bind:clientWidth={panelWidth}>
   <div class="excel-toolbar" role="toolbar" aria-label={shell.tr("chrome.excelToolbar")}>
     <div class="excel-group" role="group" aria-label={shell.tr("chrome.excelView")}>
-      <button type="button" class:active={mode === "changes"} aria-pressed={mode === "changes"} disabled={!canSplit} onclick={() => (preferredView = "changes")}>{shell.tr("chrome.excelChangesView")}</button>
-      <button type="button" class:active={mode === "split"} aria-pressed={mode === "split"} disabled={!canSplit} onclick={() => (preferredView = "split")}>{shell.tr("chrome.excelSplitView")}</button>
-      <button type="button" class:active={mode === "file"} aria-pressed={mode === "file"} onclick={() => (preferredView = "file")}>{shell.tr("chrome.excelFileView")}</button>
+      <button type="button" class:active={mode === "changes"} aria-pressed={mode === "changes"} disabled={!canSplit} onclick={() => selectView("changes")}>{shell.tr("chrome.excelChangesView")}</button>
+      <button type="button" class:active={mode === "split"} aria-pressed={mode === "split"} disabled={!canSplit} onclick={() => selectView("split")}>{shell.tr("chrome.excelSplitView")}</button>
+      <button type="button" class:active={mode === "file"} aria-pressed={mode === "file"} onclick={() => selectView("file")}>{shell.tr("chrome.excelFileView")}</button>
     </div>
     {#if mode !== "file" && sheet}
       <div class="excel-group excel-nav" role="group" aria-label={shell.tr("chrome.excelSheets")}>
@@ -474,7 +489,7 @@
       <p class="excel-error-detail">{error}</p>
       <button class="excel-retry" type="button" onclick={() => (retry += 1)}>{shell.tr("chrome.excelRetry")}</button>
       {#if oldBytes != null || newBytes != null}
-        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} /></div>
+        <div class="excel-error-binary"><BinaryDiff path={file} {oldBytes} {newBytes} {before} {after} {oldFile} /></div>
       {/if}
     </div>
   {:else if loading && !data}
