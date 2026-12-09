@@ -590,6 +590,13 @@
     height: 15px;
   }
 
+.tab-launch-strip .brand-icon {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    stroke: none;
+  }
+
 .row-action {
     margin-left: 0;
     flex: none;

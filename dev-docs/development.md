@@ -330,7 +330,7 @@ Windows 更新清单与安装包默认使用 WinHTTP 流式下载，采用系统
 
 项目标签右键菜单提供“拷贝项目路径”，复制该标签对应仓库的完整路径；未选中的标签和自定义名称的标签同样适用。试验台场景：`tab-copy-path`；验证：`pnpm test:ui -- --reuse e2e/lab.spec.ts --grep "tab context menu copies"`。
 
-「偏好设置 → 集成」可逐个启用或禁用 Agent 桌面及终端 CLI。项目标签和工作树右键菜单的 AgentGUI 与「终端」分别显示已启用且检测到的桌面端和 CLI。AI 合并、AI 解决冲突和 Debug 启动测试采用同样的筛选。禁用后仍可在设置里查看检测路径并重新启用。鼠标悬浮项目标签时，标签下方浮出两个快捷图标，分别用该仓库上次使用的 AgentGUI 桌面端和终端 CLI 直接启动；选择按规范化仓库路径保存在本地 `awegit.launch-last.<路径>`，未记录或已失效时回退到第一个已启用且检测到的条目，非实时模式只保留桌面端图标。验证命令为 `pnpm test:ui -- --reuse e2e/tool-detection.spec.ts e2e/worktrees.spec.ts --grep "AgentGUI|Agent switches|terminal menu"`；悬浮浮条用 `pnpm test:ui -- --reuse e2e/tab-launch-strip.spec.ts --grep "tab launch strip"`。
+「偏好设置 → 集成」可逐个启用或禁用 Agent 桌面及终端 CLI。项目标签和工作树右键菜单的 AgentGUI 与「终端」分别显示已启用且检测到的桌面端和 CLI。AI 合并、AI 解决冲突和 Debug 启动测试采用同样的筛选。禁用后仍可在设置里查看检测路径并重新启用。鼠标悬浮项目标签时，标签下方居中浮出两个快捷图标（图标为对应工具的品牌标识），分别用该仓库上次使用的 AgentGUI 桌面端和终端 CLI 直接启动；选择按规范化仓库路径保存在本地 `awegit.launch-last.<路径>`，未记录或已失效时回退到第一个已启用且检测到的条目，非实时模式只保留桌面端图标。验证命令为 `pnpm test:ui -- --reuse e2e/tool-detection.spec.ts e2e/worktrees.spec.ts --grep "AgentGUI|Agent switches|terminal menu"`；悬浮浮条用 `pnpm test:ui -- --reuse e2e/tab-launch-strip.spec.ts --grep "tab launch strip"`。
 
 同一个桌面应用或 CLI 可以添加多个条目，分别命名并展开「启动配置」。桌面端填写程序或启动脚本的完整路径后直接启动该文件。启动参数每行一个。桌面配置可用 `{path}` 传入项目路径，用 `{promptFile}` 传入完整提示词的文件路径。使用 `{prompt}` 时，短提示词按原换行传入，长提示词传入带路径的读取指令。CLI 将项目目录作为工作目录。环境变量每行填写 `NAME=value`，接口地址使用对应工具支持的变量名，密钥使用 `NAME=${WORK_AGENT_KEY}` 引用已设置的环境变量。修改程序路径或系统链接后重新检测，列表会显示实际路径。系统仅提供协议注册时，列表显示协议。
 

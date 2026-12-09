@@ -5,6 +5,7 @@
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
+  import AgentBrandIcon from "./AgentBrandIcon.svelte";
   import { agentDesktopMenu, openAgentDesktop } from "./agent-desktop";
   import { launchName, resolvedCli, resolvedDesktop } from "./launch-memory.svelte";
   import { openTerminal, terminalMenu } from "./terminal-menu";
@@ -145,27 +146,41 @@
   let launchStrip = $state<{ path: string; top: number; left: number } | null>(null);
   let launchStripShowTimer = 0;
   let launchStripHideTimer = 0;
-  const launchStripWidth = 64;
-  const launchStripHeight = 32;
+  const launchStripButton = 24;
+  const launchStripGap = 2;
+  const launchStripChrome = 6;
+  const launchStripHeight = launchStripButton + launchStripChrome;
   const launchStripDesktop = $derived(launchStrip ? resolvedDesktop(shell.settings, launchStrip.path) : null);
   const launchStripCli = $derived(launchStrip && shell.mode === "live" ? resolvedCli(shell.settings, launchStrip.path) : null);
+
+  function launchStripWidth(count: number) {
+    return count * launchStripButton + (count - 1) * launchStripGap + launchStripChrome;
+  }
 
   function showLaunchStrip(node: HTMLElement, path: string) {
     if (dragTab || pendingTab) return;
     clearTimeout(launchStripShowTimer);
     launchStripShowTimer = window.setTimeout(() => {
       if (dragTab || pendingTab) return;
+      const count = (resolvedDesktop(shell.settings, path) ? 1 : 0)
+        + (shell.mode === "live" && resolvedCli(shell.settings, path) ? 1 : 0);
+      if (count === 0) {
+        launchStrip = null;
+        return;
+      }
+      const width = launchStripWidth(count);
       const rect = node.getBoundingClientRect();
       if (node.closest(".vertical-tabs")) {
         launchStrip = {
           path,
-          left: Math.min(rect.right + 4, window.innerWidth - launchStripWidth - 6),
-          top: Math.min(Math.max(rect.top, 8), window.innerHeight - launchStripHeight - 8),
+          left: Math.min(rect.right + 4, window.innerWidth - width - 6),
+          top: Math.min(Math.max(rect.top + rect.height / 2 - launchStripHeight / 2, 8), window.innerHeight - launchStripHeight - 8),
         };
       } else {
+        const center = rect.left + rect.width / 2;
         launchStrip = {
           path,
-          left: Math.min(Math.max(rect.left, 6), window.innerWidth - launchStripWidth - 6),
+          left: Math.min(Math.max(center - width / 2, 6), window.innerWidth - width - 6),
           top: rect.bottom,
         };
       }
@@ -444,12 +459,12 @@
     <div class="tab-launch-strip" role="toolbar" tabindex="-1" style:top={`${launchStrip.top}px`} style:left={`${launchStrip.left}px`} onpointerenter={() => { clearTimeout(launchStripHideTimer); }} onpointerleave={hideLaunchStripSoon}>
       {#if launchStripDesktop}
         <button type="button" title={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} aria-label={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} onclick={() => { void openAgentDesktop(shell, stripPath, launchStripDesktop!.profile, launchStripDesktop!.found); hideLaunchStrip(); }}>
-          <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6M12 17v4"/></svg>
+          <AgentBrandIcon id={launchStripDesktop.profile.id} kind="desktop" />
         </button>
       {/if}
       {#if launchStripCli}
         <button type="button" title={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} aria-label={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} onclick={() => { void openTerminal(shell, stripPath, launchStripCli!.profile); hideLaunchStrip(); }}>
-          <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>
+          <AgentBrandIcon id={launchStripCli.profile.id} kind="cli" />
         </button>
       {/if}
     </div>

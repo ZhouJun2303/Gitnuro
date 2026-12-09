@@ -55,6 +55,13 @@ for (const theme of themes) {
     await expect(strip.getByRole("button")).toHaveCount(2);
     await expect(agentButton).toHaveAttribute("title", /^AgentGUI · Claude Desktop$/);
     await expect(cliButton).toHaveAttribute("title", / · codex$/);
+    await expect(agentButton.locator("svg.brand-icon")).toHaveCount(1);
+    await expect(cliButton.locator("svg.brand-icon")).toHaveCount(1);
+    await expect.poll(async () => {
+      const tabBox = await tab.boundingBox();
+      const stripBox = await strip.boundingBox();
+      return tabBox && stripBox ? Math.round(Math.abs(stripBox.x + stripBox.width / 2 - (tabBox.x + tabBox.width / 2))) : null;
+    }).toBeLessThanOrEqual(1);
 
     await agentButton.click();
     await expect.poll(() => launches[0]).toEqual({ cmd: "open_agent_desktop", path: layout!.even, id: "claude-desktop", found: "url:claude://" });
@@ -118,6 +125,11 @@ for (const theme of themes) {
       const stripBox = await strip.boundingBox();
       return tabBox && stripBox ? stripBox.x - (tabBox.x + tabBox.width) : null;
     }).toBeGreaterThan(0);
+    await expect.poll(async () => {
+      const tabBox = await verticalTab.boundingBox();
+      const stripBox = await strip.boundingBox();
+      return tabBox && stripBox ? Math.round(Math.abs(stripBox.y + stripBox.height / 2 - (tabBox.y + tabBox.height / 2))) : null;
+    }).toBeLessThanOrEqual(1);
 
     // Pressing a tab to drag hides the strip.
     const box = (await verticalTab.boundingBox())!;
