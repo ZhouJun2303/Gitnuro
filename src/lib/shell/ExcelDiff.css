@@ -83,6 +83,65 @@
   color: var(--text-secondary);
 }
 
+.excel-change-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--elevated);
+  user-select: text;
+}
+
+.excel-change-list table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+.excel-change-list th,
+.excel-change-list td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.excel-change-list th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-head);
+  color: var(--text-secondary);
+}
+
+.excel-change-list th + th,
+.excel-change-list td + td {
+  border-left: 1px solid var(--line);
+}
+
+.excel-change.removed td:first-child,
+.excel-change.modified td:first-child {
+  background: var(--diff-del);
+}
+
+.excel-change.added td:last-child,
+.excel-change.modified td:last-child {
+  background: var(--diff-add);
+}
+
+.excel-change-ref {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.excel-change-value {
+  white-space: pre-wrap;
+}
+
 .excel-split {
   flex: 1;
   min-height: 0;

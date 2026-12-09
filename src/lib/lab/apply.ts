@@ -223,6 +223,7 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "diff-image-size") return showChange(shell, "art/mark.png", "unstaged");
   if (id === "diff-image-staged") return showChange(shell, "art/mark.png", "staged");
   if (id === "diff-binary") return showChange(shell, "data/sheet.xlsx", "unstaged");
+  if (id === "diff-python-bytecode") return showChange(shell, "data/module.pyc", "unstaged");
   if (id === "diff-binary-large") return showChange(shell, "data/large.pak", "unstaged");
   if (id === "diff-excel") return showChange(shell, "data/report.xlsx", "unstaged");
   if (id === "diff-excel-added") return showChange(shell, "data/new-report.xlsx", "unstaged");
@@ -362,6 +363,11 @@ async function fillSurface(shell: ShellState, id: string) {
   if (id === "tree") {
     await showHistory(shell);
     await shell.openHistoryTab("tree");
+    return;
+  }
+  if (id === "commit-deleted-file") {
+    await shell.openHistoryTab("changes");
+    await showCommitBySummary(shell, "delete Unity metadata");
     return;
   }
   if (id === "search") {

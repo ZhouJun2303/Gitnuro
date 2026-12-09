@@ -239,6 +239,8 @@ fn layout() -> Result<Value, String> {
         "pushbox": text(repos.join("pushbox")),
     });
     for name in [
+        "python-bytecode",
+        "commit-deleted-file",
         "refspecs-patches",
         "ai-merge-many",
         "ai-conflict-many",
@@ -472,6 +474,13 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "test_ai_endpoint" => done(1_u32),
         "list_ai_models" => done(vec!["lab-model".to_string()]),
         "file_preview" => done_result(super::file_preview(req(args, "path")?, req(args, "file")?, req(args, "staged")?)),
+        "binary_diff" => done_result(super::binary_diff(
+            req(args, "path")?,
+            req(args, "file")?,
+            req(args, "oldFile")?,
+            req(args, "old")?,
+            req(args, "new")?,
+        )),
         "excel_diff" => done_result(super::excel_diff(
             req(args, "path")?,
             req(args, "file")?,

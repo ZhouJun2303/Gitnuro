@@ -867,6 +867,59 @@ fn preview_reads_a_png() {
 }
 
 #[test]
+fn ico_and_tga_previews_use_the_same_renderer_for_every_git_side() {
+    let repo = repo();
+    let mut ico = vec![0; 22];
+    ico[..6].copy_from_slice(&[0, 0, 1, 0, 1, 0]);
+    let mut tga = vec![0; 21];
+    tga[2] = 2;
+    tga[12] = 1;
+    tga[14] = 1;
+    tga[16] = 24;
+    tga[18..].copy_from_slice(&[45, 70, 100]);
+
+    for (file, bytes, mime) in [("dot.ICO", ico, "image/x-icon"), ("dot.TGA", tga, "image/bmp")] {
+        fs::write(repo.path.join(file), bytes).unwrap();
+        repo.git(&["add", "--", file]);
+        repo.git(&["commit", "-m", "test: add image"]);
+        let preview = file_preview(&repo.path, file).unwrap().unwrap();
+        assert_eq!(preview.mime, mime);
+        assert_eq!(awegit_git::index_preview(&repo.path, file).unwrap().as_ref(), Some(&preview));
+        assert_eq!(awegit_git::blob_preview(&repo.path, "HEAD", file).unwrap().as_ref(), Some(&preview));
+        assert_eq!(blob_view(&repo.path, "HEAD", file).unwrap().preview, Some(preview));
+    }
+}
+
+#[test]
+fn binary_diff_reads_the_requested_versions_and_reports_changed_offsets() {
+    use awegit_git::{binary_diff, ExcelSource};
+
+    let repo = repo();
+    let file = "module.pyc";
+    let mut bytes = [0; 17];
+    fs::write(repo.path.join(file), bytes).unwrap();
+    repo.git(&["add", "--", file]);
+    repo.git(&["commit", "-m", "test: add bytecode"]);
+    bytes[16] = 1;
+    fs::write(repo.path.join(file), bytes).unwrap();
+    repo.git(&["add", "--", file]);
+    bytes[16] = 2;
+    fs::write(repo.path.join(file), bytes).unwrap();
+
+    let head = ExcelSource::Rev { rev: "HEAD".into() };
+    for (old, new, expected) in [
+        (&head, &ExcelSource::Index, (0, 1)),
+        (&ExcelSource::Index, &ExcelSource::Worktree, (1, 2)),
+    ] {
+        let diff = binary_diff(&repo.path, file, None, Some(old), Some(new)).unwrap();
+        assert_eq!(diff.rows.len(), 1);
+        assert_eq!(diff.rows[0].offset, 16);
+        assert_eq!(diff.rows[0].old, [expected.0]);
+        assert_eq!(diff.rows[0].new, [expected.1]);
+    }
+}
+
+#[test]
 fn index_preview_reads_the_staged_image_and_bounds_missing_and_large_files() {
     let repo = repo();
     let image = repo.path.join("图片.png");

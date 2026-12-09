@@ -25,6 +25,7 @@
     "allow-unstage-path",
     "allow-commit-changes",
     "allow-file-diff",
+    "allow-binary-diff",
     "allow-excel-diff",
     "allow-commit-log",
     "allow-commit-remote-marks",

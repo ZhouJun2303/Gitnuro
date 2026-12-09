@@ -3,7 +3,7 @@
 //! Parsing uses calamine; the row and column alignment is a histogram diff over
 //! cell values, so inserted columns do not mark every later cell as changed.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::ops::Range;
 use std::path::Path;
 
@@ -143,12 +143,12 @@ fn extension(path: &str) -> &str {
         .unwrap_or("")
 }
 
-struct SideBytes {
-    bytes: Option<Vec<u8>>,
-    too_large: bool,
+pub(crate) struct SideBytes {
+    pub(crate) bytes: Option<Vec<u8>>,
+    pub(crate) too_large: bool,
 }
 
-fn read_side(repo: &Path, file: &str, source: Option<&ExcelSource>) -> Result<SideBytes, Error> {
+pub(crate) fn read_side(repo: &Path, file: &str, source: Option<&ExcelSource>) -> Result<SideBytes, Error> {
     let Some(source) = source else {
         return Ok(SideBytes { bytes: None, too_large: false });
     };
@@ -170,10 +170,14 @@ fn read_side(repo: &Path, file: &str, source: Option<&ExcelSource>) -> Result<Si
             if metadata.len() > MAX_EXCEL_BYTES {
                 return Ok(SideBytes { bytes: None, too_large: true });
             }
-            let bytes = std::fs::read(&full).map_err(|source| Error::Read {
+            let mut bytes = Vec::new();
+            std::fs::File::open(&full).and_then(|file| file.take(MAX_EXCEL_BYTES + 1).read_to_end(&mut bytes)).map_err(|source| Error::Read {
                 path: file.to_string(),
                 source,
             })?;
+            if bytes.len() as u64 > MAX_EXCEL_BYTES {
+                return Ok(SideBytes { bytes: None, too_large: true });
+            }
             Ok(SideBytes { bytes: Some(bytes), too_large: false })
         }
         ExcelSource::Index => read_spec(repo, &format!(":{file}")),

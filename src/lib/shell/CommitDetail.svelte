@@ -1,8 +1,9 @@
 <script lang="ts">
   import { getShell } from "./context";
+  import { folderPathItems } from "./menus";
   import StashPlates from "./StashPlates.svelte";
   import RefChip from "./RefChip.svelte";
-  import BinaryDiff from "./BinaryDiff.svelte";
+  import RevisionBinary from "./RevisionBinary.svelte";
   import DiffRows from "./DiffRows.svelte";
   import DiffToolbar from "./DiffToolbar.svelte";
   import RevisionImages from "./RevisionImages.svelte";
@@ -275,7 +276,7 @@
                       {@const path = entry.path}
                       {@const spreadsheet = isExcelPreviewPath(path)}
                       <!-- Image rows grow after their previews load. -->
-                      {@const fixedHeight = shell.settings.diffWordWrap || fileMarkKind(path) === "image" || spreadsheet ? undefined : shell.patchHeights[path]}
+                      {@const fixedHeight = shell.settings.diffWordWrap || shell.patchOf(path)?.binary || fileMarkKind(path) === "image" || spreadsheet ? undefined : shell.patchHeights[path]}
                       <div
                         class="commit-patch"
                         class:spreadsheet
@@ -380,8 +381,9 @@
 {#snippet detailTree(entries: TreeEntry[], collapsed: string[], onDir: (path: string) => void, onFile: (path: string) => void)}
     {#each entries as entry (entry.key)}
       {#if entry.kind === "dir"}
-        <button class="tree-row" type="button" style:padding-left="{8 + entry.depth * 16}px" onclick={() => onDir(entry.path)}>
-          {@render treeLine(true, !collapsed.includes(entry.path), entry.path, "")}
+        {@const open = !collapsed.includes(entry.path)}
+        <button class="tree-row" type="button" title={entry.path} aria-expanded={open} style:padding-left="{8 + entry.depth * 16}px" onclick={() => onDir(entry.path)} oncontextmenu={(event) => shell.openMenu(event, folderPathItems(shell, entry.path))}>
+          {@render treeLine(true, open, entry.path, "")}
         </button>
       {:else if entry.file}
         {@const file = entry.file}
@@ -395,7 +397,7 @@
 {#snippet fileBrowser(view: FileBrowser)}
   {@const browseTree = view === "tree"}
   {@const entries = browseTree ? shell.repoTree : shell.changeTree}
-  {@const file = shell.historyFile}
+  {@const file = browseTree ? shell.selectedTreeFile : shell.historyFile}
   {#key view}
     <div class="detail-split">
       <div class="detail-tree" bind:this={fileTree} style:width="{shell.detailTreeWidth}px"
@@ -529,7 +531,7 @@
         {:else if fileMarkKind(file) === "image"}
           <RevisionImages {file} diff={live} compact sides={sides} />
         {:else}
-          <BinaryDiff path={file} oldBytes={live.oldBytes} newBytes={live.newBytes} compact />
+          <RevisionBinary {file} diff={live} {sides} compact />
         {/if}
       {:else if live.lines.length === 0}
         <p class="diff-empty slim">{shell.tr("chrome.noChanges")}</p>

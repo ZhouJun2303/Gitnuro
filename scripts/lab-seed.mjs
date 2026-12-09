@@ -815,6 +815,26 @@ function seedUnityRepo() {
   commit(path, "Assets/Prefabs/UIChapter.prefab", "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &1\nGameObject:\n  m_Name: UIChapter\n  m_IsActive: 1\n", "activate the chapter prefab");
 }
 
+function seedDeletedFileRepo() {
+  const path = join(repos, "commit-deleted-file");
+  const file = "Assets/UI.meta";
+  wipe(path);
+  initWork(path);
+  commit(path, "README.md", "File tree fixture\n", "add a readme");
+  commit(path, file, "fileFormatVersion: 2\n", "add Unity metadata");
+  git(path, ["rm", "--", file]);
+  git(path, ["commit", "-m", "delete Unity metadata"]);
+  commit(path, file, "fileFormatVersion: 2\n", "restore Unity metadata");
+}
+
+function seedPythonBytecodeRepo() {
+  const path = join(repos, "python-bytecode");
+  wipe(path);
+  initWork(path);
+  commit(path, "data/module.pyc", Buffer.from("a70d0d0a00000000000000000000000001", "hex"), "add bytecode fixture");
+  write(path, "data/module.pyc", Buffer.from("a70d0d0a00000000000000000000000002", "hex"));
+}
+
 function seedHistoryImagesRepo() {
   const path = join(repos, "history-images");
   wipe(path);
@@ -981,7 +1001,9 @@ function seedSubmoduleHealthRepo() {
 const restore = {
   "stage-many": seedStageManyRepo,
   "stage-dense": () => seedStageManyRepo("stage-dense", true),
+  "commit-deleted-file": seedDeletedFileRepo,
   "history-images": seedHistoryImagesRepo,
+  "python-bytecode": seedPythonBytecodeRepo,
   "checkout-dirty": () => seedCheckoutRepo(),
   "checkout-index": () => seedCheckoutRepo("checkout-index"),
   "checkout-conflict": () => seedCheckoutRepo("checkout-conflict"),
@@ -1239,7 +1261,9 @@ seedCherryRepo();
 seedRevertRepo();
 seedTagsRepo();
 seedRefspecsPatchesRepo();
+seedDeletedFileRepo();
 seedHistoryImagesRepo();
+seedPythonBytecodeRepo();
 seedStageManyRepo();
 seedStageManyRepo("stage-dense", true);
 seedGoneUpstreamRepo();

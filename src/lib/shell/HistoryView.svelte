@@ -129,8 +129,8 @@
                   {@const graphRow = graphRows[index]}
                   {@const plate = shell.stashParts(commit.summary, commit.refs)}
                   {@const worktrees = shell.worktreeHeads.get(commit.id) ?? []}
-                  {@const refLabels = shell.branchRefLabels(commit.refs)}
-                  {@const looseWorktrees = worktrees.filter((row) => !row.branch || !refLabels.includes(row.branch))}
+                  {@const refParts = shell.refLabels(commit.refs)}
+                  {@const looseWorktrees = worktrees.filter((row) => !row.branch || !refParts.branchSet.has(row.branch))}
                   <div
                     class="commit-row virtual"
                     class:match={shell.commitHit(shell.historyStart + index)}
@@ -167,7 +167,7 @@
                   >
                     {@render laneGraph(graphRow, commit.id, commit.parents.length > 1)}
                     <span class="commit-copy">
-                      {@render branchChips(refLabels, graphRow && laneColors[graphRow.color])}
+                      {@render branchChips(refParts.branch, graphRow && laneColors[graphRow.color])}
                       {#if looseWorktrees.length}
                         <span class="worktree-chips">
                           {#each looseWorktrees.slice(0, 2) as row (row.path)}
@@ -181,9 +181,9 @@
                           {/if}
                         </span>
                       {/if}
-                      {#if shell.plainRefLabels(commit.refs).length > 0}
+                      {#if refParts.plain.length > 0}
                         <span class="badges">
-                          {#each shell.plainRefLabels(commit.refs) as label (label)}<RefChip {label} kind={shell.refKind(label)} compact={shell.settings.compactBranchLabels} />{/each}
+                          {#each refParts.plain as label (label)}<RefChip {label} kind={shell.refKind(label)} compact={shell.settings.compactBranchLabels} />{/each}
                         </span>
                       {/if}
                       {#if plate}
@@ -228,6 +228,7 @@
               {#each shell.sampleShown as commit, index (commit.id)}
                 {@const graphRow = shell.sampleShownGraph.rows[index]}
                 {@const plate = shell.stashParts(commit.summary, commit.badges)}
+                {@const refParts = shell.refLabels(commit.badges)}
                 <div class="commit-row" data-commit-id={commit.id} class:match={shell.commitHit(index)} class:current-match={index === shell.commitMatchCurrent} class:selected={shell.commitSelection.has(commit.id, shell.selectedCommit)} class:unpushed={shell.isCommitUnpushed(commit)} class:pushed={(shell.refs?.remotes.length ?? 0) > 0 && !shell.isCommitUnpushed(commit) && commit.remoteOnly !== true} class:remote-only={commit.remoteOnly === true} role="button" tabindex="0" onclick={(event) => shell.selectSample(commit.id, event)} onkeydown={(event) => {
                   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
                   event.preventDefault();
@@ -236,10 +237,10 @@
                 }} oncontextmenu={(event) => commit.badges.includes("stash") ? shell.openMenu(event, [{ label: shell.tr("menu.apply"), disabled: true }, { label: shell.tr("menu.pop"), disabled: true }, { label: shell.tr("menu.drop"), disabled: true }]) : shell.openMenu(event, shell.commitMenu(commit))}>
                   {@render laneGraph(graphRow, commit.id, commit.parents.length > 1)}
                   <span class="commit-copy">
-                    {@render branchChips(shell.branchRefLabels(commit.badges), graphRow && laneColors[graphRow.color])}
-                    {#if shell.plainRefLabels(commit.badges).length > 0}
+                    {@render branchChips(refParts.branch, graphRow && laneColors[graphRow.color])}
+                    {#if refParts.plain.length > 0}
                       <span class="badges">
-                        {#each shell.plainRefLabels(commit.badges) as label (label)}<RefChip {label} kind={shell.refKind(label)} compact={shell.settings.compactBranchLabels} />{/each}
+                        {#each refParts.plain as label (label)}<RefChip {label} kind={shell.refKind(label)} compact={shell.settings.compactBranchLabels} />{/each}
                       </span>
                     {/if}
                     {#if plate}
@@ -336,10 +337,10 @@
           {#each labels as label (label)}
             {@const remoteState = shell.branchRemoteState(label)}
             {@const kind = shell.refKind(label)}
-            {@const worktreePaths = kind === "local" ? (shell.refs?.worktrees ?? []).filter((row) => row.branch === label).map((row) => row.path) : []}
+            {@const worktreePaths = kind === "local" ? (shell.worktreePathsByBranch.get(label) ?? []) : []}
             {@const chipTitle = [remoteState === "missing" ? `${label} · ${shell.tr("chrome.localOnly")}` : label, ...worktreePaths.map((path) => `${shell.tr("chrome.worktrees")}: ${path}`)].join("\n")}
             <span class="lane-name" class:compact={shell.settings.compactBranchLabels} class:local={kind === "local"} style:--lane={tone ?? "var(--text-secondary)"} title={chipTitle}>
-              {#if kind === "remote" && !shell.refs?.branches.some((branch) => branch.name === label)}
+              {#if kind === "remote" && !shell.localBranchNames.has(label)}
                 <svg class="lane-remote" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3.2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="6" cy="6" r="1.15" fill="currentColor"/></svg>
               {/if}
               {#if remoteState === "missing"}

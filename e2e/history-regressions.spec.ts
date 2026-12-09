@@ -30,6 +30,35 @@ test("standalone history actions are routed through the host window", async ({ p
   ]);
 });
 
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`file tree skips deleted files (${theme})`, async ({ page }) => {
+    await openLabScene(page, "commit-deleted-file", ".history-file-head", { theme, locale: "en" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const pane = page.locator(".detail-pane");
+    const treeTab = page.getByRole("tab", { name: "File Tree", exact: true });
+    const readme = page.locator(".detail-tree").getByRole("button", { name: "README.md", exact: true });
+    const previews: string[] = [];
+    page.on("request", (request) => {
+      if (!request.url().endsWith("/__lab/invoke")) return;
+      const body = request.postDataJSON();
+      if (body?.cmd === "blob_view") previews.push(body.args.file);
+    });
+
+    await treeTab.click();
+    await expect(readme).toBeVisible();
+    await expect(pane.locator(".diff-empty")).toHaveText("Select a file in this commit to see changes");
+
+    await page.getByRole("tab", { name: "Changes", exact: true }).click();
+    await expect(pane.locator(".history-file-head")).toHaveText("Assets/UI.meta");
+    await expect(pane.locator(".diff-body")).toContainText("fileFormatVersion: 2");
+
+    await treeTab.click();
+    await readme.click();
+    await expect(pane.locator(".blob-body")).toContainText("File tree fixture");
+    expect(previews).toEqual(["README.md"]);
+  });
+}
+
 for (const kind of ["tree", "blob", "history"] as const) {
   for (const { fail, change } of [
     { fail: false, change: "repository" },

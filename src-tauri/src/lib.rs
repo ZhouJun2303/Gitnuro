@@ -2520,6 +2520,20 @@ fn file_preview(path: Option<String>, file: String, staged: Option<bool>) -> Res
 }
 
 #[tauri::command]
+fn binary_diff(
+    path: Option<String>,
+    file: String,
+    old_file: Option<String>,
+    old: Option<awegit_git::ExcelSource>,
+    new: Option<awegit_git::ExcelSource>,
+) -> Result<awegit_git::BinaryDiff, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_file_writes(&repo);
+    awegit_git::binary_diff(&repo, &file, old_file.as_deref(), old.as_ref(), new.as_ref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn excel_diff(
     path: Option<String>,
     file: String,
@@ -3803,6 +3817,7 @@ pub fn run() {
             test_ai_endpoint,
             list_ai_models,
             file_preview,
+            binary_diff,
             excel_diff,
             cancel_operation,
             cancel_reads,

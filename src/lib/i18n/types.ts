@@ -178,10 +178,14 @@ export type Messages = {
     binaryNew: string;
     binaryAdded: string;
     binaryDeleted: string;
-    binaryHint: string;
+    binaryCompare: string;
+    binaryOffset: string;
+    binaryTooLarge: string;
+    binaryRowsLimited: string;
     excelToolbar: string;
     excelView: string;
     excelSplitView: string;
+    excelChangesView: string;
     excelFileView: string;
     excelSheets: string;
     excelCells: string;
@@ -189,6 +193,8 @@ export type Messages = {
     excelNextSheet: string;
     excelPreviousCell: string;
     excelNextCell: string;
+    excelPreviousChangesPage: string;
+    excelNextChangesPage: string;
     excelCellDetails: string;
     excelSheetInserted: string;
     excelSheetDeleted: string;

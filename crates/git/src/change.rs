@@ -2272,14 +2272,7 @@ pub fn file_preview(repo: &Path, path: &str) -> Result<Option<FilePreview>, Erro
             })
         }
     };
-    let Some((mime, animated)) = image_kind(&bytes) else {
-        return Ok(None);
-    };
-    Ok(Some(FilePreview {
-        mime: mime.into(),
-        data_url: format!("data:{mime};base64,{}", base64_encode(&bytes)),
-        animated,
-    }))
+    Ok(preview_from_bytes(path, &bytes))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2296,7 +2289,7 @@ pub fn blob_preview(repo: &Path, rev: &str, path: &str) -> Result<Option<FilePre
         return Ok(None);
     }
     let bytes = blob_bytes(repo, rev, path)?;
-    Ok(preview_from_bytes(&bytes))
+    Ok(preview_from_bytes(path, &bytes))
 }
 
 /// Image stored in the index, without reading the work tree or requiring HEAD.
@@ -2310,7 +2303,7 @@ pub fn index_preview(repo: &Path, path: &str) -> Result<Option<FilePreview>, Err
         return Ok(None);
     }
     let bytes = run(repo, &["cat-file", "-p", &spec])?.stdout;
-    Ok(preview_from_bytes(&bytes))
+    Ok(preview_from_bytes(path, &bytes))
 }
 
 /// Text or image at `rev:path`. Text is capped so a huge blob does not fill the window.
@@ -2325,7 +2318,7 @@ pub fn blob_view(repo: &Path, rev: &str, path: &str) -> Result<BlobView, Error> 
         });
     }
     let bytes = blob_bytes(repo, rev, path)?;
-    if let Some(preview) = preview_from_bytes(&bytes) {
+    if let Some(preview) = preview_from_bytes(path, &bytes) {
         return Ok(BlobView {
             binary: true,
             text: String::new(),
@@ -2383,11 +2376,12 @@ pub fn revision_bytes(repo: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Err
     blob_bytes(repo, rev, path)
 }
 
-fn preview_from_bytes(bytes: &[u8]) -> Option<FilePreview> {
+fn preview_from_bytes(path: &str, bytes: &[u8]) -> Option<FilePreview> {
     if bytes.len() > 8_000_000 {
         return None;
     }
-    if let Some(bmp) = tga_to_bmp(bytes) {
+    if let Some(bmp) = Path::new(path).extension().and_then(|ext| ext.to_str())
+        .filter(|ext| ext.eq_ignore_ascii_case("tga")).and_then(|_| tga_to_bmp(bytes)) {
         return Some(FilePreview {
             mime: "image/bmp".into(),
             data_url: format!("data:image/bmp;base64,{}", base64_encode(&bmp)),
@@ -2943,6 +2937,9 @@ fn image_kind(bytes: &[u8]) -> Option<(&'static str, bool)> {
     }
     if bytes.starts_with(b"BM") {
         return Some(("image/bmp", false));
+    }
+    if bytes.len() >= 22 && bytes.starts_with(b"\0\0\x01\0") && bytes[4..6] != [0, 0] {
+        return Some(("image/x-icon", false));
     }
     if bytes.starts_with(b"%PDF") {
         return Some(("application/pdf", false));
