@@ -1,6 +1,7 @@
 import { invoke } from "../perf";
 import type { TerminalCli } from "../status";
 import { availableAgents } from "./agent-profiles";
+import { rememberLaunch } from "./launch-memory.svelte";
 import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 
@@ -21,9 +22,10 @@ export function terminalMenu(shell: ShellState, path: string, disabled: boolean)
   };
 }
 
-async function openTerminal(shell: ShellState, path: string, cli?: TerminalCli) {
+export async function openTerminal(shell: ShellState, path: string, cli?: TerminalCli) {
   try {
     await invoke("open_terminal", { path, cli });
+    if (cli) rememberLaunch(path, "cli", cli.id);
   } catch (error) {
     const message = shell.message(error);
     if (cli && message === "terminal-cli-missing") {

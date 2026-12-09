@@ -3,6 +3,7 @@ import type { AgentDesktop } from "../status";
 import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 import { availableAgents } from "./agent-profiles";
+import { rememberLaunch } from "./launch-memory.svelte";
 
 /** Parent menu for enabled desktops the last scan found. */
 export function agentDesktopMenu(shell: ShellState, path: string): MenuItem | null {
@@ -17,9 +18,10 @@ export function agentDesktopMenu(shell: ShellState, path: string): MenuItem | nu
   };
 }
 
-async function openAgentDesktop(shell: ShellState, path: string, app: AgentDesktop, located: string) {
+export async function openAgentDesktop(shell: ShellState, path: string, app: AgentDesktop, located: string) {
   try {
     await invoke("open_agent_desktop", { path, app, found: located });
+    rememberLaunch(path, "desktop", app.id);
   } catch (error) {
     const message = shell.message(error);
     if (message === "agent-desktop-missing") {
