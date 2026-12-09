@@ -108,6 +108,9 @@ for (const theme of themes) {
     await otherTab.click({ button: "right" });
     await terminal.hover();
     await expect(submenu.getByRole("menuitem")).toHaveText([/打开终端|Open terminal/, "codex", "grok", "cursor-agent"]);
+    await expect(submenu.locator(".agent-icon img")).toHaveCount(3);
+    await expect(submenu.locator(".agent-kind-icon")).toHaveCount(1);
+    await expect.poll(() => submenu.locator(".agent-icon img").first().evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await submenu.getByRole("menuitem", { name: "codex" }).click();
     await expect.poll(() => launches[1]).toEqual({ path: layout!.even, cli: configured[0] });
     await otherTab.click({ button: "right" });
@@ -195,6 +198,7 @@ for (const theme of themes) {
     await openTabs();
     await otherTab.click({ button: "right" });
     await expect(menu.getByRole("menuitem", { name: /^(终端|Terminal)( ›)?$/ })).toBeVisible();
+    await expect(menu.locator(".menu-main .agent-kind-icon")).toHaveCount(1);
     await expect(agent).toHaveCount(0);
     expect(scans).toBe(0);
     await page.keyboard.press("Escape");
@@ -223,6 +227,8 @@ for (const theme of themes) {
     await otherTab.click({ button: "right" });
     await agent.hover();
     await expect(submenu.getByRole("menuitem")).toHaveText(["Claude Desktop", "Cursor"]);
+    await expect(submenu.locator(".agent-icon img")).toHaveCount(2);
+    await expect(submenu.locator(".agent-icon-desktop")).toHaveCount(2);
     await submenu.getByRole("menuitem", { name: "Claude Desktop" }).click();
     await expect.poll(() => launches[0]).toEqual({ path: layout!.even, app: configured[0], found: "url:claude://" });
     await otherTab.click({ button: "right" });
@@ -351,6 +357,8 @@ for (const theme of themes) {
     };
 
     await openTools(page, "diff", theme);
+    await expect(cursorRow.locator(".agent-icon-desktop img")).toHaveCount(1);
+    await expect(cliRow.locator(".agent-icon-cli img")).toHaveCount(1);
     await expect(cursor).toBeChecked();
     await expect(cli).toBeChecked();
     await cursor.uncheck();
@@ -366,6 +374,7 @@ for (const theme of themes) {
 
     await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', appearance);
     const aiMerge = page.locator('[data-dialog="aiMerge"]');
+    await expect(aiMerge.locator(".agent-tabs .agent-kind-icon")).toHaveCount(2);
     await aiMerge.getByRole("tab", { name: /Agent 桌面|Agent desktops/ }).click();
     await expect(aiMerge.getByRole("radio")).toHaveCount(1);
     await expect(aiMerge.getByRole("radio", { name: "Cursor Work" })).toBeChecked();

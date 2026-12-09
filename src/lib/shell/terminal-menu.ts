@@ -6,16 +6,18 @@ import type { ShellState } from "./state.svelte";
 import type { MenuItem } from "./types";
 
 export function terminalMenu(shell: ShellState, path: string, disabled: boolean): MenuItem {
-  const plain = { label: shell.tr("chrome.terminal"), disabled, run: () => void openTerminal(shell, path) };
+  const plain: MenuItem = { label: shell.tr("chrome.terminal"), disabled, icon: { kind: "cli" }, run: () => void openTerminal(shell, path) };
   if (disabled) return plain;
   const installed = availableAgents(shell.settings.terminalClis, shell.settings.terminalCliFound);
   if (installed.length === 0) return plain;
   return {
     label: plain.label,
+    icon: { kind: "cli" },
     children: [
-      { label: shell.tr("shortcuts.terminal"), run: plain.run },
+      { label: shell.tr("shortcuts.terminal"), icon: { kind: "cli" }, run: plain.run },
       ...installed.map(({ profile: cli }) => ({
         label: cli.name.trim() || cli.path.trim() || cli.id,
+        icon: { id: cli.id, kind: "cli" as const },
         run: () => void openTerminal(shell, path, cli),
       })),
     ],

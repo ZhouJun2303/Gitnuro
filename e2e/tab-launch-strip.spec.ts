@@ -55,8 +55,10 @@ for (const theme of themes) {
     await expect(strip.getByRole("button")).toHaveCount(2);
     await expect(agentButton).toHaveAttribute("title", /^AgentGUI · Claude Desktop$/);
     await expect(cliButton).toHaveAttribute("title", / · codex$/);
-    await expect(agentButton.locator("svg.brand-icon")).toHaveCount(1);
-    await expect(cliButton.locator("svg.brand-icon")).toHaveCount(1);
+    await expect(agentButton.locator(".agent-icon-desktop img")).toHaveCount(1);
+    await expect(cliButton.locator(".agent-icon-cli img")).toHaveCount(1);
+    await expect.poll(() => agentButton.locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => cliButton.locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await expect.poll(async () => {
       const tabBox = await tab.boundingBox();
       const stripBox = await strip.boundingBox();

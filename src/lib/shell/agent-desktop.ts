@@ -11,8 +11,10 @@ export function agentDesktopMenu(shell: ShellState, path: string): MenuItem | nu
   if (installed.length === 0) return null;
   return {
     label: shell.tr("menu.agentGui"),
+    icon: { kind: "desktop" },
     children: installed.map(({ profile: app, found }) => ({
       label: app.name.trim() || app.url.trim() || app.id,
+      icon: { id: app.id, kind: "desktop" as const },
       run: () => void openAgentDesktop(shell, path, app, found),
     })),
   };

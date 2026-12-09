@@ -11,6 +11,8 @@
   import DialogHost from "./shell/DialogHost.svelte";
   import MergePanel from "./shell/MergePanel.svelte";
   import TaskQueue from "./shell/TaskQueue.svelte";
+  import AgentIcon from "./shell/AgentIcon.svelte";
+  import AgentKindIcon from "./shell/AgentKindIcon.svelte";
   import "./shell/common.css";
   import { ShellState } from "./shell/state.svelte";
   import { invoke } from "./perf";
@@ -1124,6 +1126,13 @@
         <button type="button" role={item.checked !== undefined ? "menuitemradio" : "menuitem"} disabled={item.disabled} aria-checked={item.checked !== undefined ? item.checked : undefined} aria-haspopup={item.children ? "menu" : undefined} aria-expanded={item.children ? shell.submenu?.items === item.children : undefined} onmouseenter={(event) => { if (item.children) { openSubmenu(item, event.currentTarget as HTMLElement); return; } if (!nested) shell.submenu = null; }} onclick={(event) => { if (item.disabled) return; if (item.children) { openSubmenu(item, event.currentTarget as HTMLElement, true); return; } if (!item.run) return; shell.dismissMenu(); void item.run(); }}>
           <span class="menu-main">
             {#if item.checked !== undefined}<span class="menu-check" aria-hidden="true">{item.checked ? "✓" : ""}</span>{/if}
+            {#if item.icon}
+              {#if item.icon.id}
+                <AgentIcon id={item.icon.id} kind={item.icon.kind} size={16} />
+              {:else}
+                <AgentKindIcon kind={item.icon.kind} size={16} />
+              {/if}
+            {/if}
             <span>{item.label}</span>
           </span>
           {#if item.shortcut}<span class="shortcut" aria-hidden="true">{item.shortcut}</span>{/if}

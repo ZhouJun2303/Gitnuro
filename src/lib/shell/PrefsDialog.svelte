@@ -6,6 +6,8 @@
   import ShortcutPage from "./ShortcutPage.svelte";
   import RevisionPreviewFormats from "./RevisionPreviewFormats.svelte";
   import FontSettings from "./FontSettings.svelte";
+  import AgentIcon from "./AgentIcon.svelte";
+  import AgentKindIcon from "./AgentKindIcon.svelte";
   import type { AgentLaunchOptions } from "../status";
   import type { MenuItem, PrefTab } from "./types";
 
@@ -859,7 +861,7 @@
         {@const picked = shell.selectedTool(kind)}
         {@const pickedAt = picked ? tools.findIndex((tool) => tool.id === picked.id) : -1}
         <section class="pref-card" aria-labelledby="agent-desktops-title">
-          <h3 class="pref-card-title" id="agent-desktops-title">{shell.tr("dialog.agentDesktops")}</h3>
+          <h3 class="pref-card-title" id="agent-desktops-title"><AgentKindIcon kind="desktop" size={15} />{shell.tr("dialog.agentDesktops")}</h3>
           <div class="pref-card-body" aria-busy={shell.detectingAgentDesktops}>
             <div class="cli-list">
               {#each shell.settings.agentDesktops as app (app.id)}
@@ -867,6 +869,7 @@
                 {@const foundPath = rawFound?.startsWith("url:") ? rawFound.slice(4) : rawFound}
                 {@const direct = !!app.path?.trim()}
                 <div class="cli-row" data-agent={app.id}>
+                  <AgentIcon id={app.id} kind="desktop" size={16} />
                   <input class="cli-name" value={app.name} placeholder={shell.tr("dialog.agentDesktopName")} aria-label={shell.tr("dialog.agentDesktopName")} onchange={(event) => shell.setAgentDesktopField(app.id, "name", event.currentTarget.value)} />
                   {#if direct}
                     <span class="cli-mode">{shell.tr("dialog.agentDesktopDirect")}</span>
@@ -907,12 +910,13 @@
           </div>
         </section>
         <section class="pref-card" aria-labelledby="terminal-clis-title">
-          <h3 class="pref-card-title" id="terminal-clis-title">{shell.tr("dialog.terminalClis")}</h3>
+          <h3 class="pref-card-title" id="terminal-clis-title"><AgentKindIcon kind="cli" size={15} />{shell.tr("dialog.terminalClis")}</h3>
           <div class="pref-card-body" aria-busy={shell.detectingTerminalClis}>
             <div class="cli-list">
               {#each shell.settings.terminalClis as cli (cli.id)}
                 {@const foundPath = shell.settings.terminalCliFound?.[cli.id]}
                 <div class="cli-row" data-cli={cli.id}>
+                  <AgentIcon id={cli.id} kind="cli" size={16} />
                   <input class="cli-name" value={cli.name} placeholder={shell.tr("dialog.terminalCliName")} aria-label={shell.tr("dialog.terminalCliName")} onchange={(event) => shell.setTerminalCliField(cli.id, "name", event.currentTarget.value)} />
                   <input class="cli-command" value={cli.path} placeholder={shell.tr("dialog.terminalCliCommand")} title={cli.path} aria-label={shell.tr("dialog.terminalCliCommand")} onchange={(event) => shell.setTerminalCliField(cli.id, "path", event.currentTarget.value)} />
                   <span class="cli-status" class:found={!!foundPath}>

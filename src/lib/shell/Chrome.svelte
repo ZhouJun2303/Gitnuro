@@ -5,7 +5,7 @@
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
-  import AgentBrandIcon from "./AgentBrandIcon.svelte";
+  import AgentIcon from "./AgentIcon.svelte";
   import { agentDesktopMenu, openAgentDesktop } from "./agent-desktop";
   import { launchName, resolvedCli, resolvedDesktop } from "./launch-memory.svelte";
   import { openTerminal, terminalMenu } from "./terminal-menu";
@@ -459,12 +459,12 @@
     <div class="tab-launch-strip" role="toolbar" tabindex="-1" style:top={`${launchStrip.top}px`} style:left={`${launchStrip.left}px`} onpointerenter={() => { clearTimeout(launchStripHideTimer); }} onpointerleave={hideLaunchStripSoon}>
       {#if launchStripDesktop}
         <button type="button" title={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} aria-label={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} onclick={() => { void openAgentDesktop(shell, stripPath, launchStripDesktop!.profile, launchStripDesktop!.found); hideLaunchStrip(); }}>
-          <AgentBrandIcon id={launchStripDesktop.profile.id} kind="desktop" />
+          <AgentIcon id={launchStripDesktop.profile.id} kind="desktop" size={16} />
         </button>
       {/if}
       {#if launchStripCli}
         <button type="button" title={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} aria-label={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} onclick={() => { void openTerminal(shell, stripPath, launchStripCli!.profile); hideLaunchStrip(); }}>
-          <AgentBrandIcon id={launchStripCli.profile.id} kind="cli" />
+          <AgentIcon id={launchStripCli.profile.id} kind="cli" size={16} />
         </button>
       {/if}
     </div>
