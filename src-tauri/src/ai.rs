@@ -5,6 +5,10 @@ use serde_json::Value;
 
 use crate::settings::Settings;
 
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const ANTHROPIC_HEADERS: [(&str, &str); 1] = [("anthropic-version", ANTHROPIC_VERSION)];
+const NO_PROVIDER_HEADERS: [(&str, &str); 0] = [];
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
@@ -345,18 +349,29 @@ fn http_get(url: &str, key: &str) -> Result<(u16, String), String> {
         auth = format!("Bearer {key}");
         headers.push(("Authorization", &auth));
     }
+    headers.extend_from_slice(provider_headers(url));
     let response = crate::http::send("GET", url, &headers, None)?;
     Ok((response.status, response.body))
 }
 
 fn post_json(url: &str, key: &str, payload: &str) -> Result<crate::http::HttpResponse, String> {
     let auth = format!("Bearer {key}");
-    crate::http::send(
-        "POST",
-        url,
-        &[("Content-Type", "application/json"), ("Authorization", &auth)],
-        Some(payload),
-    )
+    let mut headers = vec![("Content-Type", "application/json"), ("Authorization", &auth)];
+    headers.extend_from_slice(provider_headers(url));
+    crate::http::send("POST", url, &headers, Some(payload))
+}
+
+fn provider_headers(url: &str) -> &'static [(&'static str, &'static str)] {
+    let lower = url.to_ascii_lowercase();
+    if lower == "https://api.anthropic.com"
+        || lower.starts_with("https://api.anthropic.com/")
+        || lower.starts_with("https://api.anthropic.com?")
+        || lower.starts_with("https://api.anthropic.com#")
+    {
+        &ANTHROPIC_HEADERS
+    } else {
+        &NO_PROVIDER_HEADERS
+    }
 }
 
 fn rejects_reasoning(response: &crate::http::HttpResponse, field: &str) -> bool {
@@ -1005,6 +1020,20 @@ mod tests {
     #[test]
     fn given_key_is_trimmed_before_the_environment() {
         assert_eq!(resolve_key("  abc  "), "abc");
+    }
+
+    #[test]
+    fn anthropic_requests_include_the_required_api_version() {
+        assert_eq!(
+            provider_headers("https://api.anthropic.com/v1/chat/completions"),
+            &[("anthropic-version", "2023-06-01")]
+        );
+        assert_eq!(
+            provider_headers("HTTPS://API.ANTHROPIC.COM/v1/models"),
+            &[("anthropic-version", "2023-06-01")]
+        );
+        assert!(provider_headers("https://api.openai.com/v1/chat/completions").is_empty());
+        assert!(provider_headers("https://api.anthropic.com.example/v1").is_empty());
     }
 
     fn serve_once(status: &'static str, body: &'static str) -> u16 {
