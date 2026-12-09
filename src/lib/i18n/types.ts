@@ -500,6 +500,8 @@ export type Messages = {
     delete: string;
     setUpstream: string;
     copyName: string;
+    copyCellValue: string;
+    copySheetName: string;
     hide: string;
     showOnly: string;
     pullInto: string;

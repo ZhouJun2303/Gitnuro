@@ -607,6 +607,8 @@ export const zh: Messages = {
     delete: "删除…",
     setUpstream: "设置上游…",
     copyName: "复制名称",
+    copyCellValue: "复制单元格",
+    copySheetName: "复制工作表名称",
     hide: "隐藏",
     showOnly: "只显示此分支",
     pullInto: "拉取到当前分支",

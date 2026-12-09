@@ -74,6 +74,7 @@
   let detailsOpen = $state(false);
   let selectedOld = $state<{ row: number; col: number } | null>(null);
   let selectedNew = $state<{ row: number; col: number } | null>(null);
+  let activeSide = $state<"old" | "new">("new");
 
   let oldPane = $state<HTMLDivElement | null>(null);
   let newPane = $state<HTMLDivElement | null>(null);
@@ -400,6 +401,7 @@
   }
 
   function clickCell(side: "old" | "new", row: number, column: number) {
+    activeSide = side;
     if (side === "old") {
       selectedOld = { row, col: column };
       const other = oldToNew.get(markKey(row, column));
@@ -411,6 +413,41 @@
       selectedOld = other ? { row: other.row, col: other.col } : { row, col: column };
       if (other) scrollToCell(oldPane, other.row, other.col);
     }
+    const pane = side === "old" ? oldPane : newPane ?? oldPane;
+    pane?.focus({ preventScroll: true });
+  }
+
+  function selectedCell() {
+    if (mode === "file") {
+      const side = singleIsOld ? "old" : "new";
+      const grid = side === "old" ? oldGrid : newGrid;
+      const selection = side === "old" ? selectedOld : selectedNew;
+      return grid && selection ? { grid, row: selection.row, column: selection.col } : null;
+    }
+    const sides: ("old" | "new")[] = activeSide === "old" ? ["old", "new"] : ["new", "old"];
+    for (const side of sides) {
+      const grid = side === "old" ? oldGrid : newGrid;
+      const selection = side === "old" ? selectedOld : selectedNew;
+      if (grid && selection) return { grid, row: selection.row, column: selection.col };
+    }
+    return null;
+  }
+
+  function copySelectedCell() {
+    const cell = selectedCell();
+    if (!cell) return;
+    void shell.copyText(gridValue(cell.grid, cell.row, cell.column));
+  }
+
+  function onGridKeydown(event: KeyboardEvent) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    if (event.key.toLowerCase() !== "c") return;
+    // Let the browser copy a real text selection inside the grid.
+    if ((window.getSelection?.()?.toString() ?? "").length > 0) return;
+    if (!selectedCell()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    copySelectedCell();
   }
 
   function isSelected(side: "old" | "new", row: number, column: number) {
@@ -525,7 +562,7 @@
         <section class="excel-side" aria-label={shell.tr("chrome.binaryOld")}>
           <header class="excel-side-head"><span>{oldLabel || shell.tr("chrome.binaryOld")}</span><strong>{oldGrid ? sheet.name : ""}</strong></header>
           {#if oldGrid}
-            <div class="excel-pane" bind:this={oldPane} bind:clientWidth={oldWidth} bind:clientHeight={oldHeight} onscroll={() => onPaneScroll("old")}>
+            <div class="excel-pane" role="grid" tabindex="-1" bind:this={oldPane} bind:clientWidth={oldWidth} bind:clientHeight={oldHeight} onscroll={() => onPaneScroll("old")} onkeydown={onGridKeydown}>
               {@render grid(oldGrid, oldMarks, oldRowIndexes, oldColumnIndexes, "old")}
             </div>
           {:else}
@@ -535,7 +572,7 @@
         <section class="excel-side" aria-label={shell.tr("chrome.binaryNew")}>
           <header class="excel-side-head"><span>{newLabel || shell.tr("chrome.binaryNew")}</span><strong>{newGrid ? sheet.name : ""}</strong></header>
           {#if newGrid}
-            <div class="excel-pane" bind:this={newPane} bind:clientWidth={newWidth} bind:clientHeight={newHeight} onscroll={() => onPaneScroll("new")}>
+            <div class="excel-pane" role="grid" tabindex="-1" bind:this={newPane} bind:clientWidth={newWidth} bind:clientHeight={newHeight} onscroll={() => onPaneScroll("new")} onkeydown={onGridKeydown}>
               {@render grid(newGrid, newMarks, newRowIndexes, newColumnIndexes, "new")}
             </div>
           {:else}
@@ -546,7 +583,7 @@
     {:else}
       <div class="excel-single">
         {#if singleGrid}
-          <div class="excel-pane" bind:this={oldPane} bind:clientWidth={oldWidth} bind:clientHeight={oldHeight} onscroll={() => onPaneScroll("old")}>
+          <div class="excel-pane" role="grid" tabindex="-1" bind:this={oldPane} bind:clientWidth={oldWidth} bind:clientHeight={oldHeight} onscroll={() => onPaneScroll("old")} onkeydown={onGridKeydown}>
             {@render grid(singleGrid, new Map(), singleRowIndexes, singleColumnIndexes, singleIsOld ? "old" : "new")}
           </div>
         {:else}
@@ -573,6 +610,7 @@
           class:active={index === sheetIndex}
           title={`${statusLabel(item.status)}${statusSummary(item) ? ` · ${statusSummary(item)}` : ""}`}
           onclick={() => selectSheet(index)}
+          oncontextmenu={(event) => shell.openMenu(event, [{ label: shell.tr("menu.copySheetName"), run: () => void shell.copyText(item.name) }])}
         >
           {item.name}
         </button>
@@ -636,6 +674,10 @@
             tabindex="-1"
             aria-selected={isSelected(side, row, column)}
             onclick={() => clickCell(side, row, column)}
+            oncontextmenu={(event) => {
+              clickCell(side, row, column);
+              shell.openMenu(event, [{ label: shell.tr("menu.copyCellValue"), run: copySelectedCell }]);
+            }}
             onkeydown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();

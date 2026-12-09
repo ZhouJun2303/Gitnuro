@@ -606,6 +606,8 @@ export const en: Messages = {
     delete: "Delete…",
     setUpstream: "Set upstream…",
     copyName: "Copy name",
+    copyCellValue: "Copy cell",
+    copySheetName: "Copy sheet name",
     hide: "Hide",
     showOnly: "Show only this",
     pullInto: "Pull into current",

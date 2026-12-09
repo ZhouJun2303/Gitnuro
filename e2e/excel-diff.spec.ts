@@ -131,6 +131,37 @@ test("a large sheet renders only the visible rows and jumps to a far changed cel
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`copies the selected cell and the sheet name (${theme})`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openLabScene(page, "diff-excel", ".excel-diff", { locale: "en", theme });
+    await page.getByRole("button", { name: "Split view", exact: true }).click();
+    const panes = page.locator(".excel-split .excel-side");
+
+    await panes.nth(1).getByText("1250", { exact: true }).click();
+    await page.keyboard.press("Control+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("1250");
+
+    await panes.nth(0).getByText("1200", { exact: true }).click();
+    await page.keyboard.press("Control+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("1200");
+
+    const menu = page.locator('[data-layer="menu"]');
+    await page.locator(".excel-tabs .excel-tab").filter({ hasText: "Summary" }).click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Copy sheet name", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Summary");
+
+    await panes.nth(1).getByText("1250", { exact: true }).click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Copy cell", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("1250");
+
+    await page.getByRole("button", { name: "File view", exact: true }).click();
+    await page.locator(".excel-single").getByText("1250", { exact: true }).click();
+    await page.keyboard.press("Control+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("1250");
+  });
+}
+
+for (const theme of ["apple", "light", "dark"] as const) {
   test(`wide Excel changes fit the diff pane (${theme})`, async ({ page }) => {
     if (theme === "dark") await page.setViewportSize({ width: 960, height: 640 });
     const name = "Campaigns";
