@@ -729,6 +729,17 @@
         </section>
       {:else if shell.prefTab === "git"}
         <section class="pref-card">
+          <h3 class="pref-card-title">{shell.tr("dialog.prefSecSync")}</h3>
+          <div class="pref-card-body">
+            <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="sync-dialogs" bind:checked={shell.settings.syncDialogs} />
+              <span class="pref-label">{shell.tr("dialog.syncDialogs")}</span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.syncDialogsHint")}</p>
+          </div>
+        </section>
+
+        <section class="pref-card">
           <h3 class="pref-card-title">{shell.tr("dialog.prefSecGitFetch")}</h3>
           <div class="pref-card-body">
             <label class="pref-row pref-toggle">

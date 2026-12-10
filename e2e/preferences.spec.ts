@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openLabScene } from "./helpers";
+import { openLabScene, pinLabSettings } from "./helpers";
 
 async function openPreferences(page: Page) {
   await page.goto("/?scene=prefs-language");
@@ -21,6 +21,24 @@ async function saveLocale(page: Page, locale: string, action: () => Promise<unkn
   expect(payload.ok).toBe(true);
   expect(payload.value.locale).toBe(locale);
 }
+
+test("sync dialog toggle saves and marks the toolbar icons", async ({ page }) => {
+  await pinLabSettings(page, { locale: "en", theme: "light", fetchAutomatically: false });
+  await page.goto("/?scene=prefs-git&locale=en&theme=light");
+  await expect(page.locator('[data-lab-scene="prefs-git"]')).toBeVisible();
+  const dialog = page.locator('[data-dialog="prefs"]');
+  const toggle = dialog.locator('[data-pref="sync-dialogs"]');
+  await expect(toggle).toBeChecked();
+  const saved = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+    const body = response.request().postDataJSON();
+    return body.cmd === "save_settings" && body.args.values.syncDialogs === false;
+  });
+  await toggle.uncheck();
+  expect((await (await saved).json()).ok).toBe(true);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.locator(".chrome-left .direct-badge")).toHaveCount(3);
+});
 
 test("language shortcut switches and saves from preferences, text fields and the main window", async ({ page }) => {
   await openPreferences(page);

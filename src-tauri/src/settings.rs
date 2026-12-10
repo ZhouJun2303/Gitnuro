@@ -356,6 +356,10 @@ pub struct Settings {
     /// OAuth client id for a device-code login. Empty keeps token paste.
     #[serde(default)]
     pub oauth_client_id: String,
+    /// Toolbar Fetch/Pull/Push buttons open their options dialog before running.
+    /// Off runs the same defaults immediately.
+    #[serde(default = "default_true")]
+    pub sync_dialogs: bool,
     /// Fetch dialog starts with every remote selected.
     #[serde(default)]
     pub fetch_all_remotes: bool,
@@ -798,6 +802,7 @@ impl Default for Settings {
             azure_token: String::new(),
             azure_org: String::new(),
             oauth_client_id: String::new(),
+            sync_dialogs: true,
             fetch_all_remotes: false,
             push_all_tags: false,
             checkout_after_create: true,
@@ -1847,6 +1852,17 @@ mod tests {
         assert!(Settings::default().excel_auto_save_on_pull);
         assert!(serde_json::from_str::<Settings>(r#"{}"#).unwrap().excel_auto_save_on_pull);
         assert!(!serde_json::from_str::<Settings>(r#"{"excelAutoSaveOnPull":false}"#).unwrap().excel_auto_save_on_pull);
+    }
+
+    #[test]
+    fn sync_dialogs_default_on_and_can_be_turned_off() {
+        assert!(Settings::default().sync_dialogs);
+        assert!(serde_json::from_str::<Settings>(r#"{}"#).unwrap().sync_dialogs);
+        let settings: Settings = serde_json::from_str(r#"{"syncDialogs":false}"#).unwrap();
+        assert!(!settings.sync_dialogs);
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["syncDialogs"], false);
+        assert!(!serde_json::from_value::<Settings>(saved).unwrap().sync_dialogs);
     }
 
     #[test]

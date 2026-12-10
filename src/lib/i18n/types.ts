@@ -399,6 +399,8 @@ export type Messages = {
     pushTags: string;
     /** Push button tooltip while killer push is enabled. */
     killerPushTooltip: string;
+    /** Tooltip suffix when Fetch/Pull/Push run without their dialog. */
+    directSyncHint: string;
     treeView: string;
     viewAsList: string;
     viewAsTree: string;
@@ -1003,6 +1005,9 @@ export type Messages = {
     agentPromptConflictPlaceholders: string;
     agentPromptReset: string;
     prefSecGitFetch: string;
+    prefSecSync: string;
+    syncDialogs: string;
+    syncDialogsHint: string;
     prefSecGitPush: string;
     prefSecGitBranch: string;
     prefSecGitMerge: string;

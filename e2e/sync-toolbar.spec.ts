@@ -144,3 +144,27 @@ test("sync toolbar enables all actions when the repository has no unfinished ope
     await page.keyboard.press("Escape");
   }
 });
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`sync toolbar runs directly and marks its icons when the dialog is off (${theme})`, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    expect((await restored.json()).ok).toBe(true);
+    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, syncDialogs: false });
+    await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
+    const toolbar = page.locator(".chrome-left");
+    await expect(toolbar.locator(".direct-badge")).toHaveCount(3);
+    let syncRequests = 0;
+    page.on("request", (item) => {
+      if (!item.url().includes("/__lab/invoke") || item.method() !== "POST") return;
+      if (item.postDataJSON().cmd === "mutate") syncRequests += 1;
+    });
+    for (const label of [/^Fetch · /, /^Pull · /, /^Push · /]) {
+      const expected = syncRequests + 1;
+      await toolbar.getByTitle(label).click();
+      await expect.poll(() => syncRequests).toBeGreaterThanOrEqual(expected);
+      await expect(page.locator('[data-dialog="fetch"], [data-dialog="pull"], [data-dialog="push"]')).toHaveCount(0);
+    }
+    await page.screenshot({ path: `.lab/sync-direct-${theme}.png` });
+  });
+}

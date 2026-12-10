@@ -409,6 +409,7 @@ export class ShellState {
     shellKind: "default",
     shellPath: "",
     shellArgs: "",
+    syncDialogs: true,
     terminalClis: [],
     terminalCliFound: null,
     agentDesktops: [],
