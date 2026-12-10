@@ -1,5 +1,5 @@
 {
-    "appVersion":  "2.1.5",
+    "appVersion": "2.1.6",
     "notes":  "✨ 新功能\n\n· 二进制文件支持字节级差异对比，历史提交中也能查看\n· 表格差异新增「变更列表」视图，可按页查看改动单元格\n· 新增 xla、xlam 表格文件的差异预览\n\n⚡ 体验优化\n\n· 表格差异会记住上次选择的视图，下次打开自动套用\n· 宽表格在窗口较窄时默认显示变更列表，避免并排拥挤\n· 历史与差异面板滚动、切换更顺畅\n\n🐛 问题修复\n\n· 修复使用 Anthropic API 生成提交信息失败的问题\n· 修复浏览历史提交时仍会预览已删除文件的问题\n· 修复提交详情中目录缺少右键菜单的问题",
     "appCode":  51,
     "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.5/AweGit_2.1.5_x64-setup.exe",

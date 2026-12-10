@@ -399,6 +399,12 @@ export type Messages = {
     pushTags: string;
     /** Push button tooltip while killer push is enabled. */
     killerPushTooltip: string;
+    /** Tooltip suffix when Fetch/Pull/Push run without their dialog. */
+    directSyncHint: string;
+    /** Lightning toggle tooltip while the sync dialog is on. */
+    syncToggleDialogOn: string;
+    /** Lightning toggle tooltip while the sync buttons run directly. */
+    syncToggleDialogOff: string;
     treeView: string;
     viewAsList: string;
     viewAsTree: string;
@@ -500,6 +506,8 @@ export type Messages = {
     delete: string;
     setUpstream: string;
     copyName: string;
+    copyCellValue: string;
+    copySheetName: string;
     hide: string;
     showOnly: string;
     pullInto: string;
@@ -1001,6 +1009,11 @@ export type Messages = {
     agentPromptConflictPlaceholders: string;
     agentPromptReset: string;
     prefSecGitFetch: string;
+    prefSecSync: string;
+    fetchDialogs: string;
+    pullDialogs: string;
+    pushDialogs: string;
+    syncDialogsHint: string;
     prefSecGitPush: string;
     prefSecGitBranch: string;
     prefSecGitMerge: string;

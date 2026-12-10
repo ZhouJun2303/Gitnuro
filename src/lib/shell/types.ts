@@ -139,7 +139,7 @@ export type RepoFacts = {
     hot: { path: string; count: number }[];
   };
 
-export type MenuItem = { label: string; run?: () => void; disabled?: boolean; shortcut?: string; children?: MenuItem[]; sep?: boolean; checked?: boolean };
+export type MenuItem = { label: string; run?: () => void; disabled?: boolean; shortcut?: string; children?: MenuItem[]; sep?: boolean; checked?: boolean; icon?: { id?: string; kind: "desktop" | "cli" } };
 
 export type MenuItems = MenuItem[] | (() => MenuItem[]);
 

@@ -5,11 +5,19 @@
   import { shortcutLabel } from "../keys";
   import { invoke } from "../perf";
   import type { MenuItem } from "./types";
-  import { agentDesktopMenu } from "./agent-desktop";
-  import { terminalMenu } from "./terminal-menu";
+  import AgentIcon from "./AgentIcon.svelte";
+  import { agentDesktopMenu, openAgentDesktop } from "./agent-desktop";
+  import { launchName, resolvedCli, resolvedDesktop } from "./launch-memory.svelte";
+  import { openTerminal, terminalMenu } from "./terminal-menu";
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
+  function syncDialogsFor(kind: "fetch" | "pull" | "push") {
+    return kind === "fetch" ? shell.settings.fetchDialogs : kind === "pull" ? shell.settings.pullDialogs : shell.settings.pushDialogs;
+  }
+  function syncTitle(kind: "fetch" | "pull" | "push", label: string) {
+    return syncDialogsFor(kind) ? label : `${label} · ${shell.tr("chrome.directSyncHint")}`;
+  }
   const tabPaths = $derived([...shell.repos].sort().join("\0"));
   let linkedWorktrees = $state.raw<Set<string>>(new Set());
   const worktreeBadge = $derived(shell.tr("worktree.tabBadge"));
@@ -140,7 +148,74 @@
   let pendingTab: { path: string; x: number; y: number; node: HTMLElement; strip: HTMLElement; pointerId: number } | null = null;
   let swallowTabClick = false;
 
+  /** Hover strip under a project tab: launch the last-used AgentGUI or CLI for that repo. */
+  let launchStrip = $state<{ path: string; top: number; left: number } | null>(null);
+  let launchStripShowTimer = 0;
+  let launchStripHideTimer = 0;
+  const launchStripButton = 24;
+  const launchStripGap = 2;
+  const launchStripChrome = 6;
+  const launchStripHeight = launchStripButton + launchStripChrome;
+  const launchStripDesktop = $derived(launchStrip ? resolvedDesktop(shell.settings, launchStrip.path) : null);
+  const launchStripCli = $derived(launchStrip && shell.mode === "live" ? resolvedCli(shell.settings, launchStrip.path) : null);
+
+  function launchStripWidth(count: number) {
+    return count * launchStripButton + (count - 1) * launchStripGap + launchStripChrome;
+  }
+
+  function showLaunchStrip(node: HTMLElement, path: string) {
+    if (dragTab || pendingTab) return;
+    clearTimeout(launchStripShowTimer);
+    launchStripShowTimer = window.setTimeout(() => {
+      if (dragTab || pendingTab) return;
+      const count = (resolvedDesktop(shell.settings, path) ? 1 : 0)
+        + (shell.mode === "live" && resolvedCli(shell.settings, path) ? 1 : 0);
+      if (count === 0) {
+        launchStrip = null;
+        return;
+      }
+      const width = launchStripWidth(count);
+      const rect = node.getBoundingClientRect();
+      if (node.closest(".vertical-tabs")) {
+        launchStrip = {
+          path,
+          left: Math.min(rect.right + 4, window.innerWidth - width - 6),
+          top: Math.min(Math.max(rect.top + rect.height / 2 - launchStripHeight / 2, 8), window.innerHeight - launchStripHeight - 8),
+        };
+      } else {
+        const center = rect.left + rect.width / 2;
+        launchStrip = {
+          path,
+          left: Math.min(Math.max(center - width / 2, 6), window.innerWidth - width - 6),
+          top: rect.bottom,
+        };
+      }
+    }, 200);
+  }
+
+  function hideLaunchStripSoon() {
+    clearTimeout(launchStripShowTimer);
+    clearTimeout(launchStripHideTimer);
+    launchStripHideTimer = window.setTimeout(() => { launchStrip = null; }, 180);
+  }
+
+  function hideLaunchStrip() {
+    clearTimeout(launchStripShowTimer);
+    clearTimeout(launchStripHideTimer);
+    launchStrip = null;
+  }
+
+  $effect(() => {
+    shell.repos.join("\0");
+    hideLaunchStrip();
+  });
+
+  $effect(() => {
+    if (shell.menu) hideLaunchStrip();
+  });
+
   function beginTabPointer(event: PointerEvent, path: string) {
+    hideLaunchStrip();
     if (event.button !== 0 || event.pointerType === "touch") return;
     if ((event.target as Element | null)?.closest(".tab-close")) return;
     const node = event.currentTarget as HTMLElement;
@@ -225,6 +300,23 @@
 </script>
 
 <p class="sr-only" role="status" aria-live="polite">{shell.floorNotice?.title ?? ""}</p>
+{#snippet syncToggle(kind: "fetch" | "pull" | "push")}
+  <button
+    class="sync-toggle"
+    type="button"
+    aria-pressed={!syncDialogsFor(kind)}
+    aria-label={shell.tr(syncDialogsFor(kind) ? "chrome.syncToggleDialogOn" : "chrome.syncToggleDialogOff")}
+    title={shell.tr(syncDialogsFor(kind) ? "chrome.syncToggleDialogOn" : "chrome.syncToggleDialogOff")}
+    onclick={() => shell.toggleSyncDialog(kind)}
+  >
+    {#if syncDialogsFor(kind)}
+      <svg class="sync-toggle-solid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M13.2 4.6 6.4 13h4.2l-.6 6.4 7.4-9.1h-4.4z"/></svg>
+    {:else}
+      <svg class="line-icon sync-toggle-hollow" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 4.6 6.4 13h4.2l-.6 6.4 7.4-9.1h-4.4z"/></svg>
+    {/if}
+  </button>
+{/snippet}
+<svelte:window onresize={hideLaunchStrip} />
   <nav class="menubar">
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.fileItems())}>{shell.tr("chrome.file")}</button>
     <button type="button" aria-haspopup="menu" onclick={(event) => shell.openBar(event, shell.viewItems())}>{shell.tr("chrome.view")}</button>
@@ -239,20 +331,20 @@
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
           <span>{shell.tr("chrome.launch")}</span>
         </button>
-        <button class="tool-btn stack" type="button" title={shell.tr("chrome.fetch")} disabled={shell.syncDisabled("fetch")} onclick={() => shell.confirmSync("fetch")} oncontextmenu={(event) => shell.openMenu(event, [
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("fetch", shell.tr("chrome.fetch"))} disabled={shell.syncDisabled("fetch")} onclick={() => shell.confirmSync("fetch")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.fetch"), shortcut: shortcutLabel("fetch"), disabled: shell.syncDisabled("fetch"), run: () => void shell.doFetch() },
           { label: shell.tr("chrome.fetchAll"), disabled: shell.syncDisabled("fetch"), run: () => void shell.mutate({ action: "fetch", remote: null, prune: shell.settings.fetchPrune, tags: shell.settings.fetchTags }) },
-        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5v8.3M8.8 12.6 12 15.8l3.2-3.2"/></svg><span>{shell.tr("chrome.fetch")}</span></button>
-        <button class="tool-btn stack" type="button" title={shell.tr("chrome.pull")} disabled={shell.syncDisabled("pull")} onclick={() => shell.confirmSync("pull")} oncontextmenu={(event) => shell.openMenu(event, [
+        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5v8.3M8.8 12.6 12 15.8l3.2-3.2"/></svg><span>{shell.tr("chrome.fetch")}</span></button>{@render syncToggle("fetch")}</span>
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("pull", shell.tr("chrome.pull"))} disabled={shell.syncDisabled("pull")} onclick={() => shell.confirmSync("pull")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.pull"), shortcut: shortcutLabel("pull"), disabled: shell.syncDisabled("pull"), run: () => void shell.doPull() },
           { label: shell.tr("dialog.fastForward"), disabled: shell.syncDisabled("pull"), run: () => { shell.settings.pullRebase = false; void shell.doPull(); } },
-        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18.5h14V21H5z"/><path d="M12 17 4.5 9.5H9V3h6v6.5h4.5z"/></svg><span>{shell.tr("chrome.pull")}</span>{#if shell.currentBranch && shell.currentBranch.behind > 0}<em class="sync-count">{shell.currentBranch.behind > 99 ? "99+" : shell.currentBranch.behind}</em>{/if}</button>
-        <button class="tool-btn stack" type="button" title={shell.settings.killerPush ? `${shell.tr("chrome.push")} · ${shell.tr("chrome.killerPushTooltip")}` : shell.tr("chrome.push")} disabled={shell.syncDisabled("push")} onclick={() => shell.confirmSync("push")} oncontextmenu={(event) => shell.openMenu(event, [
+        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18.5h14V21H5z"/><path d="M12 17 4.5 9.5H9V3h6v6.5h4.5z"/></svg><span>{shell.tr("chrome.pull")}</span>{#if shell.currentBranch && shell.currentBranch.behind > 0}<em class="sync-count">{shell.currentBranch.behind > 99 ? "99+" : shell.currentBranch.behind}</em>{/if}</button>{@render syncToggle("pull")}</span>
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("push", shell.settings.killerPush ? `${shell.tr("chrome.push")} · ${shell.tr("chrome.killerPushTooltip")}` : shell.tr("chrome.push"))} disabled={shell.syncDisabled("push")} onclick={() => shell.confirmSync("push")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.push"), shortcut: shortcutLabel("push"), disabled: shell.syncDisabled("push"), run: () => void shell.doPush() },
           { label: shell.tr("chrome.pushTags"), disabled: shell.syncDisabled("push"), run: () => void shell.mutate({ action: "push", remote: null, setUpstream: true, tags: true, forceWithLease: shell.settings.forceWithLease, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }) },
           { label: shell.tr("menu.pushSelectedBranches"), disabled: shell.pushRefsDisabled("branches"), run: () => shell.openPushRefs("branches") },
           { label: shell.tr("menu.pushSelectedTags"), disabled: shell.pushRefsDisabled("tags"), run: () => shell.openPushRefs("tags") },
-        ])}>{#if shell.settings.killerPush}<svg class="push-icon solid" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{:else}<svg class="line-icon push-icon outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{/if}<span>{shell.tr("chrome.push")}</span>{#if shell.currentBranch && shell.currentBranch.ahead > 0}<em class="sync-count">{shell.currentBranch.ahead > 99 ? "99+" : shell.currentBranch.ahead}</em>{/if}</button>
+        ])}>{#if shell.settings.killerPush}<svg class="push-icon solid" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{:else}<svg class="line-icon push-icon outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{/if}<span>{shell.tr("chrome.push")}</span>{#if shell.currentBranch && shell.currentBranch.ahead > 0}<em class="sync-count">{shell.currentBranch.ahead > 99 ? "99+" : shell.currentBranch.ahead}</em>{/if}</button>{@render syncToggle("push")}</span>
         <button class="tool-btn stack" type="button" title={shell.tr("chrome.stash")} disabled={shell.writeBlocked || shell.mode !== "live"} onclick={() => shell.openStash([])} oncontextmenu={(event) => shell.openMenu(event, shell.stashItems())}>
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
           <span>{shell.tr("chrome.stash")}</span>
@@ -341,10 +433,10 @@
       </div>
     </div>
     <div class="chrome-tabs">
-      <div class="chrome-side tabs" role="group" aria-label={shell.tr("chrome.repositories")} use:fillTabs={{ count: shell.repos.length, key: tabSignature }} use:guardTabClicks>
+      <div class="chrome-side tabs" role="group" aria-label={shell.tr("chrome.repositories")} use:fillTabs={{ count: shell.repos.length, key: tabSignature }} use:guardTabClicks onscroll={hideLaunchStrip}>
       {#each shell.repos as repo (repo)}
         {@const job = shell.jobs[shell.jobKey(repo)] ?? shell.backgroundJobs[shell.jobKey(repo)]}
-        <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => shell.openMenu(event, [
+        <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerenter={(event) => { if (event.pointerType !== "touch") showLaunchStrip(event.currentTarget as HTMLElement, repo); }} onpointerleave={hideLaunchStripSoon} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => { hideLaunchStrip(); shell.openMenu(event, [
           { label: shell.tr("repoInfo.title"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
           terminalMenu(shell, repo, shell.mode !== "live"),
           ...tabAgentMenu(repo),
@@ -354,7 +446,7 @@
           { label: shell.tr("menu.renameTab"), run: () => { shell.draft = shell.tabText(repo); shell.draftExtra = repo; shell.dialog = "renameTab"; } },
           { label: shell.tr("menu.tabColor"), run: () => { shell.draft = shell.tabColor(repo); shell.draftExtra = repo; shell.dialog = "colorTab"; } },
           { label: shell.tr("chrome.close"), run: () => shell.closeTab(repo) },
-        ])}>
+        ]); }}>
           <button class="file-select" type="button" title={job && job.depth > 0 ? (job.percent != null ? `${job.label} ${job.percent}%` : job.label) : shell.tabDisplay(repo)} onclick={() => shell.openRepo(repo)}>
             {#if linkedWorktrees.has(repo)}
               <span class="tab-worktree" role="img" aria-label={worktreeBadge} title={worktreeBadge}>
@@ -384,3 +476,18 @@
       </button>
     </div>
   </header>
+  {#if launchStrip && (launchStripDesktop || launchStripCli)}
+    {@const stripPath = launchStrip.path}
+    <div class="tab-launch-strip" role="toolbar" tabindex="-1" style:top={`${launchStrip.top}px`} style:left={`${launchStrip.left}px`} onpointerenter={() => { clearTimeout(launchStripHideTimer); }} onpointerleave={hideLaunchStripSoon}>
+      {#if launchStripDesktop}
+        <button type="button" title={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} aria-label={`${shell.tr("menu.agentGui")} · ${launchName("desktop", launchStripDesktop.profile)}`} onclick={() => { void openAgentDesktop(shell, stripPath, launchStripDesktop!.profile, launchStripDesktop!.found); hideLaunchStrip(); }}>
+          <AgentIcon id={launchStripDesktop.profile.id} kind="desktop" size={16} />
+        </button>
+      {/if}
+      {#if launchStripCli}
+        <button type="button" title={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} aria-label={`${shell.tr("chrome.terminal")} · ${launchName("cli", launchStripCli.profile)}`} onclick={() => { void openTerminal(shell, stripPath, launchStripCli!.profile); hideLaunchStrip(); }}>
+          <AgentIcon id={launchStripCli.profile.id} kind="cli" size={16} />
+        </button>
+      {/if}
+    </div>
+  {/if}

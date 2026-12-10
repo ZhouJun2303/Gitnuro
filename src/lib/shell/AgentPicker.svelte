@@ -1,5 +1,7 @@
 <script lang="ts">
   import { getShell } from "./context";
+  import AgentIcon from "./AgentIcon.svelte";
+  import AgentKindIcon from "./AgentKindIcon.svelte";
   import type { AgentKind, AgentPickerState } from "./agent-picker.svelte";
 
   let { picker, disabled }: { picker: AgentPickerState; disabled: boolean } = $props();
@@ -47,7 +49,7 @@
         {disabled}
         onclick={() => picker.choose(tab)}
         onkeydown={(event) => selectTabWithKey(event, tab)}
-      >{labels[tab]}</button>
+      ><AgentKindIcon kind={tab} size={14} />{labels[tab]}</button>
     {/each}
   </div>
   {#each tabs as tab (tab)}
@@ -71,6 +73,7 @@
                   {disabled}
                   onchange={() => picker.choose(tab, option.profile.id)}
                 />
+                <AgentIcon id={option.profile.id} kind={option.kind} size={16} />
                 <span>{option.name}</span>
               </label>
             {/each}

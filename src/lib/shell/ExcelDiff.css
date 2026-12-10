@@ -198,6 +198,10 @@
   background: var(--elevated);
 }
 
+.excel-pane:focus {
+  outline: none;
+}
+
 .excel-canvas {
   position: relative;
   min-width: 100%;

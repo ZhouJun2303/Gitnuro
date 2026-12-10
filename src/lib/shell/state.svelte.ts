@@ -409,6 +409,9 @@ export class ShellState {
     shellKind: "default",
     shellPath: "",
     shellArgs: "",
+    fetchDialogs: true,
+    pullDialogs: true,
+    pushDialogs: true,
     terminalClis: [],
     terminalCliFound: null,
     agentDesktops: [],
@@ -1230,7 +1233,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.1.5");
+  appVersion = $state("2.1.6");
 
   appInfo = $state<AppInfo | null>(null);
 
@@ -6067,6 +6070,15 @@ export class ShellState {
   confirmSync(kind: "fetch" | "pull" | "push") {
     if (this.syncDisabled(kind)) return;
     return confirmSync(this, kind);
+  }
+
+
+
+  toggleSyncDialog(kind: "fetch" | "pull" | "push") {
+    if (kind === "fetch") this.settings = { ...this.settings, fetchDialogs: !this.settings.fetchDialogs };
+    else if (kind === "pull") this.settings = { ...this.settings, pullDialogs: !this.settings.pullDialogs };
+    else this.settings = { ...this.settings, pushDialogs: !this.settings.pushDialogs };
+    void this.savePrefs(false);
   }
 
 

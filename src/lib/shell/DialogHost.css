@@ -434,6 +434,9 @@
     padding: 3px 12px;
     border-radius: var(--radius-sm);
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
 .dialog :is(.remote-tabs, .agent-tabs) button:hover {

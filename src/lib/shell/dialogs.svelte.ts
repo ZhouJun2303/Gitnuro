@@ -770,8 +770,49 @@ export function confirmSync(shell: ShellState, kind: "fetch" | "pull" | "push") 
     shell.resetPushTarget();
     shell.draft = upstreamRemote || firstRemote;
     shell.draftExtra = kind === "pull" ? (upstreamRemote ? upstream.slice(upstreamRemote.length + 1) : shell.snapshot?.branch ?? "") : "";
-    shell.dialog = kind;
+    if (kind === "fetch" ? shell.settings.fetchDialogs : kind === "pull" ? shell.settings.pullDialogs : shell.settings.pushDialogs) shell.dialog = kind;
+    else submitSync(shell, kind);
   }
+
+/** Run the sync dialog's current choices. Shared by the dialog submit and the direct toolbar path. */
+export function submitSync(shell: ShellState, kind: "fetch" | "pull" | "push") {
+    if (kind === "fetch") {
+      const remote = shell.syncAll ? null : shell.draft || null;
+      const prune = shell.settings.fetchPrune;
+      const tags = shell.syncTags;
+      shell.settings = { ...shell.settings, fetchPrune: prune, fetchAllRemotes: shell.syncAll, fetchTags: tags };
+      void shell.savePrefs(false);
+      shell.dialog = null;
+      void shell.mutate({ action: "fetch", remote, prune, tags });
+      return;
+    }
+    if (kind === "pull") {
+      const request = shell.draft && shell.draftExtra
+        ? { action: "pullRef", remote: shell.draft, branch: shell.draftExtra, rebase: shell.syncRebase, autostash: true }
+        : { action: "pull", rebase: shell.syncRebase, autostash: true };
+      shell.settings = { ...shell.settings, pullRebase: shell.syncRebase };
+      void shell.savePrefs(false);
+      shell.dialog = null;
+      void shell.mutate(request);
+      return;
+    }
+    const target = shell.pushTarget(shell.pushBranch, shell.pushTo);
+    const custom = shell.pushCustom?.trim();
+    if (shell.pushCustom !== null && (!custom || !target || !shell.pushBranch)) return;
+    const remoteRef = custom?.startsWith("refs/") ? custom : undefined;
+    const request = target && shell.pushBranch
+      ? {
+        action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteRef,
+        remoteBranch: remoteRef ? "" : custom ?? target.branch, setUpstream: !remoteRef && target.setUpstream,
+        tags: shell.syncTags, forceWithLease: shell.syncForce, force: false,
+        killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
+      }
+      : { action: "push", remote: shell.draft || null, setUpstream: !shell.refs?.branches.some((branch) => branch.current && branch.upstream), tags: shell.syncTags, forceWithLease: shell.syncForce, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase };
+    shell.settings = { ...shell.settings, pushAllTags: shell.syncTags };
+    void shell.savePrefs(false);
+    shell.dialog = null;
+    void shell.mutate(request);
+}
 
 export function ask(
     shell: ShellState,

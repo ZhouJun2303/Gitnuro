@@ -10,7 +10,7 @@
   import { flushClientLog, invoke } from "../perf";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { cloneTarget, cloneUrl } from "../clonePath";
-  import { buildRebaseSteps, type RebaseStep } from "./dialogs.svelte";
+  import { buildRebaseSteps, submitSync, type RebaseStep } from "./dialogs.svelte";
   import type { Account } from "../status";
   import { resolveRemoteAccount } from "./remoteAccount";
   import { issuesUrl, openFeedbackIssue, openIssuesPage } from "./feedback";
@@ -337,42 +337,9 @@
               await invoke("save_remote_account", { path, remote: name, accountId }).catch((error) => (shell.actionError = shell.message(error)));
             }
           }
-          else if (shell.dialog === "fetch") {
-            const remote = shell.syncAll ? null : shell.draft || null;
-            const prune = shell.settings.fetchPrune;
-            const tags = shell.syncTags;
-            shell.settings = { ...shell.settings, fetchPrune: prune, fetchAllRemotes: shell.syncAll, fetchTags: tags };
-            void shell.savePrefs(false);
-            shell.dialog = null;
-            void shell.mutate({ action: "fetch", remote, prune, tags });
-          }
-          else if (shell.dialog === "pull") {
-            const request = shell.draft && shell.draftExtra
-              ? { action: "pullRef", remote: shell.draft, branch: shell.draftExtra, rebase: shell.syncRebase, autostash: true }
-              : { action: "pull", rebase: shell.syncRebase, autostash: true };
-            shell.settings = { ...shell.settings, pullRebase: shell.syncRebase };
-            void shell.savePrefs(false);
-            shell.dialog = null;
-            void shell.mutate(request);
-          }
-          else if (shell.dialog === "push") {
-            const target = shell.pushTarget(shell.pushBranch, shell.pushTo);
-            const custom = shell.pushCustom?.trim();
-            if (shell.pushCustom !== null && (!custom || !target || !shell.pushBranch)) return;
-            const remoteRef = custom?.startsWith("refs/") ? custom : undefined;
-            const request = target && shell.pushBranch
-              ? {
-                action: "pushRef", remote: target.remote, branch: shell.pushBranch, remoteRef,
-                remoteBranch: remoteRef ? "" : custom ?? target.branch, setUpstream: !remoteRef && target.setUpstream,
-                tags: shell.syncTags, forceWithLease: shell.syncForce, force: false,
-                killerPush: !remoteRef && shell.settings.killerPush, rebase: shell.settings.pullRebase,
-              }
-              : { action: "push", remote: shell.draft || null, setUpstream: !shell.refs?.branches.some((branch) => branch.current && branch.upstream), tags: shell.syncTags, forceWithLease: shell.syncForce, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase };
-            shell.settings = { ...shell.settings, pushAllTags: shell.syncTags };
-            void shell.savePrefs(false);
-            shell.dialog = null;
-            void shell.mutate(request);
-          }
+          else if (shell.dialog === "fetch") submitSync(shell, "fetch");
+          else if (shell.dialog === "pull") submitSync(shell, "pull");
+          else if (shell.dialog === "push") submitSync(shell, "push");
           else if (shell.dialog === "pushRefs") {
             const kind = shell.pushRefsKind;
             if (!shell.draft || !shell.pushRefsSelected.size || shell.pushRefsDisabled(kind)) return;
