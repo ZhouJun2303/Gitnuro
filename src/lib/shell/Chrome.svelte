@@ -300,7 +300,7 @@
 <p class="sr-only" role="status" aria-live="polite">{shell.floorNotice?.title ?? ""}</p>
 {#snippet syncDirectBadge()}
   {#if syncDirect}
-    <svg class="direct-badge" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>
+    <svg class="direct-badge" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="M13.2 3.8 5.6 13.4h4.6l-.6 6.8 8-9.8h-4.8z"/></svg>
   {/if}
 {/snippet}
 <svelte:window onresize={hideLaunchStrip} />
