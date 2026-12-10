@@ -770,7 +770,7 @@ export function confirmSync(shell: ShellState, kind: "fetch" | "pull" | "push") 
     shell.resetPushTarget();
     shell.draft = upstreamRemote || firstRemote;
     shell.draftExtra = kind === "pull" ? (upstreamRemote ? upstream.slice(upstreamRemote.length + 1) : shell.snapshot?.branch ?? "") : "";
-    if (shell.settings.syncDialogs) shell.dialog = kind;
+    if (kind === "fetch" ? shell.settings.fetchDialogs : kind === "pull" ? shell.settings.pullDialogs : shell.settings.pushDialogs) shell.dialog = kind;
     else submitSync(shell, kind);
   }
 

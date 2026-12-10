@@ -356,10 +356,15 @@ pub struct Settings {
     /// OAuth client id for a device-code login. Empty keeps token paste.
     #[serde(default)]
     pub oauth_client_id: String,
-    /// Toolbar Fetch/Pull/Push buttons open their options dialog before running.
-    /// Off runs the same defaults immediately.
+    /// Toolbar Fetch opens its options dialog before running. Off runs the same defaults immediately.
     #[serde(default = "default_true")]
-    pub sync_dialogs: bool,
+    pub fetch_dialogs: bool,
+    /// Toolbar Pull opens its options dialog before running. Off runs the same defaults immediately.
+    #[serde(default = "default_true")]
+    pub pull_dialogs: bool,
+    /// Toolbar Push opens its options dialog before running. Off runs the same defaults immediately.
+    #[serde(default = "default_true")]
+    pub push_dialogs: bool,
     /// Fetch dialog starts with every remote selected.
     #[serde(default)]
     pub fetch_all_remotes: bool,
@@ -802,7 +807,9 @@ impl Default for Settings {
             azure_token: String::new(),
             azure_org: String::new(),
             oauth_client_id: String::new(),
-            sync_dialogs: true,
+            fetch_dialogs: true,
+            pull_dialogs: true,
+            push_dialogs: true,
             fetch_all_remotes: false,
             push_all_tags: false,
             checkout_after_create: true,
@@ -1855,14 +1862,18 @@ mod tests {
     }
 
     #[test]
-    fn sync_dialogs_default_on_and_can_be_turned_off() {
-        assert!(Settings::default().sync_dialogs);
-        assert!(serde_json::from_str::<Settings>(r#"{}"#).unwrap().sync_dialogs);
-        let settings: Settings = serde_json::from_str(r#"{"syncDialogs":false}"#).unwrap();
-        assert!(!settings.sync_dialogs);
+    fn sync_dialogs_default_on_and_can_be_turned_off_independently() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert!(defaults.fetch_dialogs && defaults.pull_dialogs && defaults.push_dialogs);
+        let settings: Settings =
+            serde_json::from_str(r#"{"fetchDialogs":false,"pullDialogs":true,"pushDialogs":false}"#).unwrap();
+        assert!(!settings.fetch_dialogs);
+        assert!(settings.pull_dialogs);
+        assert!(!settings.push_dialogs);
         let saved = serde_json::to_value(&settings).unwrap();
-        assert_eq!(saved["syncDialogs"], false);
-        assert!(!serde_json::from_value::<Settings>(saved).unwrap().sync_dialogs);
+        assert_eq!(saved["fetchDialogs"], false);
+        assert_eq!(saved["pullDialogs"], true);
+        assert_eq!(saved["pushDialogs"], false);
     }
 
     #[test]

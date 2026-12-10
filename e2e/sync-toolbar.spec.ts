@@ -146,14 +146,50 @@ test("sync toolbar enables all actions when the repository has no unfinished ope
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`sync lightning toggles the dialog setting and switches filled to hollow (${theme})`, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
+    expect((await restored.json()).ok).toBe(true);
+    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, fetchDialogs: true, pullDialogs: true, pushDialogs: true });
+    await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
+    const toolbar = page.locator(".chrome-left");
+    const toggles = toolbar.locator(".sync-toggle");
+    await expect(toggles).toHaveCount(3);
+    await expect(toggles.first()).toHaveAttribute("aria-pressed", "false");
+    await expect(toolbar.locator(".sync-toggle-solid")).toHaveCount(3);
+    let mutations = 0;
+    page.on("request", (item) => {
+      if (!item.url().includes("/__lab/invoke") || item.method() !== "POST") return;
+      if (item.postDataJSON().cmd === "mutate") mutations += 1;
+    });
+    const saved = page.waitForResponse((response) => {
+      if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
+      const body = response.request().postDataJSON();
+      return body.cmd === "save_settings" && body.args.values.fetchDialogs === false;
+    });
+    await toggles.first().click();
+    expect((await (await saved).json()).ok).toBe(true);
+    await expect(toggles.first()).toHaveAttribute("aria-pressed", "true");
+    await expect(toggles.nth(1)).toHaveAttribute("aria-pressed", "false");
+    await expect(toggles.nth(2)).toHaveAttribute("aria-pressed", "false");
+    await expect(toolbar.locator(".sync-toggle-hollow")).toHaveCount(1);
+    await expect(toolbar.locator(".sync-toggle-solid")).toHaveCount(2);
+    await expect(page.locator('[data-dialog="fetch"], [data-dialog="pull"], [data-dialog="push"]')).toHaveCount(0);
+    await page.waitForTimeout(150);
+    expect(mutations).toBe(0);
+    await page.screenshot({ path: `.lab/sync-toggle-${theme}.png` });
+  });
+}
+
+for (const theme of ["apple", "light", "dark"] as const) {
   test(`sync toolbar runs directly and marks its icons when the dialog is off (${theme})`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const restored = await request.post("/__lab/invoke", { data: { cmd: "lab_restore", args: { name: "pull-noop" } } });
     expect((await restored.json()).ok).toBe(true);
-    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, syncDialogs: false });
+    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, fetchDialogs: false, pullDialogs: false, pushDialogs: false });
     await openLabScene(page, "pull-noop", ".unstaged-pane", { theme, locale: "en" });
     const toolbar = page.locator(".chrome-left");
-    await expect(toolbar.locator(".direct-badge")).toHaveCount(3);
+    await expect(toolbar.locator('.sync-toggle[aria-pressed="true"]')).toHaveCount(3);
     let syncRequests = 0;
     page.on("request", (item) => {
       if (!item.url().includes("/__lab/invoke") || item.method() !== "POST") return;

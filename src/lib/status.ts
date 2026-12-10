@@ -414,8 +414,12 @@ export type Settings = {
   azureToken: string;
   azureOrg: string;
   oauthClientId: string;
-  /** Toolbar Fetch/Pull/Push buttons open their options dialog before running. Off runs the same defaults immediately. */
-  syncDialogs: boolean;
+  /** Toolbar Fetch opens its options dialog before running. Off runs the same defaults immediately. */
+  fetchDialogs: boolean;
+  /** Toolbar Pull opens its options dialog before running. Off runs the same defaults immediately. */
+  pullDialogs: boolean;
+  /** Toolbar Push opens its options dialog before running. Off runs the same defaults immediately. */
+  pushDialogs: boolean;
   fetchAllRemotes: boolean;
   pushAllTags: boolean;
   checkoutAfterCreate: boolean;

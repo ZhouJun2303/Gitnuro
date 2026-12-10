@@ -401,6 +401,10 @@ export type Messages = {
     killerPushTooltip: string;
     /** Tooltip suffix when Fetch/Pull/Push run without their dialog. */
     directSyncHint: string;
+    /** Lightning toggle tooltip while the sync dialog is on. */
+    syncToggleDialogOn: string;
+    /** Lightning toggle tooltip while the sync buttons run directly. */
+    syncToggleDialogOff: string;
     treeView: string;
     viewAsList: string;
     viewAsTree: string;
@@ -1006,7 +1010,9 @@ export type Messages = {
     agentPromptReset: string;
     prefSecGitFetch: string;
     prefSecSync: string;
-    syncDialogs: string;
+    fetchDialogs: string;
+    pullDialogs: string;
+    pushDialogs: string;
     syncDialogsHint: string;
     prefSecGitPush: string;
     prefSecGitBranch: string;

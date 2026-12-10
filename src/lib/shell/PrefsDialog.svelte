@@ -732,8 +732,16 @@
           <h3 class="pref-card-title">{shell.tr("dialog.prefSecSync")}</h3>
           <div class="pref-card-body">
             <label class="pref-row pref-toggle">
-              <input type="checkbox" data-pref="sync-dialogs" bind:checked={shell.settings.syncDialogs} />
-              <span class="pref-label">{shell.tr("dialog.syncDialogs")}</span>
+              <input type="checkbox" data-pref="fetch-dialogs" bind:checked={shell.settings.fetchDialogs} />
+              <span class="pref-label">{shell.tr("dialog.fetchDialogs")}</span>
+            </label>
+            <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="pull-dialogs" bind:checked={shell.settings.pullDialogs} />
+              <span class="pref-label">{shell.tr("dialog.pullDialogs")}</span>
+            </label>
+            <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="push-dialogs" bind:checked={shell.settings.pushDialogs} />
+              <span class="pref-label">{shell.tr("dialog.pushDialogs")}</span>
             </label>
             <p class="pref-setting-hint">{shell.tr("dialog.syncDialogsHint")}</p>
           </div>

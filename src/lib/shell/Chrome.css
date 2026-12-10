@@ -459,23 +459,55 @@
     pointer-events: none;
 }
 
-.tool-btn.stack > svg.direct-badge,
-  .tool-btn.stack:hover:not(:disabled) > svg.direct-badge {
+.sync-slot {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+  }
+
+.sync-toggle {
     position: absolute;
-    top: 1px;
+    top: 0;
     left: 50%;
-    margin-left: -14px;
+    margin-left: -17px;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    z-index: 1;
+  }
+
+.sync-toggle:hover {
+    background: var(--hover);
+  }
+
+.sync-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+.sync-toggle svg {
     width: 11px;
     height: 11px;
     pointer-events: none;
   }
 
-.tool-btn.stack > svg.direct-badge circle {
+.sync-toggle-solid circle {
     fill: var(--accent);
   }
 
-.tool-btn.stack > svg.direct-badge path {
+.sync-toggle-solid path {
     fill: var(--on-accent);
+  }
+
+.sync-toggle .sync-toggle-hollow {
+    stroke-width: 2.2;
   }
 
 .push-icon {

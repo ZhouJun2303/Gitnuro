@@ -12,9 +12,11 @@
 
   const shell = getShell();
   const launchShortcut = $derived.by(() => { shell.settings.shortcuts; return shortcutLabel("launch"); });
-  const syncDirect = $derived(!shell.settings.syncDialogs);
-  function syncTitle(label: string) {
-    return syncDirect ? `${label} · ${shell.tr("chrome.directSyncHint")}` : label;
+  function syncDialogsFor(kind: "fetch" | "pull" | "push") {
+    return kind === "fetch" ? shell.settings.fetchDialogs : kind === "pull" ? shell.settings.pullDialogs : shell.settings.pushDialogs;
+  }
+  function syncTitle(kind: "fetch" | "pull" | "push", label: string) {
+    return syncDialogsFor(kind) ? label : `${label} · ${shell.tr("chrome.directSyncHint")}`;
   }
   const tabPaths = $derived([...shell.repos].sort().join("\0"));
   let linkedWorktrees = $state.raw<Set<string>>(new Set());
@@ -298,10 +300,21 @@
 </script>
 
 <p class="sr-only" role="status" aria-live="polite">{shell.floorNotice?.title ?? ""}</p>
-{#snippet syncDirectBadge()}
-  {#if syncDirect}
-    <svg class="direct-badge" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="M13.2 3.8 5.6 13.4h4.6l-.6 6.8 8-9.8h-4.8z"/></svg>
-  {/if}
+{#snippet syncToggle(kind: "fetch" | "pull" | "push")}
+  <button
+    class="sync-toggle"
+    type="button"
+    aria-pressed={!syncDialogsFor(kind)}
+    aria-label={shell.tr(syncDialogsFor(kind) ? "chrome.syncToggleDialogOn" : "chrome.syncToggleDialogOff")}
+    title={shell.tr(syncDialogsFor(kind) ? "chrome.syncToggleDialogOn" : "chrome.syncToggleDialogOff")}
+    onclick={() => shell.toggleSyncDialog(kind)}
+  >
+    {#if syncDialogsFor(kind)}
+      <svg class="sync-toggle-solid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M13.2 4.6 6.4 13h4.2l-.6 6.4 7.4-9.1h-4.4z"/></svg>
+    {:else}
+      <svg class="line-icon sync-toggle-hollow" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.2 4.6 6.4 13h4.2l-.6 6.4 7.4-9.1h-4.4z"/></svg>
+    {/if}
+  </button>
 {/snippet}
 <svelte:window onresize={hideLaunchStrip} />
   <nav class="menubar">
@@ -318,20 +331,20 @@
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
           <span>{shell.tr("chrome.launch")}</span>
         </button>
-        <button class="tool-btn stack" type="button" title={syncTitle(shell.tr("chrome.fetch"))} disabled={shell.syncDisabled("fetch")} onclick={() => shell.confirmSync("fetch")} oncontextmenu={(event) => shell.openMenu(event, [
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("fetch", shell.tr("chrome.fetch"))} disabled={shell.syncDisabled("fetch")} onclick={() => shell.confirmSync("fetch")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.fetch"), shortcut: shortcutLabel("fetch"), disabled: shell.syncDisabled("fetch"), run: () => void shell.doFetch() },
           { label: shell.tr("chrome.fetchAll"), disabled: shell.syncDisabled("fetch"), run: () => void shell.mutate({ action: "fetch", remote: null, prune: shell.settings.fetchPrune, tags: shell.settings.fetchTags }) },
-        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5v8.3M8.8 12.6 12 15.8l3.2-3.2"/></svg>{@render syncDirectBadge()}<span>{shell.tr("chrome.fetch")}</span></button>
-        <button class="tool-btn stack" type="button" title={syncTitle(shell.tr("chrome.pull"))} disabled={shell.syncDisabled("pull")} onclick={() => shell.confirmSync("pull")} oncontextmenu={(event) => shell.openMenu(event, [
+        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5v8.3M8.8 12.6 12 15.8l3.2-3.2"/></svg><span>{shell.tr("chrome.fetch")}</span></button>{@render syncToggle("fetch")}</span>
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("pull", shell.tr("chrome.pull"))} disabled={shell.syncDisabled("pull")} onclick={() => shell.confirmSync("pull")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.pull"), shortcut: shortcutLabel("pull"), disabled: shell.syncDisabled("pull"), run: () => void shell.doPull() },
           { label: shell.tr("dialog.fastForward"), disabled: shell.syncDisabled("pull"), run: () => { shell.settings.pullRebase = false; void shell.doPull(); } },
-        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18.5h14V21H5z"/><path d="M12 17 4.5 9.5H9V3h6v6.5h4.5z"/></svg>{@render syncDirectBadge()}<span>{shell.tr("chrome.pull")}</span>{#if shell.currentBranch && shell.currentBranch.behind > 0}<em class="sync-count">{shell.currentBranch.behind > 99 ? "99+" : shell.currentBranch.behind}</em>{/if}</button>
-        <button class="tool-btn stack" type="button" title={syncTitle(shell.settings.killerPush ? `${shell.tr("chrome.push")} · ${shell.tr("chrome.killerPushTooltip")}` : shell.tr("chrome.push"))} disabled={shell.syncDisabled("push")} onclick={() => shell.confirmSync("push")} oncontextmenu={(event) => shell.openMenu(event, [
+        ])}><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18.5h14V21H5z"/><path d="M12 17 4.5 9.5H9V3h6v6.5h4.5z"/></svg><span>{shell.tr("chrome.pull")}</span>{#if shell.currentBranch && shell.currentBranch.behind > 0}<em class="sync-count">{shell.currentBranch.behind > 99 ? "99+" : shell.currentBranch.behind}</em>{/if}</button>{@render syncToggle("pull")}</span>
+        <span class="sync-slot"><button class="tool-btn stack" type="button" title={syncTitle("push", shell.settings.killerPush ? `${shell.tr("chrome.push")} · ${shell.tr("chrome.killerPushTooltip")}` : shell.tr("chrome.push"))} disabled={shell.syncDisabled("push")} onclick={() => shell.confirmSync("push")} oncontextmenu={(event) => shell.openMenu(event, [
           { label: shell.tr("chrome.push"), shortcut: shortcutLabel("push"), disabled: shell.syncDisabled("push"), run: () => void shell.doPush() },
           { label: shell.tr("chrome.pushTags"), disabled: shell.syncDisabled("push"), run: () => void shell.mutate({ action: "push", remote: null, setUpstream: true, tags: true, forceWithLease: shell.settings.forceWithLease, killerPush: shell.settings.killerPush, rebase: shell.settings.pullRebase }) },
           { label: shell.tr("menu.pushSelectedBranches"), disabled: shell.pushRefsDisabled("branches"), run: () => shell.openPushRefs("branches") },
           { label: shell.tr("menu.pushSelectedTags"), disabled: shell.pushRefsDisabled("tags"), run: () => shell.openPushRefs("tags") },
-        ])}>{#if shell.settings.killerPush}<svg class="push-icon solid" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{:else}<svg class="line-icon push-icon outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{/if}{@render syncDirectBadge()}<span>{shell.tr("chrome.push")}</span>{#if shell.currentBranch && shell.currentBranch.ahead > 0}<em class="sync-count">{shell.currentBranch.ahead > 99 ? "99+" : shell.currentBranch.ahead}</em>{/if}</button>
+        ])}>{#if shell.settings.killerPush}<svg class="push-icon solid" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{:else}<svg class="line-icon push-icon outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v2.5H5z"/><path d="M12 7 4.5 14.5H9V21h6v-6.5h4.5z"/></svg>{/if}<span>{shell.tr("chrome.push")}</span>{#if shell.currentBranch && shell.currentBranch.ahead > 0}<em class="sync-count">{shell.currentBranch.ahead > 99 ? "99+" : shell.currentBranch.ahead}</em>{/if}</button>{@render syncToggle("push")}</span>
         <button class="tool-btn stack" type="button" title={shell.tr("chrome.stash")} disabled={shell.writeBlocked || shell.mode !== "live"} onclick={() => shell.openStash([])} oncontextmenu={(event) => shell.openMenu(event, shell.stashItems())}>
           <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
           <span>{shell.tr("chrome.stash")}</span>

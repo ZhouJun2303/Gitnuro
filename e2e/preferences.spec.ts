@@ -27,17 +27,17 @@ test("sync dialog toggle saves and marks the toolbar icons", async ({ page }) =>
   await page.goto("/?scene=prefs-git&locale=en&theme=light");
   await expect(page.locator('[data-lab-scene="prefs-git"]')).toBeVisible();
   const dialog = page.locator('[data-dialog="prefs"]');
-  const toggle = dialog.locator('[data-pref="sync-dialogs"]');
+  const toggle = dialog.locator('[data-pref="fetch-dialogs"]');
   await expect(toggle).toBeChecked();
   const saved = page.waitForResponse((response) => {
     if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
     const body = response.request().postDataJSON();
-    return body.cmd === "save_settings" && body.args.values.syncDialogs === false;
+    return body.cmd === "save_settings" && body.args.values.fetchDialogs === false;
   });
   await toggle.uncheck();
   expect((await (await saved).json()).ok).toBe(true);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(page.locator(".chrome-left .direct-badge")).toHaveCount(3);
+  await expect(page.locator('.chrome-left .sync-toggle[aria-pressed="true"]')).toHaveCount(1);
 });
 
 test("language shortcut switches and saves from preferences, text fields and the main window", async ({ page }) => {
