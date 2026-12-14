@@ -4,10 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AweGit 功能介绍</title>
-  <meta name="description" content="AweGit 的功能介绍。工作区、直接同步、Agent、冲突合并、累计差异、表格与二进制差异、操作流程、偏好设置、快捷键和下载。" />
+  <meta name="description" content="AweGit 的功能介绍。工作区、工作树与子模块状态同步、直接同步、Agent、冲突合并、累计差异、表格与二进制差异、操作流程、偏好设置、快捷键和下载。" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="AweGit 功能介绍" />
-  <meta property="og:description" content="Windows 和 macOS 上的 Git 客户端：工作区、直接同步、Agent、冲突合并、累计差异、表格与二进制差异。" />
+  <meta property="og:description" content="Windows 和 macOS 上的 Git 客户端：工作区、工作树与子模块状态同步、直接同步、Agent、冲突合并、累计差异、表格与二进制差异。" />
   <meta property="og:image" content="https://zhoujun2303.github.io/Gitnuro/screenshots/history.png" />
   <meta property="og:url" content="https://zhoujun2303.github.io/Gitnuro/" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='none' stroke='%235b5bd6' stroke-width='2.5'/%3E%3Ccircle cx='11' cy='11' r='3' fill='%235b5bd6'/%3E%3Ccircle cx='21' cy='14' r='3' fill='%235b5bd6'/%3E%3Ccircle cx='11' cy='21' r='3' fill='%235b5bd6'/%3E%3C/svg%3E" />
@@ -222,6 +222,39 @@
     .release-notes { white-space: pre-wrap; font: 13px/1.65 var(--sans); background: #fafafa; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0 0; color: var(--text); }
     .version-tag { font-family: var(--mono); font-size: 12px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; vertical-align: 2px; }
 
+    /* Worktrees and submodules */
+    .wt-switch { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+    .wt-switch button {
+      border: 1px solid var(--line); background: var(--elevated); color: var(--muted);
+      border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .wt-switch button.on { background: var(--accent); border-color: transparent; color: #fff; }
+    .wt-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 12px; border-bottom: 1px solid var(--line); background: #fafafa;
+      font-size: 13px; font-weight: 600;
+    }
+    .wt-head .wt-count { color: var(--muted); font-weight: 500; }
+    .wt-row { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+    .wt-panel > .wt-row:last-of-type { border-bottom: 0; }
+    .wt-line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+    .wt-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wt-tag {
+      flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+      border-radius: 999px; padding: 0 6px; background: var(--elevated); white-space: nowrap;
+    }
+    .wt-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-left: 15px; margin-top: 4px; }
+    .wt-pill {
+      display: inline-flex; align-items: center; gap: 4px; border-radius: 999px;
+      padding: 1px 7px; font-size: 11px; background: #f4f4f5; color: var(--muted); white-space: nowrap;
+    }
+    .wt-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.8; }
+    .wt-pill.ok { color: var(--added); background: var(--add-bg); }
+    .wt-pill.warn { color: var(--modified); background: var(--mod-bg); }
+    .wt-pill.bad { color: var(--deleted); background: var(--del-bg); }
+    .wt-pill.muted { color: var(--muted); background: #f4f4f5; }
+    .wt-foot { padding: 9px 12px; border-top: 1px solid var(--line); background: #fafafa; font-size: 12px; color: var(--muted); }
+
     @media (max-width: 860px) {
       .hero, .feature, .feature.reverse, .grid, .grid.two, .split, .shots, .diff-demos { grid-template-columns: 1fr; direction: ltr; }
       .shot.wide { grid-column: auto; }
@@ -251,6 +284,7 @@
         <a href="#shots" data-zh>概览</a><a href="#shots" data-en>Overview</a>
         <a href="#first-run" data-zh>首次启动</a><a href="#first-run" data-en>First run</a>
         <a href="#workspaces" data-zh>工作区</a><a href="#workspaces" data-en>Workspaces</a>
+        <a href="#worktrees" data-zh>工作树与子模块</a><a href="#worktrees" data-en>Worktrees &amp; submodules</a>
         <a href="#fakeignore">fakeignore</a>
         <a href="#sync" data-zh>同步按钮</a><a href="#sync" data-en>Sync</a>
         <a href="#agents">Agent</a>
@@ -290,7 +324,8 @@
           <span class="pill" data-zh>二进制字节差异</span><span class="pill" data-en>Byte diff</span>
           <span class="pill" data-zh>表格单元格比较</span><span class="pill" data-en>Cell diff</span>
           <span class="pill" data-zh>累计差异</span><span class="pill" data-en>Cumulative diff</span>
-          <span class="pill" data-zh>工作树</span><span class="pill" data-en>Worktrees</span>
+          <span class="pill" data-zh>工作树状态同步</span><span class="pill" data-en>Worktree status</span>
+          <span class="pill" data-zh>子模块健康与远端诊断</span><span class="pill" data-en>Submodule health</span>
           <span class="pill">.fakeignore</span>
           <span class="pill" data-zh>14 个偏好页签</span><span class="pill" data-en>14 preference tabs</span>
         </div>
@@ -377,8 +412,8 @@
           <p class="kicker" data-zh>工作区</p><p class="kicker" data-en>Workspaces</p>
           <h2 data-zh>工作和个人，各有自己的根目录</h2>
           <h2 data-en>Work and personal, each with its own root</h2>
-          <p class="sub" data-zh>源代码文件夹可以各写一个别名，比如工作、个人，克隆和打开都从那一层开始。每个工作区再记住自己的仓库、打开的标签和当前标签。标签可以改名、上色，也能竖着排，关掉的还能重新打开。标题栏可以带上工作区的名字。</p>
-          <p class="sub" data-en>Each source folder can have an alias, such as Work or Personal. Clone and open start from that root. A workspace then keeps its own repositories, open tabs, and selected tab. Tabs can be renamed, colored, turned vertical, and reopened after close. The title bar can show the workspace name.</p>
+          <p class="sub" data-zh>源代码文件夹可以各写一个别名，比如工作、个人，克隆和打开都从那一层开始。每个工作区再记住自己的仓库、打开的标签和当前标签。标签可以改名、上色，也能竖着排，关掉的还能重新打开；拖动可以调整顺序，字号会跟着标签宽度缩放。「最近工作区」自动收纳最近打开的项目，上限可调，常用项目可以固定；同名项目标签会带上父目录名。标题栏可以带上工作区的名字。</p>
+          <p class="sub" data-en>Each source folder can have an alias, such as Work or Personal. Clone and open start from that root. A workspace then keeps its own repositories, open tabs, and selected tab. Tabs can be renamed, colored, turned vertical, and reopened after close; drag to reorder them, and the label scales with the tab width. Recent Workspace collects recently opened projects up to a configurable limit, frequent projects can be pinned, and same-named tabs add their parent folder. The title bar can show the workspace name.</p>
         </div>
         <div>
           <div class="roots">
@@ -391,6 +426,123 @@
             <p class="path" id="root-path" style="padding: 0 12px 12px;">D:\Work\reward</p>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="worktrees">
+      <p class="kicker" data-zh>工作树与子模块</p><p class="kicker" data-en>Worktrees and submodules</p>
+      <h2 data-zh>每个检出、每个子模块，状态都在侧栏里</h2>
+      <h2 data-en>Every checkout and every submodule reports into the sidebar</h2>
+      <p class="sub" data-zh>工作树把同一个仓库检出到多个目录。侧栏的「工作树」分区同时列出主工作树和每个链接检出：已暂存、未暂存、未跟踪、冲突分开标，正在合并、变基、拣选、还原或应用补丁也会写在这一行。每个工作树还会和主工作树比较提交——同一提交、已合并、已全部拣选，或还有几个提交待纳入、几个已有等效补丁。主工作树固定在上方，其余按最近活动排序；打开的工作树项目标签带「工作树」徽标。</p>
+      <p class="sub" data-en>Worktrees check one repository out into several directories. The Worktrees sidebar lists the main checkout and every linked one at the same time: staged, modified, untracked, and conflicted files are marked separately, and an in-progress merge, rebase, cherry-pick, revert, or patch application is named on the row. Each checkout is also compared with the main worktree — same commit, merged, every commit cherry-picked, or how many commits are still pending and how many already have equivalent patches. The main worktree stays on top and the rest sort by recent activity; open linked checkouts carry a Worktree badge on their project tab.</p>
+      <p class="sub" data-zh>子模块分区给每一项一句健康说明：本地一致（分支或固定提交）、未初始化、当前分支与 .gitmodules 不符、索引提交与检出提交不符、有未提交文件、指针冲突、HEAD 无法读取或 .gitmodules 配置异常。执行 Fetch 或 Pull 后，AweGit 还会自动核对子模块远端：索引里的提交和当前检出的提交，能否从配置的目标分支到达。右键也可以单独检查某一项。</p>
+      <p class="sub" data-en>Each submodule gets a one-line health note: local checkout matches (branch or pinned commit), not initialized, branch differs from .gitmodules, index commit differs from the checkout, uncommitted files, gitlink conflict, unreadable HEAD, or broken .gitmodules. Fetch and Pull also check submodule remotes automatically, verifying that both the commit in the superproject index and the checkout are reachable from the configured target branch. Right-click one entry to run the same check on its own.</p>
+      <div class="feature">
+        <div>
+          <div class="wt-switch" role="tablist" aria-label="Worktree and submodule status">
+            <button type="button" class="on" data-wt-view="worktree" role="tab" aria-selected="true"><span data-zh>工作树 5</span><span data-en>Worktrees 5</span></button>
+            <button type="button" data-wt-view="submodule" role="tab" aria-selected="false"><span data-zh>子模块 6</span><span data-en>Submodules 6</span></button>
+          </div>
+          <div class="stage">
+            <div class="wt-head"><span>reward</span><span class="wt-count" data-zh>状态同步</span><span class="wt-count" data-en>Status sync</span></div>
+            <div class="wt-panel" data-wt-panel="worktree" role="tabpanel">
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">reward</span><span class="wt-tag" data-zh>主工作树</span><span class="wt-tag" data-en>Main</span><span class="wt-tag" data-zh>当前</span><span class="wt-tag" data-en>Current</span></div>
+                <div class="wt-pills"><span class="wt-pill ok" data-zh>干净</span><span class="wt-pill ok" data-en>Clean</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">feature/tabs</span></div>
+                <div class="wt-pills"><span class="wt-pill warn" data-zh>未暂存</span><span class="wt-pill warn" data-en>Modified</span><span class="wt-pill warn" data-zh>待纳入 2</span><span class="wt-pill warn" data-en>2 pending</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">hotfix/2.1.6</span></div>
+                <div class="wt-pills"><span class="wt-pill warn" data-zh>已暂存</span><span class="wt-pill warn" data-en>Staged</span><span class="wt-pill ok" data-zh>已全部拣选</span><span class="wt-pill ok" data-en>All picked</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">4f2a91c</span><span class="wt-tag" data-zh>游离 HEAD</span><span class="wt-tag" data-en>Detached HEAD</span></div>
+                <div class="wt-pills"><span class="wt-pill bad" data-zh>冲突</span><span class="wt-pill bad" data-en>Conflicts</span><span class="wt-pill muted" data-zh>待核验</span><span class="wt-pill muted" data-en>Unverified</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">docs/spellcheck</span></div>
+                <div class="wt-pills"><span class="wt-pill warn" data-zh>变基中</span><span class="wt-pill warn" data-en>Rebasing</span><span class="wt-pill ok" data-zh>已合并</span><span class="wt-pill ok" data-en>Merged</span></div>
+              </div>
+              <p class="wt-foot" data-zh>主工作树固定第一，其余按最近活动排序 · 只检查屏幕里的行，每 8 秒一次</p>
+              <p class="wt-foot" data-en>Main stays first, the rest sort by activity · only visible rows are checked, every 8 seconds</p>
+            </div>
+            <div class="wt-panel" data-wt-panel="submodule" role="tabpanel" hidden>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">libs/ui</span></div>
+                <div class="wt-pills"><span class="wt-pill ok" data-zh>本地一致 · 分支 main</span><span class="wt-pill ok" data-en>Matches · branch main</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">vendor/engine</span></div>
+                <div class="wt-pills"><span class="wt-pill warn" data-zh>当前分支 dev · 目标 release</span><span class="wt-pill warn" data-en>On dev · target release</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">addons/excel</span></div>
+                <div class="wt-pills"><span class="wt-pill warn" data-zh>3 个文件有未提交改动</span><span class="wt-pill warn" data-en>3 uncommitted files</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">tools/cli</span></div>
+                <div class="wt-pills"><span class="wt-pill muted" data-zh>未初始化 · 右键可初始化</span><span class="wt-pill muted" data-en>Not initialized · right-click</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">vendor/sdk</span></div>
+                <div class="wt-pills"><span class="wt-pill bad" data-zh>提交不符 · 索引 a1b2c3d，检出 d4e5f6a</span><span class="wt-pill bad" data-en>Commit mismatch · index a1b2c3d, checkout d4e5f6a</span></div>
+              </div>
+              <div class="wt-row">
+                <div class="wt-line"><span class="wt-name">plugins/pro</span></div>
+                <div class="wt-pills"><span class="wt-pill bad" data-zh>索引提交可获取，release 尚未包含</span><span class="wt-pill bad" data-en>Index reachable, outside release</span></div>
+              </div>
+              <p class="wt-foot" data-zh>Fetch / Pull 后自动核对远端 · 双击打开子模块，右键初始化、同步、单项更新或检查</p>
+              <p class="wt-foot" data-en>Remotes checked after Fetch or Pull · double-click to open; right-click to initialize, sync, update, or check</p>
+            </div>
+          </div>
+        </div>
+        <div class="grid" style="grid-template-columns: 1fr;">
+          <article>
+            <h3 data-zh>按需读取</h3><h3 data-en>Read on demand</h3>
+            <p data-zh>只检查侧栏里看得见的行，每 8 秒一次；窗口回到前台、切换仓库或刷新时立即读取。结果按工作树缓存，读不到就标「状态不可读」，不会拖住滚动和其他仓库。</p>
+            <p data-en>Only rows visible in the sidebar are checked, every 8 seconds; a window focus, repository switch, or refresh reads immediately. Results are cached per checkout, and an unreadable one is marked Status unavailable instead of holding up scrolling or other repositories.</p>
+          </article>
+          <article>
+            <h3 data-zh>状态写在行里</h3><h3 data-en>State on the row itself</h3>
+            <p data-zh>主工作树、当前、游离 HEAD、锁定、目录缺失、可清理各有标记；新增或修改工作树后，侧栏、标签和项目页签一起更新。子模块的绿、黄、红、灰点分别表示一致、注意、要处理和未初始化。</p>
+            <p data-en>Main, current, detached HEAD, locked, missing directory, and prunable each have a mark. After a worktree is added or changed, the sidebar, tab, and project tab update together. Submodule dots use green for matching, amber for attention, red for action, and gray for not initialized.</p>
+          </article>
+        </div>
+      </div>
+      <div class="grid" style="margin-top: 16px;">
+        <article>
+          <h3 data-zh>工作树本地状态</h3><h3 data-en>Worktree local state</h3>
+          <p data-zh>干净、已暂存、未暂存、未跟踪、冲突分别显示；合并中、变基中、拣选中、还原中、应用补丁中会盖在状态行上。状态读不出来时显示「状态不可读」，目录缺失会在状态行标出，锁定和可清理等标记写在行内或悬停提示里。</p>
+          <p data-en>Clean, staged, modified, untracked, and conflicted each show separately; merging, rebasing, cherry-picking, reverting, and applying patches appear on the same status line. Status unavailable is explicit, a missing directory appears on the status line, and locked and prunable marks live on the row or in its tooltip.</p>
+        </article>
+        <article>
+          <h3 data-zh>与主工作树比较</h3><h3 data-en>Compared with the main worktree</h3>
+          <p data-zh>同一提交、已合并、已全部拣选、待纳入 N、部分拣选·余 N。与主工作树的分歧超过 256 个提交、浅克隆、主工作树没有提交或状态读取失败时标「待核验」，不阻塞列表。悬停徽标可看到比较基准和具体数量。</p>
+          <p data-en>Same commit, merged, every commit picked, N pending, or partly picked with N left. More than 256 divergent commits, a shallow clone, a main worktree without commits, or a failed read shows Unverified without blocking the list. Hover a badge for the comparison base and exact counts.</p>
+        </article>
+        <article>
+          <h3 data-zh>工作树历史与合并</h3><h3 data-en>Worktree history and merge</h3>
+          <p data-zh>「查看工作树提交」进入工作树历史：切换比较基准，只看相对基准的独有提交，显示领先和落后，比较文件。右键可以一键合并到主工作树的分支，合并说明写明来源和目标；新增工作树支持检出已有分支、从引用新建或游离 HEAD，分支已在别处检出时会提示。删除前检查本地改动，游离提交要求先存成分支，可同时删除本地分支；包含子模块的工作树会单独提示。锁定、移动、修复链接和预览后清理都在右键菜单里。</p>
+          <p data-en>View Worktree Commits opens worktree history: change the comparison base, show only commits unique to that checkout, read ahead and behind, and compare files. Right-click to merge into the main worktree's branch in one click; the merge message names source and target. Adding a worktree checks out an existing branch, creates one from a ref, or uses a detached HEAD, and a branch already checked out elsewhere is flagged. Removal inspects local changes first, requires unique detached commits to be saved as a branch, and can delete the local branch too; a worktree containing submodules is called out. Lock, move, repair links, and preview-then-prune sit in the same menu.</p>
+        </article>
+        <article>
+          <h3 data-zh>子模块健康</h3><h3 data-en>Submodule health</h3>
+          <p data-zh>本地一致时写清分支或固定提交；未初始化、分支不符、提交不符、未提交文件、指针冲突、HEAD 无法读取、.gitmodules 异常都会写在一行里。branch = . 会继承主仓库的当前分支，主仓库处于游离 HEAD 时会提示无法继承。</p>
+          <p data-en>A matching checkout names its branch or pinned commit; not initialized, branch mismatch, commit mismatch, uncommitted files, gitlink conflict, unreadable HEAD, and broken .gitmodules each get their own line. branch = . inherits the superproject's current branch, and a detached superproject reports that it cannot inherit one.</p>
+        </article>
+        <article>
+          <h3 data-zh>子模块远端诊断</h3><h3 data-en>Submodule remote check</h3>
+          <p data-zh>分别核对索引提交和检出提交：已包含在目标分支、可获取但尚未合入、可获取但目标分支不存在、仅能从其他分支或标签获取、远端完全没有保留。分支删除、强推、squash 或 rebase 造成的失效 SHA 会直接指出处理办法。</p>
+          <p data-en>The index commit and the checkout are checked separately: included in the target branch, reachable but not merged, reachable with the target branch missing, reachable only from another branch or tag, or not retained by any remote ref. A SHA invalidated by branch deletion, force-push, squash, or rebase comes with a way forward.</p>
+        </article>
+        <article>
+          <h3 data-zh>子模块差异与更新</h3><h3 data-en>Submodule diff and updates</h3>
+          <p data-zh>指针变化有单独的差异视图：旧提交、新提交、区间里的子模块提交、未提交文件数量，提交区间和「打开子模块」按钮固定在底部。暂存这一路径只记录子模块的 HEAD，丢弃修改不会无故切换 HEAD；右键可以只更新当前子模块。偏好设置可以开启检出时自动更新子模块，默认关闭。</p>
+          <p data-en>A changed gitlink gets its own diff view: old commit, new commit, the submodule commits in that range, the number of uncommitted files, and a pinned footer with the range and Open submodule. Staging the path records the submodule HEAD, discarding changes does not switch the HEAD on its own, and right-click updates just that submodule. Preferences can update submodules automatically on checkout; it is off by default.</p>
+        </article>
       </div>
     </section>
 
@@ -541,8 +693,8 @@ logs/*.txt
       <p class="kicker" data-zh>Agent 与 AI</p><p class="kicker" data-en>Agents and AI</p>
       <h2 data-zh>把仓库交给已经装好的 Agent</h2>
       <h2 data-en>Hand the repository to an agent you already have</h2>
-      <p class="sub" data-zh>悬浮项目标签，出现上次用过的 AgentGUI 和 CLI 图标，点击直接用那个 Agent 打开当前仓库。每个仓库各自记住；没检测到的 Agent 不显示。图标使用各家官方彩色标识，角标区分桌面程序和终端 CLI。</p>
-      <p class="sub" data-en>Hover a project tab to reveal the AgentGUI and CLI used last for that repository; click one to open the repository with that agent. The choice is remembered per repository, and agents that are not detected are hidden. Official colored brand icons carry a badge that marks desktop app versus terminal CLI.</p>
+      <p class="sub" data-zh>悬浮项目标签，出现上次用过的 AgentGUI 和 CLI 图标，点击直接用那个 Agent 打开当前仓库。每个仓库各自记住；没检测到的 Agent 不显示。图标使用各家官方彩色标识，角标区分桌面程序和终端 CLI。偏好设置 → 集成里可以逐个启用或禁用，终端 CLI 列表支持增删、补齐常用工具和重新检测。</p>
+      <p class="sub" data-en>Hover a project tab to reveal the AgentGUI and CLI used last for that repository; click one to open the repository with that agent. The choice is remembered per repository, and agents that are not detected are hidden. Official colored brand icons carry a badge that marks desktop app versus terminal CLI. Preferences → Integration enables or disables each one, and the terminal CLI list can be added to, filled with common tools, and re-detected.</p>
       <div class="agent-brands" aria-label="Detected agents">
         <span class="agent-chip"><img src="icons/claude.png" alt="" />Claude</span>
         <span class="agent-chip"><img src="icons/openai.png" alt="" />Codex</span>
@@ -588,8 +740,8 @@ logs/*.txt
           <div class="grid two">
             <article>
               <h3 data-zh>AI 提交说明</h3><h3 data-en>AI commit messages</h3>
-              <p data-zh>生成简单或详细说明，右键切换长度。支持 OpenAI 兼容接口和 Anthropic API，密钥放在系统凭据库；未配置时会跳到 AI 页签并定位到缺的项。</p>
-              <p data-en>Generate a short or long message and right-click to switch the length. OpenAI-compatible endpoints and the Anthropic API are supported; the key lives in the OS credential store, and a missing setting opens the AI tab at the right field.</p>
+              <p data-zh>生成简单或详细说明，右键切换长度，生成前可以选定提交信息的语言。支持 OpenAI 兼容接口和 Anthropic API，密钥放在系统凭据库；未配置时会跳到 AI 页签并定位到缺的项。</p>
+              <p data-en>Generate a short or long message and right-click to switch the length; the message language can be set before generating. OpenAI-compatible endpoints and the Anthropic API are supported; the key lives in the OS credential store, and a missing setting opens the AI tab at the right field.</p>
             </article>
             <article>
               <h3 data-zh>AI 解决冲突</h3><h3 data-en>AI conflict resolution</h3>
@@ -617,8 +769,8 @@ logs/*.txt
           <p class="kicker" data-zh>冲突</p><p class="kicker" data-en>Conflicts</p>
           <h2 data-zh>勾一侧，或两侧拼在一起</h2>
           <h2 data-en>Keep one side, or both</h2>
-          <p class="sub" data-zh>左侧是对方的版本，右侧是自己的版本。只勾一侧就留下那一侧；两侧都勾，按顺序拼起来。选中多个冲突文件时，一次可以给它们保留同一侧。也可以交给外部合并工具，或在单独窗口里改。全文冲突预览默认关闭，可在偏好设置的差异页打开；大文件展开全文和每一块会卡住界面。合并窗口不受这个开关影响。合并对话框会写上来源分支和当前分支，并填上说明和变更文件。工作区不干净时会先自动贮藏。还有未选择的冲突时，不能完成解决。</p>
-          <p class="sub" data-en>The left side is theirs and the right side is ours. One check keeps that side. Both checks concatenate them in order. A selection of conflict files can take the same side together. An external merge tool and a separate window are there too. The full-file conflict preview is off by default and can be turned on from Preferences → Diff. Expanding a large file and every block can stall the window. The merge window is unaffected. The merge dialog names both branches and fills the message and the file list. A dirty work tree is stashed first. Resolve stays unavailable while a conflict is still unpicked.</p>
+          <p class="sub" data-zh>左侧是对方的版本，右侧是自己的版本。只勾一侧就留下那一侧；两侧都勾，按顺序拼起来。选中多个冲突文件时，一次可以给它们保留同一侧。也可以交给外部合并工具，或在单独窗口里改。全文冲突预览默认关闭，可在偏好设置的差异页打开；大文件展开全文和每一块会卡住界面。合并窗口不受这个开关影响。合并对话框会写上来源分支和当前分支，并填上说明和变更文件。工作区不干净时会先自动贮藏，自动贮藏会列出收走的文件和触发它的操作，手动应用贮藏前会再确认一次。还有未选择的冲突时，不能完成解决。</p>
+          <p class="sub" data-en>The left side is theirs and the right side is ours. One check keeps that side. Both checks concatenate them in order. A selection of conflict files can take the same side together. An external merge tool and a separate window are there too. The full-file conflict preview is off by default and can be turned on from Preferences → Diff. Expanding a large file and every block can stall the window. The merge window is unaffected. The merge dialog names both branches and fills the message and the file list. A dirty work tree is stashed first; the stash lists the files it took and the operation that triggered it, and applying a stash by hand asks first. Resolve stays unavailable while a conflict is still unpicked.</p>
           <p class="sub" data-zh>冲突页和合并窗口按文件历史列出两侧的提交，显示作者、说明和距今时间。配置表冲突时并排显示两侧工作簿的单元格差异，可以切工作表、跳到上一处或下一处变更。冲突时也可以直接用 AI 解决，见上一节。</p>
           <p class="sub" data-en>The conflict tab and the merge window list both sides' commits from the file history, with author, message, and relative time. A conflicting workbook is compared cell by cell across both sides, with sheet switching and previous/next change jumps. AI resolution is one section up.</p>
           <p class="sub" data-zh>内置合并直接打开可拖动、缩放的独立窗口，重启后记住位置、大小和最大化状态；关闭或切换文件前保护未应用的选择和草稿，保存失败可继续修改并重试。</p>
@@ -666,8 +818,8 @@ bonus = 1</pre>
           <p class="kicker" data-zh>提交说明</p><p class="kicker" data-en>Commit message</p>
           <h2 data-zh>类型在左边，一键写成 type: 描述</h2>
           <h2 data-en>The type sits on the left</h2>
-          <p class="sub" data-zh>主题必须是 type: 描述。类型有 feat、fix、docs、art、style、refactor、test、chore、perf、revert。在输入框里写 fix: 修复登录，fix 会自己跳到左边，框里只留描述。中文冒号也认，重复的类型只留一个。已暂存文件之后，可以按简单或详细生成说明，右键切换。已暂存一栏显示本次提交的总大小，偏好设置可以给提交总大小和单个文件设上限，超过时出现感叹号，点击查看明细。也可以提交并推送、修订、署名、签名或跳过钩子。作者和署名可以只写在当前仓库。</p>
-          <p class="sub" data-en>The subject has to read type: description. The types are feat, fix, docs, art, style, refactor, test, chore, perf, and revert. Typing fix: repair login moves fix into the selector and leaves the description. A full-width colon counts, and a repeated type is kept once. After something is staged, a short or long message can be generated. Right-click switches the length. The Staged header shows the total commit size; Preferences can cap the commit and each file, and an exclamation opens the details when a cap is exceeded. Commit-and-push, amend, sign-off, signing, and skip-hooks are on the same box. Author and sign-off can belong to this repository only.</p>
+          <p class="sub" data-zh>主题必须是 type: 描述。类型有 feat、fix、docs、art、style、refactor、test、chore、perf、revert。类型不是写死的：偏好设置 → 提交 里可以改名称、颜色和说明，也可以增删自己的类型，校验和 AI 生成共用这份配置。在输入框里写 fix: 修复登录，fix 会自己跳到左边，框里只留描述。中文冒号也认，重复的类型只留一个。已暂存文件之后，可以按简单或详细生成说明，右键切换。已暂存一栏显示本次提交的总大小，偏好设置可以给提交总大小和单个文件设上限，超过时出现感叹号，点击查看明细。也可以提交并推送、修订、署名、签名或跳过钩子。作者和署名可以只写在当前仓库。文件树里双击文件夹直接暂存整目录，点箭头只展开折叠。</p>
+          <p class="sub" data-en>The subject has to read type: description. The types are feat, fix, docs, art, style, refactor, test, chore, perf, and revert. They are not fixed: Preferences → Commit lets you rename, recolor, relabel, add, or remove types, and validation and AI generation share that list. Typing fix: repair login moves fix into the selector and leaves the description. A full-width colon counts, and a repeated type is kept once. After something is staged, a short or long message can be generated. Right-click switches the length. The Staged header shows the total commit size; Preferences can cap the commit and each file, and an exclamation opens the details when a cap is exceeded. Commit-and-push, amend, sign-off, signing, and skip-hooks are on the same box. Author and sign-off can belong to this repository only. In the file tree, double-click a folder to stage the whole folder; the arrow only expands or collapses.</p>
           <p class="sub" data-zh>差异行右键可以复制修改信息或修改详情，也可以复制位置，或在文本编辑器里打开该行；Cursor 可以按独立窗口打开。提交列表和提交详情都能单独开窗口，并记住位置和大小。</p>
           <p class="sub" data-en>Right-click a diff line to copy the change information, the change details, or only the location, or open that line in a text editor; Cursor can open in a separate window. The commit list and commit detail can each open in their own window and remember their geometry.</p>
         </div>
@@ -687,8 +839,8 @@ bonus = 1</pre>
       <p class="kicker" data-zh>历史与差异</p><p class="kicker" data-en>History and diffs</p>
       <h2 data-zh>图、文件和每一行从哪来</h2>
       <h2 data-en>The graph, the file, and the line</h2>
-      <p class="sub" data-zh>提交图可以只看当前分支、所有分支，也可以勾选多个分支自定义筛选，一键清除。领先和落后记在分支上。远程还没有的本地分支会在历史和侧栏标出来。文件历史、追溯、某一次的文件内容、引用日志都能打开。提交可以按说明或内容搜索，搜索保留整张提交表，匹配项用光标出，上一个和下一个显示总数并滚到对应提交。</p>
-      <p class="sub" data-en>The graph can follow the current branch, all branches, or a custom set of branches with one-click clearing. Ahead and behind sit on the branch. A local branch the remote does not have is marked in history and in the sidebar. File history, blame, a file at one revision, and the reflog each open. Commits can be searched by message or by content; search keeps the whole commit table, marks matches with a caret, and steps through them with a total count, scrolling to the commit.</p>
+      <p class="sub" data-zh>提交图可以只看当前分支、所有分支，也可以勾选多个分支自定义筛选，一键清除。领先和落后记在分支上。远程还没有的本地分支会在历史和侧栏标出来。文件历史、追溯、某一次的文件内容、引用日志都能打开。提交可以按说明、作者、路径或差异内容搜索，范围可选整仓或当前分支；搜索保留整张提交表，匹配项用光标出，上一个和下一个显示总数并滚到对应提交。</p>
+      <p class="sub" data-en>The graph can follow the current branch, all branches, or a custom set of branches with one-click clearing. Ahead and behind sit on the branch. A local branch the remote does not have is marked in history and in the sidebar. File history, blame, a file at one revision, and the reflog each open. Commits can be searched by message, author, path, or diff content, across the repository or the current branch; search keeps the whole commit table, marks matches with a caret, and steps through them with a total count, scrolling to the commit.</p>
       <p class="sub" data-zh>文件历史和提交详情直接展示图片前后版本；工作区图片差异有并排、滑动、洋葱皮和像素差分。右键任意提交可以查看「累计差异」，把该提交到工作区的全部改动放进独立窗口，按文件名、后缀筛选，剔除 .fakeignore 中的文件，并从这里继续查看文件历史。</p>
       <p class="sub" data-en>File history and commit details display before/after images directly; working-tree image diffs include side by side, swipe, onion skin, and pixel difference. Right-click any commit to open the cumulative diff: every change from that commit to the work tree in its own window, filterable by file name or extension, with .fakeignore entries removed and file history one click away.</p>
       <div class="diff-demos">
@@ -721,8 +873,8 @@ bonus = 1</pre>
       <div class="grid">
         <article>
           <h3 data-zh>文本差异</h3><h3 data-en>Text diff</h3>
-          <p data-zh>分栏查看，语法高亮，行内标出改动的词。可以显示空白、忽略空白、调节上下文行数，也可以自动换行。按块暂存、丢弃或复制。很大的文本先不加载，点了再读。行右键可以复制修改信息、详情或位置，也可以直接打开编辑器。</p>
-          <p data-en>Split view, syntax color, and changed words marked inside the line. Whitespace can be shown or ignored, context shortened, and lines wrapped. Stage, discard, or copy a hunk. A large text file waits until you ask for the diff. Right-click a line to copy its change information, details, or location, or open it in an editor.</p>
+          <p data-zh>分栏查看，语法高亮，行内标出改动的词。可以显示空白、忽略空白、调节上下文行数，也可以自动换行。差异上方的滚动地图标出每一处改动，点一下跳到对应的块。按块暂存、丢弃或复制。很大的文本先不加载，点了再读。行右键可以复制修改信息、详情或位置，也可以直接打开编辑器。</p>
+          <p data-en>Split view, syntax color, and changed words marked inside the line. Whitespace can be shown or ignored, context shortened, and lines wrapped. A scroll map above the diff marks every change; click one to jump to its hunk. Stage, discard, or copy a hunk. A large text file waits until you ask for the diff. Right-click a line to copy its change information, details, or location, or open it in an editor.</p>
         </article>
         <article>
           <h3 data-zh>表格差异</h3><h3 data-en>Spreadsheet diff</h3>
@@ -741,8 +893,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>提交详情</h3><h3 data-en>Commit detail</h3>
-          <p data-zh>一次提交里看说明、变更和文件树。说明里的议题编号可以打开网页。未推送的提交有标记。提交列表和详情可以独立成窗口，记住位置和大小，也能最大化区域或一键重置布局。</p>
-          <p data-en>One commit shows its message, its changes, and its tree. Issue numbers in the message open on the web. Unpushed commits are marked. The commit list and detail can open in their own remembered windows, and panes can be maximized or reset to the default layout.</p>
+          <p data-zh>一次提交里看说明、变更和文件树，三个页签都能按文件名过滤。说明里的议题编号可以打开网页。未推送的提交有标记。提交列表和详情可以独立成窗口，记住位置和大小，也能最大化区域或一键重置布局。</p>
+          <p data-en>One commit shows its message, its changes, and its tree, and each tab can be filtered by file name. Issue numbers in the message open on the web. Unpushed commits are marked. The commit list and detail can open in their own remembered windows, and panes can be maximized or reset to the default layout.</p>
         </article>
         <article>
           <h3 data-zh>统计</h3><h3 data-en>Stats</h3>
@@ -756,10 +908,10 @@ bonus = 1</pre>
       <p class="kicker" data-zh>偏好设置</p><p class="kicker" data-en>Preferences</p>
       <h2 data-zh>14 个页签，修改即时生效</h2>
       <h2 data-en>Fourteen tabs, saved as you change them</h2>
-      <p class="sub" data-zh>左侧按「常规 / 工作流 / 系统」三组排列：通用、字体、工作区、差异、历史预览、键盘快捷键、提交、AI、Git、集成、自定义命令、网络、账户、高级，每个页签里再按功能卡片分区。语言、主题、字体、日期格式、差异显示、提交选项、AI 接口、代理、证书、账户和更新开关都在这里。Git 页签的同步按钮卡片可以分别开关 Fetch、Pull、Push 的确认窗口。</p>
-      <p class="sub" data-en>The left column groups fourteen tabs under General, Workflow, and System: General, Fonts, Workspace, Diff, History previews, Shortcuts, Commit, AI, Git, Integration, Custom Commands, Network, Accounts, and Advanced. Each tab is split into cards for language, theme, fonts, date format, diff display, commit options, AI endpoint, proxies, certificates, accounts, and updates. The Sync buttons card on the Git tab turns the Fetch, Pull, and Push dialogs on or off independently.</p>
-      <p class="sub" data-zh>Ctrl+Alt+L 在中文和英文之间切换，独立的历史、文件内容、合并和流程窗口会同步换语言，同时保留正在查看的内容和编辑草稿。键盘快捷键页可以录制、清除和恢复默认按键，按到被占用的组合会提示占用者。AI 未启用、接口未填写或后端报告缺少密钥时，点「生成提交说明」会跳到 AI 页签并定位到对应配置项。更新面板可以下载并启动安装包，静默安装默认开启，程序每天自动检查一次新版本。</p>
-      <p class="sub" data-en>Ctrl+Alt+L switches between Chinese and English. Separate history, file, merge, and pipeline windows follow the change while keeping what they are viewing and any draft. The Shortcuts tab records, clears, and resets keys, and reports the command already holding a combination. If AI is off, the endpoint is empty, or the backend reports a missing key, Generate commit message opens the AI tab and focuses the setting that needs attention. The update panel downloads and launches the installer with silent install on by default, and the app checks for a new version once a day.</p>
+      <p class="sub" data-zh>左侧按「常规 / 工作流 / 系统」三组排列：通用、字体、工作区、差异、历史预览、键盘快捷键、提交、AI、Git、集成、自定义命令、网络、账户、高级，每个页签里再按功能卡片分区。语言、主题、字体、日期格式、差异显示、提交类型、最近工作区上限、AI 接口、代理、证书、账户和更新开关都在这里。外部差异、合并和编辑工具可以自动识别或手动导入，并按后缀设置优先级。Git 页签的同步按钮卡片可以分别开关 Fetch、Pull、Push 的确认窗口。</p>
+      <p class="sub" data-en>The left column groups fourteen tabs under General, Workflow, and System: General, Fonts, Workspace, Diff, History previews, Shortcuts, Commit, AI, Git, Integration, Custom Commands, Network, Accounts, and Advanced. Each tab is split into cards for language, theme, fonts, date format, diff display, commit types, the recent workspace limit, the AI endpoint, proxies, certificates, accounts, and updates. External diff, merge, and editor tools can be detected or imported and ordered by file suffix. The Sync buttons card on the Git tab turns the Fetch, Pull, and Push dialogs on or off independently.</p>
+      <p class="sub" data-zh>Ctrl+Alt+L 在中文和英文之间切换，独立的历史、文件内容、合并和流程窗口会同步换语言，同时保留正在查看的内容和编辑草稿。键盘快捷键页可以录制、清除和恢复默认按键，按到被占用的组合会提示占用者。AI 未启用、接口未填写或后端报告缺少密钥时，点「生成提交说明」会跳到 AI 页签并定位到对应配置项。更新面板可以下载并启动安装包，静默安装默认开启，程序每天自动检查一次新版本。设置页可以把配置导出为带日期的备份；设置文件损坏时会自动恢复上一份备份，没有备份时另存损坏文件并用默认设置启动。</p>
+      <p class="sub" data-en>Ctrl+Alt+L switches between Chinese and English. Separate history, file, merge, and pipeline windows follow the change while keeping what they are viewing and any draft. The Shortcuts tab records, clears, and resets keys, and reports the command already holding a combination. If AI is off, the endpoint is empty, or the backend reports a missing key, Generate commit message opens the AI tab and focuses the setting that needs attention. The update panel downloads and launches the installer with silent install on by default, and the app checks for a new version once a day. Preferences export a dated backup of the settings; a corrupted file restores the previous backup, or without one the damaged file is saved aside and defaults are used.</p>
       <figure class="shot wide">
         <img src="screenshots/preferences.png" alt="AweGit preferences" loading="lazy" />
         <figcaption><span data-zh>字体页：老年人模式、整体字号和从 Google Fonts 添加字体；分区字号与文件缩进在同一页。更改会自动保存。</span><span data-en>Fonts: senior mode, the overall size slider, and Google Fonts; per-section sizes and file indentation sit on the same page. Changes save automatically.</span></figcaption>
@@ -826,22 +978,22 @@ bonus = 1</pre>
       <div class="grid">
         <article>
           <h3 data-zh>合并和改写</h3><h3 data-en>Merge and rewrite</h3>
-          <p data-zh>交互变基、拣选、还原、压缩。历史里可以多选提交，按依赖顺序批量拣选，冲突后继续、跳过或中止。压缩时选中范围之后的提交会重放，范围里不能有合并提交。重置有软、混合、硬。二分查找可以标好和坏。贮藏可以只收选中的文件，也可以从贮藏拉出分支。操作被本地修改挡住时，可以先贮藏再重试。</p>
-          <p data-en>Interactive rebase, cherry-pick, revert, and squash. Several commits can be selected in history and cherry-picked in dependency order, then continued, skipped, or aborted after a conflict. Squash replays the commits after the range, and the range cannot contain a merge. Reset is soft, mixed, or hard. Bisect marks good and bad. A stash can take only the selected files, or grow a branch. When local edits block an action, stash them and retry.</p>
+          <p data-zh>交互变基、拣选、还原、压缩。历史里可以多选提交，按依赖顺序批量拣选，冲突后继续、跳过或中止。压缩时选中范围之后的提交会重放，范围里不能有合并提交。重置有软、混合、硬。二分查找可以标好和坏。贮藏可以只收选中的文件，也可以从贮藏拉出分支。操作被本地修改挡住时，可以先贮藏再重试；自动贮藏可以选是否包含未跟踪文件，默认不包含。还原提交前会写明目标并再确认一次。多选文件后执行丢弃、删除或贮藏时，确认框里还能取消勾选，只处理剩下的文件。</p>
+          <p data-en>Interactive rebase, cherry-pick, revert, and squash. Several commits can be selected in history and cherry-picked in dependency order, then continued, skipped, or aborted after a conflict. Squash replays the commits after the range, and the range cannot contain a merge. Reset is soft, mixed, or hard. Bisect marks good and bad. A stash can take only the selected files, or grow a branch. When local edits block an action, stash them and retry; autostash can include untracked files, and leaves them out by default. Reverting names the target commit and asks again before running. When discarding, deleting, or stashing a multi-file selection, the confirmation lets you untick files and act on the rest.</p>
         </article>
         <article>
           <h3 data-zh>仓库本身</h3><h3 data-en>The repository</h3>
           <p data-zh>主窗口在前台空闲时，检测到剪贴板里的 Git 仓库地址就会打开克隆窗口并填好地址。同一个地址每次运行只提示一次，确认后开始克隆。文件菜单可以克隆、打开或新建仓库；克隆在后台进行，并连同子模块一起检出。</p>
           <p data-en>When the main window is idle in the foreground, a Git repository URL on the clipboard opens a prefilled Clone dialog. Each URL prompts once per run. Confirm the dialog to start cloning. The File menu clones, opens, or creates a repository; a clone runs in the background and checks out its submodules too.</p>
-          <p data-zh>Git Flow、子模块、LFS、批量删除已合并分支和自定义命令都在仓库菜单或侧栏。工作树可以检出已有分支、从引用新建分支或以游离 HEAD 检出提交；右键查看历史、比较提交和文件，或在标签页、终端、文件管理器、编辑器中打开。删除前可以查看本地改动、把游离提交保存为分支，也能锁定、移动、修复链接和预览后清理。</p>
-          <p data-en>Git Flow, submodules, LFS, batch deletion of merged branches, and custom commands live in the repository menu or sidebar. Worktrees can check out an existing branch, create one from a ref, or check out a commit with a detached HEAD; right-click to view history, compare commits and files, or open the worktree in a tab, terminal, file manager, or editor. Review local changes, save detached commits to a branch before removing, and lock, move, repair links, or preview before pruning.</p>
+          <p data-zh>Git Flow、子模块、LFS、批量删除已合并分支和自定义命令都在仓库菜单或侧栏。LFS 文件可以单独列出，按需拉取、推送、锁定或解锁。工作树的本地状态、与主工作树的提交比较、子模块健康与远端诊断见上面的「工作树与子模块」。</p>
+          <p data-en>Git Flow, submodules, LFS, batch deletion of merged branches, and custom commands live in the repository menu or sidebar. LFS files can be listed separately and pulled, pushed, locked, or unlocked on demand. Worktree local state, commit comparison against the main worktree, and submodule health and remote checks are covered in Worktrees and submodules above.</p>
         </article>
         <article>
           <h3 data-zh>获取、拉取、推送</h3><h3 data-en>Fetch, pull, push</h3>
           <p data-zh>这三个对话框会记住修剪、标签、变基这些选项。推送默认带 --force-with-lease。不带保护的强制推送要再确认一次。可以提交后立刻推送，建标签时也可以一起推。开启 Killer 推送后，推送被远程新提交拒绝时会自动拉取并重推一次，冲突则中止并恢复现场；开启时推送图标变为实心。拉取可以变基。</p>
           <p data-en>Those dialogs remember prune, tags, and rebase. Push uses --force-with-lease unless you confirm a bare force push. A commit can push immediately, and a new tag can go with it. With killer push on, a push rejected by new remote commits pulls and retries once; a conflict aborts and restores the work tree, and the push icon turns solid while it is on. Pull can rebase.</p>
-          <p data-zh>Fetch、Pull、Push 可以各自关闭确认窗口，点按钮上的闪电切换，实心表示仍弹窗、空心表示直接执行。右键侧栏远端可编辑 Fetch 和 Push refspec；右键推送按钮可勾选分支或标签，并设置上游。</p>
-          <p data-en>Fetch, Pull, and Push can each skip their dialog; click the lightning on the button to switch, solid for the dialog and hollow for direct run. Right-click a remote in the sidebar to edit its fetch and push refspecs, or right-click Push to select branches or tags and set upstreams.</p>
+          <p data-zh>Fetch、Pull、Push 可以各自关闭确认窗口，点按钮上的闪电切换，实心表示仍弹窗、空心表示直接执行。右键侧栏远端可编辑 Fetch 和 Push refspec；右键推送按钮可勾选分支或标签，并设置上游。拉取前可以自动保存并关闭 Excel 工作簿，拉取结束后重新打开当前仓库里的工作簿；仅 Windows 桌面版。</p>
+          <p data-en>Fetch, Pull, and Push can each skip their dialog; click the lightning on the button to switch, solid for the dialog and hollow for direct run. Right-click a remote in the sidebar to edit its fetch and push refspecs, or right-click Push to select branches or tags and set upstreams. On the Windows desktop build, Pull can save and close Excel workbooks first and reopen those in the repository afterwards.</p>
         </article>
         <article>
           <h3 data-zh>导出和导入补丁</h3><h3 data-en>Export and import patches</h3>
@@ -855,8 +1007,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>多窗口和命令记录</h3><h3 data-en>Windows and the command log</h3>
-          <p data-zh>历史、文件内容、合并、提交列表、提交详情和累计差异都可以单独开窗口，位置和大小会记住。快速启动搜命令和文件。命令记录分开用户操作、后台、错误和通知。关于里可以复制诊断信息。有新版本时可以下载安装包并启动。Fork 的设置可以导入过来。</p>
-          <p data-en>History, file contents, merge, the commit list, commit detail, and the cumulative diff can each have their own remembered window. Quick launch searches commands and files. The command log separates your actions, background work, errors, and notices. About can copy diagnostics. A newer build can be downloaded and started. Fork settings can be imported.</p>
+          <p data-zh>历史、文件内容、合并、提交列表、提交详情和累计差异都可以单独开窗口，位置和大小会记住。右键项目标签可以看仓库信息：工作区文件数、目录数、工作区与 Git 数据大小、远程和将使用的账号。快速启动搜命令和文件。命令记录分开用户操作、后台、错误和通知。关于里可以复制诊断信息。有新版本时可以下载安装包并启动。Fork 的设置可以导入过来。</p>
+          <p data-en>History, file contents, merge, the commit list, commit detail, and the cumulative diff can each have their own remembered window. Right-click a project tab for repository info: worktree file and directory counts, worktree and Git data sizes, remotes, and the account each remote will use. Quick launch searches commands and files. The command log separates your actions, background work, errors, and notices. About can copy diagnostics. A newer build can be downloaded and started. Fork settings can be imported.</p>
         </article>
         <article>
           <h3 data-zh>反馈与诊断</h3><h3 data-en>Feedback and diagnostics</h3>
@@ -1001,8 +1153,8 @@ bonus = 1</pre>
     };
     const titles = { zh: "AweGit 功能介绍", en: "AweGit · Feature guide" };
     const descriptions = {
-      zh: "AweGit 的功能介绍。工作区、直接同步、Agent、冲突合并、累计差异、表格与二进制差异、操作流程、偏好设置、快捷键和下载。",
-      en: "AweGit feature guide: workspaces, direct sync, agents, merge and conflicts, cumulative diffs, spreadsheet and binary diffs, the pipeline, preferences, shortcuts, and downloads.",
+      zh: "AweGit 的功能介绍。工作区、工作树与子模块状态同步、直接同步、Agent、冲突合并、累计差异、表格与二进制差异、操作流程、偏好设置、快捷键和下载。",
+      en: "AweGit feature guide: workspaces, worktree and submodule status, direct sync, agents, merge and conflicts, cumulative diffs, spreadsheet and binary diffs, the pipeline, preferences, shortcuts, and downloads.",
     };
     const sync = { fetch: true, pull: true, push: true };
     const agent = { last: "" };
@@ -1084,6 +1236,19 @@ bonus = 1</pre>
     };
     document.querySelectorAll("[data-root]").forEach((button) => {
       button.onclick = () => { currentRoot = button.getAttribute("data-root"); paintRoot(); };
+    });
+    const wtButtons = [...document.querySelectorAll("[data-wt-view]")];
+    const wtPanels = [...document.querySelectorAll("[data-wt-panel]")];
+    wtButtons.forEach((button) => {
+      button.onclick = () => {
+        const view = button.getAttribute("data-wt-view");
+        wtButtons.forEach((item) => {
+          const on = item === button;
+          item.classList.toggle("on", on);
+          item.setAttribute("aria-selected", String(on));
+        });
+        wtPanels.forEach((panel) => { panel.hidden = panel.getAttribute("data-wt-panel") !== view; });
+      };
     });
     document.getElementById("types").onclick = (event) => {
       const button = event.target.closest("[data-type]");
