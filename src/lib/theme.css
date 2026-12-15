@@ -248,24 +248,51 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 
 ::selection { color: var(--text); background: color-mix(in srgb, var(--accent) 25%, transparent); }
 
-/* Preserve the original white palette independently of Apple Liquid Glass. */
+/* The classic preview keeps these colors even when another theme is active. */
+:root[data-theme="light"],
+.theme-preview.classic {
+  --sidebar: #f2f0ea;
+  --canvas: #fbfaf7;
+  --chrome: #f7f5f0;
+  --accent: #235e54;
+}
+
 :root[data-theme="light"] {
-  --sidebar: #f4f4f5;
-  --canvas: #fafafa;
-  --chrome: #fafafa;
-  --panel-head: #fafafa;
-  --text: #18181b;
-  --text-secondary: #65656d;
-  --commit-meta-color: #5a5a62;
-  --line: rgba(24, 24, 27, 0.08);
-  --separator: rgba(24, 24, 27, 0.08);
-  --accent: #5b5bd6;
+  --panel-head: #f3f1eb;
+  --text: #242421;
+  --text-secondary: #5e605a;
+  --commit-meta-color: #5d5c56;
+  --line: rgba(39, 37, 32, 0.1);
+  --separator: rgba(39, 37, 32, 0.14);
+  --hover: rgba(80, 74, 60, 0.055);
+  --pressed: rgba(80, 74, 60, 0.1);
   --selection: color-mix(in srgb, var(--accent) 12%, transparent);
-  --field: rgba(24, 24, 27, 0.04);
-  --diff-add: #e6ffec;
-  --diff-del: #ffebe9;
-  --ref-local: #4338ca;
-  --detail-accent: #2a63d6;
+  --field: rgba(39, 37, 32, 0.045);
+  --control-edge: rgba(39, 37, 32, 0.18);
+  --highlight: rgba(255, 255, 255, 0.76);
+  --added: #20683e;
+  --deleted: #b43142;
+  --modified: #855710;
+  --diff-add: #e8f3ec;
+  --diff-del: #faece9;
+  --ref-local: var(--accent);
+  --ref-remote: #5b6861;
+  --ref-tag: #356444;
+  --ref-stash: #82551d;
+  --tok-word: #72519b;
+  --tok-string: #287451;
+  --tok-number: #895725;
+  --icon-folder: #c59a4b;
+  --icon-code: #4b776c;
+  --icon-text: #617a70;
+  --icon-json: #aa7d38;
+  --icon-markup: #b46c4d;
+  --icon-image: #4b8a6a;
+  --icon-added: #3a8a5d;
+  --icon-deleted: #c94b4b;
+  --icon-type: #7b807a;
+  --mark-amber: #deb968;
+  --mark-amber-text: #4a3208;
   --radius: 8px;
   --radius-lg: 12px;
   --radius-xl: 14px;

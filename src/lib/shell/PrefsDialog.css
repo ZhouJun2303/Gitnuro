@@ -306,9 +306,10 @@
 .theme-preview { display: block; height: 82px; overflow: hidden; border: 1px solid rgba(127, 127, 127, 0.2); }
 .theme-preview.code { color: #939393; background: #1e1e1e; border-radius: 2px; }
 .theme-preview.apple { color: #a5a5a9; background: #fff; border-radius: 8px; }
-.theme-preview.classic { color: #8a8a94; background: #fafafa; border-radius: 6px; }
-.classic .theme-preview-bar, .classic .theme-preview-side { background: #f4f4f5; }
-.classic .theme-preview-side i:first-child { color: #5b5bd6; }
+.theme-preview.classic { color: #76766f; background: var(--canvas); border-radius: 6px; }
+.classic .theme-preview-bar { background: var(--chrome); }
+.classic .theme-preview-side { background: var(--sidebar); }
+.classic .theme-preview-side i:first-child { color: var(--accent); }
 .theme-preview-bar { display: flex; align-items: center; gap: 3px; height: 14px; padding: 0 6px; border-bottom: 1px solid rgba(127, 127, 127, 0.15); }
 .code .theme-preview-bar { background: #252525; }
 .apple .theme-preview-bar { background: #f5f5f7; }

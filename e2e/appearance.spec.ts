@@ -44,6 +44,13 @@ test("three independent themes default to Apple and the selection survives reloa
   expect(Math.max(...dark.surface)).toBeLessThan(60);
   expect(Math.max(...dark.surface) - Math.min(...dark.surface)).toBeLessThanOrEqual(2);
 
+  // The classic swatch should preview its own palette even in a dark dialog.
+  const preview = white.locator(".theme-preview");
+  const canvas = await preview.evaluate((node) => getComputedStyle(node).backgroundColor);
+  const chrome = await preview.locator(".theme-preview-bar").evaluate((node) => getComputedStyle(node).backgroundColor);
+  const sidebar = await preview.locator(".theme-preview-side").evaluate((node) => getComputedStyle(node).backgroundColor);
+  const accent = await preview.locator(".theme-preview-side i").first().evaluate((node) => getComputedStyle(node).color);
+
   const saved = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
     && response.request().postDataJSON().cmd === "save_settings"
     && response.request().postDataJSON().args.values.theme === "apple");
@@ -59,6 +66,10 @@ test("three independent themes default to Apple and the selection survives reloa
   await white.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(white).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".shell")).toHaveCSS("background-color", canvas);
+  await expect(page.locator(".chrome")).toHaveCSS("background-color", chrome);
+  await expect(page.locator(".sidebar")).toHaveCSS("background-color", sidebar);
+  await expect(page.locator("[data-dialog-primary]")).toHaveCSS("background-color", accent);
   expect(await page.locator(".dialog").evaluate((node) => getComputedStyle(node).backdropFilter)).toBe("none");
   expect(await page.locator(".shell").evaluate((node) => getComputedStyle(node).backgroundImage)).toBe("none");
   await apple.click();

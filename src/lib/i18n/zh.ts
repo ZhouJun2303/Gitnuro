@@ -943,7 +943,7 @@ export const zh: Messages = {
     themeStyles: "界面风格",
     themeCodeHint: "中性黑灰 · 紧凑平面 · 清晰边界",
     themeAppleHint: "通透玻璃 · 悬浮控件 · 柔和高光",
-    themeLightHint: "原始白色 · 实色面板 · 经典布局",
+    themeLightHint: "暖白底色 · 墨绿点缀 · 经典布局",
     resetLayout: "重置布局",
     url: "地址",
     folderName: "文件夹名",

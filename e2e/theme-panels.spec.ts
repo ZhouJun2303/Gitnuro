@@ -243,13 +243,13 @@ async function weight(node: ReturnType<Page["locator"]>) {
 
 const commitMetaColor: Record<ThemeName, string> = {
   apple: "rgb(95, 88, 97)",
-  light: "rgb(90, 90, 98)",
+  light: "rgb(93, 92, 86)",
   dark: "rgb(176, 176, 176)",
 };
 
 const commitShaColor: Record<ThemeName, number[]> = {
   apple: [89, 83, 90],
-  light: [90, 90, 115],
+  light: [84, 92, 86],
   dark: [183, 183, 183],
 };
 

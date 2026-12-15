@@ -942,7 +942,7 @@ Do the merge in that working directory. Follow these rules:
     themeStyles: "Interface style",
     themeCodeHint: "Neutral graphite · Compact · Flat panels",
     themeAppleHint: "Translucent glass · Floating controls · Soft highlights",
-    themeLightHint: "Original white · Solid panels · Classic layout",
+    themeLightHint: "Warm white · Jade accents · Classic layout",
     resetLayout: "Reset layout",
     url: "URL",
     folderName: "Folder name",
