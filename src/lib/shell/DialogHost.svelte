@@ -552,6 +552,13 @@
           <label>{shell.tr("dialog.folderName")}
             <input placeholder={shell.tr("dialog.folderName")} value={shell.cloneFolder} use:focusWhen={shell.cloneIntent === "init"} oninput={(event) => shell.onCloneFolder(event.currentTarget.value)} />
           </label>
+          {#if shell.cloneIntent === "clone"}
+            <label class="check">
+              <input type="checkbox" bind:checked={shell.cloneLargeRepo} aria-describedby="large-clone-hint" />
+              {shell.tr("dialog.cloneLargeRepo")}
+            </label>
+            <p class="empty" id="large-clone-hint">{shell.tr("dialog.cloneLargeHint")}</p>
+          {/if}
           <div class="k">{shell.tr("dialog.sourceFolder")}</div>
           {#if shell.sourceRootList().length === 0}
             <p class="empty">{shell.tr("dialog.noSourceFolders")}</p>

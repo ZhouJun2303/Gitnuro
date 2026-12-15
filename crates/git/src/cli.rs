@@ -77,6 +77,35 @@ fn progress_hook() -> Option<ProgressHook> {
         .or_else(|| PROGRESS.lock().ok().and_then(|guard| guard.clone()))
 }
 
+pub(crate) fn report_clone_progress(repo: &Path, stage: &'static str, current: usize, total: usize, percent: u8) {
+    if let Some(hook) = progress_hook() {
+        hook(&operation_path(repo).display().to_string(), &TransferProgress {
+            stage, percent, current: current as u64, total: total as u64, throughput: String::new(),
+        });
+    }
+}
+
+/// Each fetch starts its own meters. Only count objects received for this batch,
+/// and commit its final count once Git has installed the pack successfully.
+pub(crate) fn with_batch_progress(
+    repo: &Path, done: usize, count: usize, total: usize, fetch: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(hook) = progress_hook() else { return fetch() };
+    let path = operation_path(repo).display().to_string();
+    let report = move |current: usize, throughput: String| hook(&path, &TransferProgress {
+        stage: "receiving", current: current as u64, total: total as u64,
+        percent: (current * 100 / total) as u8, throughput,
+    });
+    let update = report.clone();
+    with_transfer_details(move |_, transfer| {
+        if transfer.stage == "receiving" && transfer.total == count as u64 && transfer.current < transfer.total {
+            update(done + transfer.current as usize, transfer.throughput.clone());
+        }
+    }, fetch)?;
+    report(done + count, String::new());
+    Ok(())
+}
+
 pub fn with_transfer_progress<T>(hook: impl Fn(&str, u8) + Send + Sync + 'static, body: impl FnOnce() -> T) -> T {
     with_transfer_details(move |path, transfer| hook(path, transfer.percent), body)
 }
@@ -284,6 +313,13 @@ static PROCESS: Mutex<Process> = Mutex::new(Process {
 /// The `cmd\git.exe` wrapper would otherwise open a console for the real git.
 pub fn use_bundled_git(dir: &Path) {
     let _ = BUNDLED_GIT.set(dir.to_path_buf());
+}
+
+pub(crate) fn can_retry_with_schannel() -> bool {
+    cfg!(windows) && BUNDLED_GIT.get().is_some()
+        && std::env::var_os("GIT_SSL_CAINFO").is_none()
+        && std::env::var_os("GIT_SSL_CAPATH").is_none()
+        && PROCESS.lock().is_ok_and(|state| state.session.ssl_ca.is_empty() && state.session.ssl_verify)
 }
 
 /// External tools keep the user's Git first. Expose only MinGit's cmd wrapper,

@@ -944,9 +944,11 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         });
         let flow = flow.map(|flow| { let _phase = perf::phase("flow-finish"); flow.finish(result.as_ref().map(|_| ()).map_err(ToString::to_string), action_name) });
         let status_paths = if result.is_ok() { stage_paths } else { None };
-        // A failed write keeps its own error: a failed clone leaves no repository
-        // to read, and the status error would hide the Git error that caused it.
-        let status = if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
+        // A paused clone has HEAD but no index. Reading it as a worktree
+        // would report every file in the repository as a staged deletion.
+        let status = if action_name == "clone" && result.is_err() {
+            None
+        } else if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
             match awegit_git::without_cancellation(|| read_status_paths(&next, status_paths.as_deref())) {
                 Ok(status) => Some(status),
                 Err(_) if result.is_err() => None,
@@ -1201,7 +1203,7 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
             join([scrub(master), scrub(develop), scrub(feature), scrub(release), scrub(hotfix), scrub(support)])
         }
         Mutation::Squash { from, to, summary } => join([scrub(from), scrub(to), bytes("summary", summary)]),
-        Mutation::Clone { url, destination } => join([public_url(url), scrub(destination)]),
+        Mutation::Clone { url, destination, .. } => join([public_url(url), scrub(destination)]),
         Mutation::Init { destination } => scrub(destination),
         Mutation::SetHidden { names } | Mutation::SetExpanded { names } => names.iter().cloned().map(|name| scrub(&name)).collect::<Vec<_>>().join(","),
         Mutation::SetSignOff { enabled, .. } => flag("enabled", *enabled),
@@ -4665,6 +4667,7 @@ mod clone_failure_tests {
         let request = awegit_git::Mutation::Clone {
             url: format!("file:///{source}"),
             destination: destination.display().to_string(),
+            large_repo: false,
         };
         let report = super::mutate(Some(root.display().to_string()), request, None)
             .expect("a failed clone reports instead of erroring out");

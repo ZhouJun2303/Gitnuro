@@ -977,6 +977,7 @@ export class ShellState {
   cloneIntent = $state<"clone" | "init">("clone");
 
   cloneFromClipboard = $state(false);
+  cloneLargeRepo = $state(false);
 
   clipboardCloneUrls = new Set<string>();
 

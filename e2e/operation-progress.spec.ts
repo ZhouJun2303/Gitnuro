@@ -90,6 +90,10 @@ for (const theme of ["apple", "light", "dark"] as const) {
           const task = taskRecord(id);
           acceptTask({ ...task, transfer, sequence: (task.sequence ?? 0) + 1 });
         }, { id: `lab-${scene}`, transfer });
+        if (scene === "clone-progress") {
+          await update({ stage: "cloneRetry", percent: 42, current: 2, total: 4, throughput: "" });
+          await expect(bar).toHaveAttribute("aria-valuetext", "连接中断，正在重试 · 2/4 · 42%");
+        }
         await update({ stage: "compressing", percent: 100, current: 10, total: 10, throughput: "" });
         await expect(bar).toHaveAttribute("aria-valuetext", "压缩对象 · 10/10 · 100%");
         const stage = scene === "clone-progress" ? "receiving" : "writing";

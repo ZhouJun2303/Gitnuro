@@ -21,6 +21,8 @@ use crate::{
     InProgress, LineEdit,
 };
 
+mod clone;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResetMode {
@@ -487,6 +489,8 @@ pub enum Mutation {
     Clone {
         url: String,
         destination: String,
+        #[serde(default)]
+        large_repo: bool,
     },
     Init {
         destination: String,
@@ -1293,7 +1297,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             &format!("squash {}..{}", short_rev(&from), short_rev(&to)),
             || squash(repo, &from, &to, &summary),
         ),
-        Mutation::Clone { url, destination } => clone_repo(&url, &destination),
+        Mutation::Clone { url, destination, large_repo } => clone_repo(&url, &destination, large_repo),
         Mutation::Init { destination } => init_repo(&destination),
         Mutation::LfsPull => lfs(repo, &["lfs", "pull"]),
         Mutation::LfsPush => lfs(repo, &["lfs", "push", "--all"]),
@@ -3057,9 +3061,10 @@ fn dropped(id: &str, drop: &[String]) -> bool {
         .any(|item| item == id || id.starts_with(item.as_str()) || item.starts_with(id))
 }
 
-fn clone_repo(url: &str, destination: &str) -> Result<(), Error> {
+fn clone_repo(url: &str, destination: &str, large_repo: bool) -> Result<(), Error> {
     let url = check_url(url)?;
     let destination = check_external(destination)?;
+    let reported = PathBuf::from(destination);
     let destination_path = resolve_clone_destination(url, destination)?;
     let parent = destination_path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(|source| Error::Read {
@@ -3073,10 +3078,8 @@ fn clone_repo(url: &str, destination: &str) -> Result<(), Error> {
     } else {
         parent.to_path_buf()
     };
-    let dest = destination_path.display().to_string();
-    let reported = PathBuf::from(destination);
     surface(with_operation_repo(&reported, || {
-        run(&cwd, &["clone", "--recurse-submodules", url, &dest]).map(|_| ())
+        clone::download(&cwd, url, &destination_path, large_repo)
     }))
 }
 
@@ -3100,7 +3103,7 @@ fn resolve_clone_destination(url: &str, destination: &str) -> Result<PathBuf, Er
         })?
         .next()
         .is_some();
-    if !nonempty {
+    if !nonempty || dest.join(clone::PENDING).is_file() {
         return Ok(dest);
     }
     let name = repo_folder_name(url);
@@ -3116,7 +3119,7 @@ fn resolve_clone_destination(url: &str, destination: &str) -> Result<PathBuf, Er
     }
     let nested = dest.join(&name);
     if nested.is_file()
-        || (nested.is_dir()
+        || (nested.is_dir() && !nested.join(clone::PENDING).is_file()
             && std::fs::read_dir(&nested)
                 .map_err(|source| Error::Read {
                     path: nested.display().to_string(),

@@ -828,6 +828,8 @@ export type Messages = {
     url: string;
     folderName: string;
     cloneInto: string;
+    cloneLargeRepo: string;
+    cloneLargeHint: string;
     cloneClipboard: string;
     cloneMissing: string;
     cloneBusy: string;

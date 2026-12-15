@@ -1310,6 +1310,7 @@ export async function readClipboardText(shell: ShellState) {
 export async function beginClone(shell: ShellState, intent: "clone" | "init" = "clone", suggestedUrl?: string) {
     const roots = shell.sourceRootList();
     shell.cloneIntent = intent;
+    shell.cloneLargeRepo = false;
     shell.cloneRoot = roots.find((root) => root.path === shell.settings.cloneDirectory)?.path ?? roots[0]?.path ?? "";
     shell.cloneNameManual = false;
     shell.cloneFromClipboard = suggestedUrl !== undefined;
@@ -1389,7 +1390,9 @@ export async function startClone(shell: ShellState) {
     shell.cloneJob = { name, destination, workspace: shell.settings.currentWorkspace };
     shell.startWork(shell.tr("chrome.clone"), destination);
     try {
-      const report = await invoke<import("../operation-flow").MutationResult>("mutate", { path: shell.repoPath(), request: { action: "clone", url, destination } });
+      const report = await invoke<import("../operation-flow").MutationResult>("mutate", {
+        path: shell.repoPath(), request: { action: "clone", url, destination, largeRepo: shell.cloneLargeRepo },
+      });
       if (report.outcome === "failed") throw new Error(report.error || report.log || "clone failed");
       shell.noteActivity(`clone ${name}`);
       shell.cloneJob = null;
