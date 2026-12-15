@@ -135,6 +135,21 @@ try {
     $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = "publish-test@example.invalid"
 
     & {
+        # A second, unusable git.exe must not affect the first match on PATH.
+        $originalPath = $env:Path
+        try {
+            New-Item -ItemType File -Path (Join-Path $testBase "git.exe") | Out-Null
+            $env:Path = "$originalPath;$testBase"
+            Assert-True (@(Get-Command git -CommandType Application).Count -ge 2) "Expected multiple Git installations"
+            $result = Invoke-PublishProcess -Command git -Arguments @("--version") -What "multiple Git installations"
+            Assert-True ($result.Code -eq 0 -and $result.Stdout -match '^git version ') "Did not run the first Git on PATH"
+        } finally {
+            $env:Path = $originalPath
+        }
+        Write-Host "PASS: multiple Git installations respect PATH order"
+    }
+
+    & {
         foreach ($file in @("gh-retry.ps1", "publish-menu.ps1", "publish-windows.ps1", "publish.test.ps1")) {
             $path = Join-Path $PSScriptRoot $file
             $bytes = [IO.File]::ReadAllBytes($path)
@@ -246,7 +261,7 @@ try {
         Assert-True ((Invoke-TestGit $fixture @("rev-list", "--count", "origin/feat/dev..feat/dev")) -eq "1") "Package-only mode did not keep its local version commit"
         Write-Host "PASS: package-only mode keeps its version commit local"
     }
-    Write-Host "All 6 publish regression tests passed."
+    Write-Host "All 7 publish regression tests passed."
 }
 finally {
     foreach ($name in $savedEnvironment.Keys) {
