@@ -53,6 +53,8 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
+      - name: Build lab before the UI server readiness timeout starts
+        run: cargo build --locked -p awegit --example awegit-lab
       - name: install Playwright Chromium
         run: pnpm exec playwright install chromium
         env:

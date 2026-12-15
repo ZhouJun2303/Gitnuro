@@ -1920,13 +1920,19 @@ mod launch_tests {
 
     use super::{bundled_launch, launch_beside};
 
+    fn shim_path(root: &Path) -> PathBuf {
+        root.join("cmd")
+            .join("git")
+            .with_extension(std::env::consts::EXE_EXTENSION)
+    }
+
     fn bundle(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("awegit-git-launch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("cmd")).unwrap();
         std::fs::create_dir_all(root.join("usr").join("bin")).unwrap();
-        std::fs::write(root.join("cmd").join("git.exe"), b"shim").unwrap();
+        std::fs::write(shim_path(&root), b"shim").unwrap();
         root
     }
 
@@ -1988,7 +1994,7 @@ mod launch_tests {
     fn falls_back_to_the_shim_by_absolute_path() {
         let root = bundle("shim");
         let launch = bundled_launch(&root.join("cmd")).expect("shim");
-        assert_eq!(Path::new(&launch.program), root.join("cmd").join("git.exe"));
+        assert_eq!(Path::new(&launch.program), shim_path(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 
