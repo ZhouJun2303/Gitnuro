@@ -113,28 +113,28 @@
 
 :root[data-theme="dark"],
 .theme-preview.code {
-  --sidebar: #191919;
-  --canvas: #202020;
-  --chrome: #262626;
-  --accent: #dedede;
+  --sidebar: #202026;
+  --canvas: #25252b;
+  --chrome: #29292f;
+  --accent: #c3afd9;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --elevated: #292929;
-  --panel-head: #2d2d2d;
-  --text: #ededed;
-  --text-secondary: #c8c8c8;
-  --commit-meta-color: var(--text-secondary);
-  --placeholder: #b8b8b8;
-  --line: #494949;
-  --separator: #666;
-  --hover: rgba(255, 255, 255, 0.075);
-  --pressed: rgba(255, 255, 255, 0.13);
-  --on-accent: #181818;
-  --selection: #414141;
-  --field: rgba(255, 255, 255, 0.07);
-  --control-edge: #888;
+  --elevated: #2c2c33;
+  --panel-head: #303037;
+  --text: #e0dfe5;
+  --text-secondary: #b4b3bf;
+  --commit-meta-color: #bcbac6;
+  --placeholder: #a6a5b2;
+  --line: #404049;
+  --separator: #54535e;
+  --hover: rgba(210, 198, 237, 0.075);
+  --pressed: rgba(210, 198, 237, 0.13);
+  --on-accent: #282131;
+  --selection: #413a4f;
+  --field: rgba(208, 203, 226, 0.055);
+  --control-edge: #666570;
   --highlight: rgba(255, 255, 255, 0.035);
   --font: var(--font-user,) "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-display: var(--font);
@@ -146,36 +146,42 @@
   --identity-radius: 5px;
   --welcome-radius: 6px;
   --shadow-control: inset 0 1px 0 var(--highlight);
-  --added: #91d6a4;
-  --deleted: #ffa7a3;
-  --modified: #eac47f;
+  --added: #8ecfaf;
+  --deleted: #ee9f9e;
+  --modified: #e0b779;
   --on-added: var(--on-accent);
   --on-deleted: var(--on-accent);
   --on-modified: var(--on-accent);
-  --diff-add: #20372c;
-  --diff-del: #3c272a;
-  --ref-local: var(--text);
+  --diff-add: #233a33;
+  --diff-del: #402c34;
+  --ref-local: var(--accent);
   --ref-local-bg: color-mix(in srgb, var(--ref-local) 10%, transparent);
-  --ref-remote: var(--accent);
+  --ref-remote: #a4c7ce;
   --ref-remote-bg: color-mix(in srgb, var(--ref-remote) 14%, transparent);
-  --ref-tag: var(--text);
-  --ref-stash: var(--accent);
+  --ref-tag: #9cd1b6;
+  --ref-stash: #e1bb8d;
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.12), 0 12px 28px rgba(0, 0, 0, 0.2);
   --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.4);
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-  --guide-line: #666;
-  --tok-word: #d9c2ef;
-  --tok-string: #a9dbbb;
-  --tok-number: #edc699;
+  --guide-line: #53515d;
+  --tok-word: #ceb4e8;
+  --tok-string: #a9d4b7;
+  --tok-number: #e6bc95;
   --tok-comment: var(--text-secondary);
   --detail-accent: var(--accent);
   --mark-amber: var(--modified);
   --mark-amber-text: var(--on-modified);
-  --image-checker-a: #2a2a2e;
-  --image-checker-b: #1b1b1e;
-  --scrollbar-thumb: rgba(255, 255, 255, 0.39);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.62);
+  --image-checker-a: #303038;
+  --image-checker-b: #232328;
+  --scrollbar-thumb: rgba(202, 198, 218, 0.33);
+  --scrollbar-thumb-hover: rgba(202, 198, 218, 0.54);
+  --icon-folder: #d4ad73;
+  --icon-code: #b8a6de;
+  --icon-text: #9bbbc5;
+  --icon-json: #d8b579;
+  --icon-markup: #dc9c84;
+  --icon-image: #8ac5ae;
 }
 
 html,
@@ -245,41 +251,42 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* The classic preview keeps these colors even when another theme is active. */
 :root[data-theme="light"],
 .theme-preview.classic {
-  --sidebar: #f6f6f6;
-  --canvas: #fff;
-  --chrome: #fff;
-  --accent: #000;
+  --sidebar: #f1f0f2;
+  --canvas: #fbfaf9;
+  --chrome: #f7f6f7;
+  --accent: #705688;
 }
 
 :root[data-theme="light"] {
-  --panel-head: #f0f0f0;
-  --text: #000;
-  --text-secondary: #333;
-  --commit-meta-color: var(--text-secondary);
-  --placeholder: #505050;
-  --line: #c6c6c6;
-  --separator: #aaa;
-  --hover: rgba(0, 0, 0, 0.065);
-  --pressed: rgba(0, 0, 0, 0.13);
-  --selection: #dedede;
-  --field: rgba(0, 0, 0, 0.06);
-  --control-edge: #808080;
-  --guide-line: #aaa;
-  --scrollbar-thumb: rgba(0, 0, 0, 0.42);
-  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.65);
-  --added: #005426;
-  --deleted: #980e21;
-  --modified: #694200;
-  --diff-add: #e6f6ea;
-  --diff-del: #ffebeb;
+  --elevated: #fdfcfb;
+  --panel-head: #f4f3f5;
+  --text: #302f36;
+  --text-secondary: #605d69;
+  --commit-meta-color: #4b4953;
+  --placeholder: #6b6875;
+  --line: #e1dfe4;
+  --separator: #ceccd4;
+  --hover: rgba(96, 73, 125, 0.06);
+  --pressed: rgba(96, 73, 125, 0.12);
+  --selection: #e8e2ef;
+  --field: rgba(81, 66, 100, 0.045);
+  --control-edge: #b4b1bc;
+  --guide-line: #ccc9d1;
+  --scrollbar-thumb: rgba(72, 65, 85, 0.31);
+  --scrollbar-thumb-hover: rgba(72, 65, 85, 0.5);
+  --added: #21694c;
+  --deleted: #a53b49;
+  --modified: #895716;
+  --diff-add: #e7f3eb;
+  --diff-del: #faebed;
   --ref-local: var(--accent);
-  --ref-remote: var(--text-secondary);
-  --ref-tag: var(--text);
-  --ref-stash: var(--text-secondary);
-  --tok-word: #431d66;
-  --tok-string: #00482b;
-  --tok-number: #632e00;
-  --mark-amber: #ffda80;
+  --ref-remote: #35636d;
+  --ref-tag: #266548;
+  --ref-stash: #805326;
+  --tok-word: #6f4389;
+  --tok-string: #226343;
+  --tok-number: #8a4b26;
+  --mark-amber: #f6d89a;
   --mark-amber-text: var(--text);
   --radius: 8px;
   --radius-lg: 12px;
@@ -288,33 +295,54 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   --identity-radius: 8px;
   --welcome-radius: 12px;
   --shadow-control: none;
-  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.1);
-  --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.16);
-  --shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
-}
-
-:root[data-theme="light"] :is(.sidebar .side.nav.selected, .pref-nav-item.on) {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-:root[data-theme="light"] .side.nav.selected .count {
-  background: var(--on-accent);
-  color: var(--accent);
+  --shadow-sm: 0 5px 16px rgba(37, 31, 48, 0.09);
+  --shadow-menu: 0 14px 36px rgba(37, 31, 48, 0.14);
+  --shadow: 0 20px 60px rgba(37, 31, 48, 0.16);
+  --icon-folder: #ac7c39;
+  --icon-code: #7a5b9a;
+  --icon-text: #597689;
+  --icon-json: #986822;
+  --icon-markup: #b26145;
+  --icon-image: #398066;
 }
 
 :root:is([data-theme="light"], [data-theme="dark"]) {
   --remote-commit-opacity: 0.84;
-  --icon-folder: var(--text);
-  --icon-code: var(--text);
-  --icon-text: var(--text-secondary);
-  --icon-json: var(--text-secondary);
-  --icon-markup: var(--text-secondary);
-  --icon-image: var(--text-secondary);
+  --remote-meta-opacity: 0.94;
   --icon-added: var(--added);
   --icon-deleted: var(--deleted);
   --icon-type: var(--text-secondary);
 }
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.sidebar .side.selected, .pref-nav-item.on, .changes-column .file.selected) {
+  background: var(--selection);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.side.nav.selected .side-glyph, .pref-nav-item.on svg, .side-glyph.check) {
+  color: var(--accent);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .side.nav.selected .count {
+  background: var(--elevated);
+  color: var(--accent);
+}
+
+/* Keep the active branch tool separate from the selected navigation row. */
+:root:is([data-theme="light"], [data-theme="dark"]) .side-tools { height: 36px; }
+
+:root:is([data-theme="light"], [data-theme="dark"]) .tab.active::after {
+  max-width: 72px;
+  border-radius: 2px;
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .side-glyph.folder { color: var(--icon-folder); }
+:root:is([data-theme="light"], [data-theme="dark"]) :is(span.avatar, .submodule-commit-avatar) {
+  color: var(--text);
+  font-weight: 600;
+}
+:root:is([data-theme="light"], [data-theme="dark"]) .commit-author span.avatar:empty { visibility: hidden; }
 
 :root:is([data-theme="light"], [data-theme="dark"]) :is(.side-filter, .search, .summary-input, textarea, .dialog input, .dialog select) {
   --line: var(--control-edge);
@@ -331,19 +359,14 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   box-shadow: none;
 }
 
-:root[data-theme="light"] :is(.commit:not(.danger), .conflict-agent-btn):not(:disabled):hover {
-  background: var(--text-secondary);
-}
-
 :root:is([data-theme="light"], [data-theme="dark"]) .commit:not(.danger):disabled {
-  background: var(--selection);
+  background: var(--field);
   color: var(--placeholder);
   border-color: var(--line);
   opacity: 1;
 }
 
-/* Classic white already uses black text and stronger control edges. */
-:root[data-senior-mode="true"]:not([data-theme="light"]) {
+:root[data-senior-mode="true"] {
   --text: #151515;
   --text-secondary: #454545;
   --commit-meta-color: #3f3f3f;
@@ -373,14 +396,8 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 :root[data-theme="dark"] .tab.active { background: var(--canvas); }
 :root[data-theme="dark"] .tab.active::after { top: 0; bottom: auto; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 0; }
 :root[data-theme="dark"] .vertical-tabs .tab.active::after { top: 4px; bottom: 4px; right: auto; height: auto; width: 1px; }
-:root[data-theme="dark"] :is(.sidebar .side.selected, .pref-nav-item.on, .changes-column .file.selected) {
-  color: var(--text);
-  background: var(--selection);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-:root[data-theme="dark"] .side.nav.selected .count { color: var(--text); background: var(--sidebar); }
-:root[data-theme="dark"] .split-code.add .intra { background: #345a43; }
-:root[data-theme="dark"] .split-code.del .intra { background: #69383e; }
+:root[data-theme="dark"] .split-code.add .intra { background: #35594a; }
+:root[data-theme="dark"] .split-code.del .intra { background: #653b46; }
 :root[data-theme="dark"] .commit { box-shadow: none; }
 :root[data-theme="dark"] .welcome-btn:hover { transform: none; box-shadow: none; }
 :root[data-theme="dark"] :is(.repo-row.current, .command-item.current),

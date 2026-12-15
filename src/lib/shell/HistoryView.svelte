@@ -21,9 +21,9 @@
   // Recolor the visible graph without changing lane assignments.
   const palettes = {
     apple: defaultLaneColors,
-    light: ["#000", "#915400", "#a6263a", "#63439a", "#276138", "#08606e", "#953985",
-            "#535353", "#ad1554", "#006855", "#493fa1", "#666300", "#a33823"],
-    dark: ["#d6d6d6", "#deb270", "#ee948e", "#c1a2dd", "#8dca9b", "#82c6d3", "#de9dc9",
+    light: ["#82669c", "#b37639", "#ba5767", "#5578af", "#488259", "#347e89", "#a25889",
+            "#696776", "#af527a", "#38866f", "#7365ad", "#8a7d31", "#b16449"],
+    dark: ["#bba1d8", "#deb270", "#ee948e", "#92afe2", "#8dca9b", "#82c6d3", "#de9dc9",
            "#aaa", "#e391aa", "#79c3b4", "#a5aeeb", "#c7c47d", "#e69b82"],
   };
   const laneColors = $derived(palettes[shell.appliedTheme]);

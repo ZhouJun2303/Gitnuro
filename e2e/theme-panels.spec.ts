@@ -171,7 +171,7 @@ for (const theme of themes) {
           await expect(page.locator(".conflict-preview")).toHaveCount(0);
           if (theme.name !== "apple") {
             const resolve = page.locator(".conflict-agent-btn");
-            await expect(resolve).toHaveCSS("background-color", theme.name === "light" ? "rgb(0, 0, 0)" : "rgb(222, 222, 222)");
+            await expect(resolve).toHaveCSS("background-color", theme.name === "light" ? "rgb(112, 86, 136)" : "rgb(195, 175, 217)");
             await expect(resolve).toHaveCSS("background-image", "none");
           }
         }
@@ -250,14 +250,14 @@ async function weight(node: ReturnType<Page["locator"]>) {
 
 const commitMetaColor: Record<ThemeName, string> = {
   apple: "rgb(95, 88, 97)",
-  light: "rgb(51, 51, 51)",
-  dark: "rgb(200, 200, 200)",
+  light: "rgb(75, 73, 83)",
+  dark: "rgb(188, 186, 198)",
 };
 
 const commitShaColor: Record<ThemeName, number[]> = {
   apple: [89, 83, 90],
-  light: [43, 43, 43],
-  dark: [203, 203, 203],
+  light: [81, 75, 91],
+  dark: [189, 184, 201],
 };
 
 async function expectCommitMetaColor(page: Page, theme: ThemeName) {

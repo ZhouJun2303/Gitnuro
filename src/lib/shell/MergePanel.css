@@ -407,20 +407,20 @@
 }
 
 :root[data-theme="light"] .merge-top {
-  --merge-unpicked: #ffe1e1;
-  --merge-incoming: #f3f3f3;
-  --merge-current: #e2e2e2;
+  --merge-unpicked: #f9e7e9;
+  --merge-incoming: #efeaf5;
+  --merge-current: #e3f0ed;
   --merge-auto-add: var(--diff-add);
   --merge-auto-remove: var(--diff-del);
 }
 
 :root[data-theme="dark"] .merge-top {
-  --merge-unpicked: #522d31;
-  --merge-incoming: #393444;
-  --merge-current: #253c3f;
+  --merge-unpicked: #482f39;
+  --merge-incoming: #393346;
+  --merge-current: #293d3e;
   --merge-auto-add: var(--diff-add);
   --merge-auto-remove: var(--diff-del);
-  --merge-alignment: #303030;
+  --merge-alignment: var(--panel-head);
 }
 
 .merge-column,

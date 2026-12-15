@@ -317,9 +317,13 @@
 
 .commit-row.remote-only .subject,
   .commit-row.remote-only .badges,
-  .commit-row.remote-only .lane-names,
-  .commit-row.remote-only .commit-side {
+  .commit-row.remote-only .lane-names {
     opacity: var(--remote-commit-opacity, 0.55);
+    transition: opacity 120ms ease;
+  }
+
+.commit-row.remote-only .commit-side {
+    opacity: var(--remote-meta-opacity, 0.55);
     transition: opacity 120ms ease;
   }
 

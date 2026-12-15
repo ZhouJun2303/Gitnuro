@@ -999,8 +999,8 @@ export function resetCommitView(shell: ShellState) {
 
 const avatarColors = {
   apple: ["#5b8def", "#e07a3d", "#3aa76d", "#c45b8a", "#7a6ad8", "#c9a227", "#d16464"],
-  light: ["#111", "#555", "#333", "#222", "#444", "#000", "#4c4c4c"],
-  dark: ["#484848", "#606060", "#555", "#505050", "#585858", "#444", "#5c5c5c"],
+  light: ["#e5dcf0", "#f1dfce", "#d4e9de", "#efd9df", "#d8e1ee", "#efe4c5", "#d4e6e8"],
+  dark: ["#554665", "#604735", "#36564d", "#644451", "#404f69", "#575035", "#35535b"],
 };
 
 export function avatarColor(shell: ShellState, name: string) {

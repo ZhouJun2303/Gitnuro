@@ -40,11 +40,16 @@ async function previewPalette(button: Locator) {
   };
 }
 
-async function expectPalette(page: Page, palette: Awaited<ReturnType<typeof previewPalette>>) {
+async function expectPalette(page: Page, palette: Awaited<ReturnType<typeof previewPalette>>, text: string, selection: string) {
   await expect(page.locator(".shell")).toHaveCSS("background-color", palette.canvas);
+  await expect(page.locator(".shell")).toHaveCSS("color", text);
   await expect(page.locator(".chrome")).toHaveCSS("background-color", palette.chrome);
   await expect(page.locator(".sidebar")).toHaveCSS("background-color", palette.sidebar);
   await expect(page.locator("[data-dialog-primary]")).toHaveCSS("background-color", palette.accent);
+  for (const selector of [".side.nav.selected", ".pref-nav-item.on"]) {
+    await expect(page.locator(selector)).toHaveCSS("background-color", selection);
+    await expect(page.locator(selector)).toHaveCSS("color", text);
+  }
 }
 
 test("three independent themes default to Apple and the selection survives reload", async ({ page }) => {
@@ -59,11 +64,10 @@ test("three independent themes default to Apple and the selection survives reloa
   const graphite = await previewPalette(code);
   await code.click();
   await expect(code).toHaveAttribute("aria-pressed", "true");
-  await expectPalette(page, graphite);
-  await expect(page.locator(".shell")).toHaveCSS("color", "rgb(237, 237, 237)");
+  await expectPalette(page, graphite, "rgb(224, 223, 229)", "rgb(65, 58, 79)");
   const dark = await appearance(page);
   expect(Math.max(...dark.surface)).toBeLessThan(60);
-  expect(Math.max(...dark.surface) - Math.min(...dark.surface)).toBeLessThanOrEqual(2);
+  expect(Math.max(...dark.surface) - Math.min(...dark.surface)).toBeLessThanOrEqual(8);
 
   const classic = await previewPalette(white);
 
@@ -82,14 +86,9 @@ test("three independent themes default to Apple and the selection survives reloa
   await white.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(white).toHaveAttribute("aria-pressed", "true");
-  await expectPalette(page, classic);
-  expect(classic.canvas).toBe("rgb(255, 255, 255)");
-  expect(classic.accent).toBe("rgb(0, 0, 0)");
-  await expect(page.locator(".shell")).toHaveCSS("color", classic.accent);
-  for (const selector of [".side.nav.selected", ".pref-nav-item.on", "[data-dialog-primary]"]) {
-    await expect(page.locator(selector)).toHaveCSS("background-color", classic.accent);
-    await expect(page.locator(selector)).toHaveCSS("color", classic.canvas);
-  }
+  await expectPalette(page, classic, "rgb(48, 47, 54)", "rgb(232, 226, 239)");
+  expect(classic.canvas).toBe("rgb(251, 250, 249)");
+  expect(classic.accent).toBe("rgb(112, 86, 136)");
   expect(await page.locator(".dialog").evaluate((node) => getComputedStyle(node).backdropFilter)).toBe("none");
   expect(await page.locator(".shell").evaluate((node) => getComputedStyle(node).backgroundImage)).toBe("none");
   await apple.click();
@@ -109,6 +108,9 @@ for (const theme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openLabScene(page, "history-remote", ".history .commit-row.remote-only", { theme, locale: "zh" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const nav = await page.locator(".sidebar .side.nav.selected").boundingBox();
+    const tool = await page.locator(".sidebar .side-tool.on").boundingBox();
+    expect(tool!.y).toBeGreaterThan(nav!.y + nav!.height);
     for (const selected of [false, true]) {
       const row = page.locator(".history .commit-row.remote-only" + (selected ? ".selected" : ":not(.selected)")).first();
       const contrast = await row.evaluate((node, selected) => {
