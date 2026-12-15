@@ -823,9 +823,8 @@ export function ask(
     extras: Pick<ConfirmAsk, "subject" | "detail" | "danger" | "focusConfirm" | "confirmLabel" | "revert" | "selectedFiles"> = {},
   ) {
     const listed = [...new Set(files.filter((file) => file.length > 0))];
-    const selected = extras.selectedFiles
-      ? listed.filter((file) => extras.selectedFiles?.includes(file))
-      : listed;
+    const requested = extras.selectedFiles && new Set(extras.selectedFiles);
+    const selected = requested ? listed.filter((file) => requested.has(file)) : listed;
     shell.confirmAsk = { title, body, files: listed, ...extras, selectedFiles: selected, run };
   }
 

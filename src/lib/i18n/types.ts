@@ -710,6 +710,7 @@ export type Messages = {
     deleteWorkspaceBody: string;
     restoreFileBody: string;
     discardBody: string;
+    discardStagedBody: string;
     discardFilesBody: string;
     discardSubmoduleBody: string;
     fileCount: string;

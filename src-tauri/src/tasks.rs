@@ -586,8 +586,9 @@ pub fn execute(command: &str, args: &Value) -> Result<Value, String> {
                 report
             })
         }
-        "stage_all" | "unstage_all" if args.get("__selection").is_some() => value(super::mutate(path()?, awegit_git::Mutation::StagePaths {
-            files: arg(args, "__selection")?, unstage: command == "unstage_all",
+        "stage_all" if args.get("__selection").is_some() => value(super::stage_all_selection(path()?, Some(arg(args, "__selection")?))),
+        "unstage_all" if args.get("__selection").is_some() => value(super::mutate(path()?, awegit_git::Mutation::StagePaths {
+            files: arg(args, "__selection")?, unstage: true,
         }, None)),
         "stage_all" => value(super::stage_all(path()?)),
         "unstage_all" => value(super::unstage_all(path()?)),
@@ -1006,6 +1007,26 @@ mod tests {
             }
         }
         assert_eq!(repo.git(&["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(main.trim()));
+    }
+
+    #[test]
+    fn queued_stage_all_peels_external_fakeignored_files_and_keeps_selection() {
+        let repo = Repo::new();
+        let old = super::super::use_fakeignore();
+        super::super::remember_fakeignore(true);
+        std::fs::write(repo.0.join(".fakeignore"), "hidden-*\n").unwrap();
+        for index in 0..65 {
+            std::fs::write(repo.0.join(format!("hidden-{index}")), "hidden\n").unwrap();
+        }
+        repo.git(&["add", "."]);
+        for name in ["visible", "later"] { std::fs::write(repo.0.join(name), "ok").unwrap(); }
+        let args = json!({ "path": repo.0, "__selection": ["visible"] });
+        let id = enqueue("stage_all", &args).unwrap();
+        let result = run(&id, || execute("stage_all", &args), |value| outcome("stage_all", &args, value));
+        super::super::remember_fakeignore(old);
+        result.unwrap();
+        assert_eq!(repo.git(&["ls-files"]).lines().collect::<Vec<_>>(), [".fakeignore", "visible"]);
+        assert_eq!(std::fs::read_to_string(repo.0.join("hidden-0")).unwrap(), "hidden\n");
     }
 
     #[test]

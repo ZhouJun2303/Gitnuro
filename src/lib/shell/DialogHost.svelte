@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilePickerList from "./FilePickerList.svelte";
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ConflictAgentDialog from "./ConflictAgentDialog.svelte";
   import AiMergeBranchField from "./AiMergeBranchField.svelte";
@@ -176,6 +177,8 @@
       if (shell.dialogLoadGen === gen) shell.dialogLoading = null;
     }
   }
+
+  const stashSelection = $derived(new Set(shell.stashSelectedFiles));
 
   function toggleStashFile(file: string, checked: boolean) {
     const selected = new Set(shell.stashSelectedFiles);
@@ -734,17 +737,15 @@
           {#if shell.stashFiles.length > 0}
             <div class="path-picker" data-dialog-files>
               <div class="path-picker-count">{shell.tr("dialog.fileCount", { count: String(shell.stashFiles.length) })}</div>
-              <ol class="path-picker-list">
-                {#each shell.stashFiles as file (file)}
+              <FilePickerList class="path-picker-list" files={shell.stashFiles}>
+                {#snippet children(file)}
                   {@const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))}
-                  <li title={file}>
-                    <label class="path-picker-item">
-                      <input type="checkbox" checked={shell.stashSelectedFiles.includes(file)} aria-label={file} onchange={(event) => toggleStashFile(file, event.currentTarget.checked)} />
-                      <span class="path-picker-path"><span class="path-picker-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="path-picker-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
-                    </label>
-                  </li>
-                {/each}
-              </ol>
+                  <label class="path-picker-item">
+                    <input type="checkbox" checked={stashSelection.has(file)} aria-label={file} onchange={(event) => toggleStashFile(file, event.currentTarget.checked)} />
+                    <span class="path-picker-path"><span class="path-picker-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="path-picker-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
+                  </label>
+                {/snippet}
+              </FilePickerList>
             </div>
           {/if}
           <label>{shell.tr("dialog.message")}<input bind:value={shell.draft} /></label>

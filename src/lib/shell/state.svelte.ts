@@ -1387,10 +1387,10 @@ export class ShellState {
 
 
   /** All paths shown in the stash dialog. */
-  stashFiles = $state<string[]>([]);
+  stashFiles = $state.raw<string[]>([]);
 
   /** Paths currently selected in the stash dialog. */
-  stashSelectedFiles = $state<string[]>([]);
+  stashSelectedFiles = $state.raw<string[]>([]);
 
 
   flowKind = $state("feature");
@@ -1476,7 +1476,8 @@ export class ShellState {
   menuOpener: HTMLElement | null = null;
 
 
-  confirmAsk = $state<ConfirmAsk | null>(null);
+  // File arrays are immutable snapshots. Editable revert options own their reactive state.
+  confirmAsk = $state.raw<ConfirmAsk | null>(null);
 
 
   imageMode = $state<"side" | "swipe" | "onion" | "pixel">("side");
@@ -1985,6 +1986,7 @@ export class ShellState {
   stagedSizes = $state.raw<{ repo: string; key: string; bytes: Record<string, number> } | null>(null);
   stagedSizeFailed = $state(false);
   private stagedSizeGen = 0;
+  private stagedSizeRead: Promise<void> | null = null;
 
   /** Staged content that the next commit will contain. Missing paths count as zero. */
   stagedSizeKey = $derived(
@@ -2201,7 +2203,7 @@ export class ShellState {
       addRemote: "chrome.remotes", removeRemote: "menu.remove", setRemoteUrl: "chrome.remotes",
       stash: "chrome.stash", stashPaths: "chrome.stash", stashRename: "menu.renameStash", stashPatch: "menu.stashPatch",
       stageHunk: "menu.stageHunk", stageLine: "menu.stageLine", stageLines: "menu.stageLines", stagePaths: "menu.stage",
-      discardHunk: "menu.discardHunk", discardLine: "menu.discardLine", discardLines: "menu.discardLines", discard: "chrome.discardSelected", discardPaths: "chrome.discardSelected", discardUnstaged: "chrome.discardSelected",
+      discardHunk: "menu.discardHunk", discardLine: "menu.discardLine", discardLines: "menu.discardLines", discard: "chrome.discardSelected", discardPaths: "chrome.discardSelected", discardStaged: "chrome.discardSelected", discardUnstaged: "chrome.discardSelected",
       delete: "chrome.deleteSelected", deletePaths: "chrome.deleteSelected", restoreFile: "menu.restoreFile", reword: "dialog.rewordAction", bisect: "chrome.bisect",
       appendIgnore: "dialog.gitignore", writeGitignore: "dialog.gitignore", writeMailmap: "chrome.mailmap", applyPatch: "flow.applyPatch",
       abort: "chrome.abort", continue: "chrome.continueAction", skip: "chrome.skip", resolve: "flow.resolveFile", resolvePaths: "flow.resolvePaths",
@@ -4009,6 +4011,17 @@ export class ShellState {
 
   /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
   async loadStagedSizes(gen: number, repo: string, files: string[], key: string) {
+    // A refresh may arrive while Git is still reading the previous index.
+    // Only the latest settled selection may start another read.
+    if (this.stagedSizeRead) await this.stagedSizeRead;
+    if (gen !== this.stagedSizeGen) return;
+    const read = this.readStagedSizes(gen, repo, files, key);
+    this.stagedSizeRead = read;
+    try { await read; }
+    finally { if (this.stagedSizeRead === read) this.stagedSizeRead = null; }
+  }
+
+  private async readStagedSizes(gen: number, repo: string, files: string[], key: string) {
     try {
       const rows = await invoke<StagedFileSize[]>("staged_sizes", { path: repo, files });
       if (gen !== this.stagedSizeGen) return;
@@ -4399,11 +4412,12 @@ export class ShellState {
       case "revert":
         return { title: this.tr("dialog.revert"), command: this.gitLine(["revert", request.noCommit ? "--no-commit" : "", text("rev")]) };
       case "discard":
-        return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--worktree", "--source=HEAD", "--recurse-submodules", "--", text("file")]) };
+        return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--staged", "--worktree", "--source=HEAD", "--no-recurse-submodules", "--", text("file")]) };
       case "discardPaths":
+      case "discardStaged":
       case "discardUnstaged": {
         const files = Array.isArray(request.files) ? request.files.map((file) => String(file)) : [];
-        const source = action === "discardPaths" ? ["--source=HEAD", "--recurse-submodules"] : [];
+        const source = action === "discardUnstaged" ? [] : ["--staged", "--source=HEAD", "--no-recurse-submodules"];
         return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--worktree", ...source, "--", ...files.slice(0, 8)]) };
       }
       case "resolvePaths": {

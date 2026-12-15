@@ -417,9 +417,16 @@ fn staged_sizes(path: Option<String>, files: Vec<String>) -> Result<Vec<awegit_g
 
 #[tauri::command]
 fn stage_all(path: Option<String>) -> Result<awegit_git::StatusSnapshot, String> {
+    stage_all_selection(path, None)
+}
+
+fn stage_all_selection(path: Option<String>, files: Option<Vec<String>>) -> Result<awegit_git::StatusSnapshot, String> {
     let peel = use_fakeignore();
     write_then_status(path, |repo| {
-        awegit_git::stage_all(repo)?;
+        match files {
+            Some(files) => awegit_git::stage_paths(repo, &files)?,
+            None => awegit_git::stage_all(repo)?,
+        }
         if peel {
             awegit_git::unstage_fakeignored(repo)?;
         }
@@ -1065,7 +1072,7 @@ fn action_label(request: &awegit_git::Mutation) -> &'static str {
         awegit_git::Mutation::PushRef { .. } => "pushRef",
         awegit_git::Mutation::PushRefs { .. } => "pushRefs",
         awegit_git::Mutation::PullRef { .. } => "pullRef",
-        awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } => "discard",
+        awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } | awegit_git::Mutation::DiscardStaged { .. } => "discard",
         awegit_git::Mutation::DiscardUnstaged { .. } => "discardUnstaged",
         awegit_git::Mutation::Delete { .. } => "delete",
         awegit_git::Mutation::DeletePaths { .. } => "deletePaths",
@@ -1162,7 +1169,7 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
         Mutation::DiscardHunk { file, index, .. } => join([scrub(file), format!("hunk={index}")]),
         Mutation::DiscardLine { file, .. } | Mutation::Discard { file } | Mutation::Delete { file } => scrub(file),
         Mutation::DiscardLines { file, lines } => join([scrub(file), format!("lines={}", lines.len())]),
-        Mutation::DiscardPaths { files } | Mutation::DiscardUnstaged { files } => format!("files={}", files.len()),
+        Mutation::DiscardPaths { files } | Mutation::DiscardStaged { files } | Mutation::DiscardUnstaged { files } => format!("files={}", files.len()),
         Mutation::DeletePaths { files } => format!("files={}", files.len()),
         Mutation::Resolve { file, side, text } => join([scrub(file), scrub(side), format!("bytes={}", text.len())]),
         Mutation::ResolvePaths { files, side } => join([format!("files={}", files.len()), scrub(side)]),

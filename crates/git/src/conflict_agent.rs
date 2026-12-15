@@ -55,7 +55,10 @@ pub fn conflict_agent_plan(
     } else {
         let listed = crate::cli::run(repo, &["ls-files", "-u", "--stage", "-z"])?;
         let stages = parse_stage_modes(&listed.stdout)?;
-        let binary = unmerged_binary(binary_paths(repo)?, &records);
+        let binary = match quick_binary_paths(repo, &records, &stages)? {
+            Some(paths) => paths,
+            None => unmerged_binary(binary_paths(repo)?, &records),
+        };
         let renames = rename_pairs(repo);
         (stages, binary, renames)
     };
@@ -164,6 +167,7 @@ struct UnmergedRecord {
 
 struct StageMode {
     path: String,
+    oid: String,
     stage: u8,
     mode: u32,
 }
@@ -234,7 +238,7 @@ fn parse_stage_modes(bytes: &[u8]) -> Result<Vec<StageMode>, Error> {
         let mut fields = record[..tab]
             .split(|byte| *byte == b' ')
             .filter(|field| !field.is_empty());
-        let (Some(mode), Some(_oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
+        let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -251,10 +255,58 @@ fn parse_stage_modes(bytes: &[u8]) -> Result<Vec<StageMode>, Error> {
             continue;
         };
         if (1..=3).contains(&stage) {
-            stages.push(StageMode { path, stage, mode });
+            stages.push(StageMode { path, stage, mode, oid: String::from_utf8_lossy(oid).into_owned() });
         }
     }
     Ok(stages)
+}
+
+/// Avoid computing thousands of textual diffs just to detect binary content.
+/// Delegate to Git for custom drivers, filters, large or unavailable objects.
+fn quick_binary_paths(repo: &Path, records: &[UnmergedRecord], stages: &[StageMode]) -> Result<Option<HashSet<String>>, Error> {
+    if records.len() < 64 { return Ok(None); }
+    let Ok(opened) = crate::open_repo(repo) else { return Ok(None) };
+    let mut input = Vec::new();
+    for row in records {
+        input.extend_from_slice(row.path.as_bytes());
+        input.push(0);
+    }
+    let output = crate::cli::run_stdin(repo, &["check-attr", "-z", "--stdin", "diff", "filter", "working-tree-encoding"], &input)?;
+    let mut fields = output.stdout.split(|byte| *byte == 0);
+    let mut binary = HashSet::new();
+    let mut text = HashSet::new();
+    for row in records {
+        for attr in ["diff", "filter", "working-tree-encoding"] {
+            if fields.next() != Some(row.path.as_bytes()) || fields.next() != Some(attr.as_bytes()) {
+                return Ok(None);
+            }
+            match (attr, fields.next()) {
+                (_, Some(b"unspecified")) => {}
+                ("diff", Some(b"unset")) => { binary.insert(row.path.clone()); }
+                ("diff", Some(b"set")) => { text.insert(row.path.as_str()); }
+                _ => return Ok(None),
+            }
+        }
+    }
+    let mut known = HashMap::new();
+    for entry in stages {
+        if entry.stage == 1 || blob_kind(entry.mode) != BlobKind::File
+            || text.contains(entry.path.as_str()) || binary.contains(&entry.path) { continue; }
+        if !known.contains_key(&entry.oid) {
+            crate::cli::check_cancelled()?;
+            let Some(bytes) = crate::change::small_blob(&opened, &entry.oid) else { return Ok(None) };
+            known.insert(&entry.oid, bytes[..bytes.len().min(8000)].contains(&0));
+        }
+        if known[&entry.oid] { binary.insert(entry.path.clone()); }
+    }
+    for row in records {
+        if text.contains(row.path.as_str()) || binary.contains(&row.path) { continue; }
+        crate::cli::check_cancelled()?;
+        let path = repo.join(&row.path);
+        if path.is_symlink() { continue; }
+        if crate::change::file_has_nul(repo, &row.path) { binary.insert(row.path.clone()); }
+    }
+    Ok(Some(binary))
 }
 
 /// Paths whose numstat added-column is `-`.
@@ -899,6 +951,7 @@ mod tests {
 
     fn stage(path: &str, stage: u8, mode: u32) -> StageMode {
         StageMode {
+            oid: String::new(),
             path: path.into(),
             stage,
             mode,

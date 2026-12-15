@@ -814,6 +814,7 @@ export const zh: Messages = {
     deleteWorkspaceBody: "工作区里的仓库标签会关闭，磁盘上的仓库会保留。",
     restoreFileBody: "工作区里的未提交修改会被这个版本覆盖。",
     discardBody: "这些修改无法恢复。",
+    discardStagedBody: "丢弃所选暂存修改？新增文件将被删除，重命名会恢复原名。暂存后又改动或重新创建的文件只撤销暂存，保留磁盘内容。",
     discardFilesBody: "丢弃以下文件的修改？",
     discardSubmoduleBody: "丢弃以下文件的修改？所选子模块内已跟踪文件的本地修改也会被覆盖；未跟踪文件会保留。",
     fileCount: "共 {count} 个文件",

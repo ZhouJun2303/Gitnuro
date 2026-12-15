@@ -24,6 +24,8 @@ fn staged_sizes_report_index_blobs_and_skip_staged_deletions() {
     fs::remove_file(repo.path.join("gone.txt")).unwrap();
     let paths = vec!["keep.txt".to_string(), "new.bin".to_string(), "gone.txt".to_string()];
     stage_paths(&repo.path, &paths).unwrap();
+    fs::write(repo.path.join("outside.bin"), b"x").unwrap();
+    repo.git(&["add", "outside.bin"]);
 
     let sizes = staged_sizes(&repo.path, &paths).unwrap();
     let size = |path: &str| sizes.iter().find(|entry| entry.path == path).map(|entry| entry.bytes);
@@ -41,7 +43,7 @@ fn staged_sizes_cover_selections_past_the_command_line_batch() {
     repo.git(&["config", "user.name", "Test"]);
     repo.git(&["config", "user.email", "test@example.com"]);
     let mut paths = Vec::new();
-    for index in 0..50 {
+    for index in 0..220 {
         let name = format!("asset-{index:02}.bin");
         fs::write(repo.path.join(&name), vec![b'x'; index + 1]).unwrap();
         paths.push(name);

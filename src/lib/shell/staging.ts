@@ -96,7 +96,13 @@ export async function enqueueStage(shell: ShellState, command: string, extra: Re
   const rows = unstage ? (shell.stagedFiles ?? shell.snapshot?.staged ?? []) : (shell.unstagedFiles ?? shell.snapshot?.unstaged ?? []);
   const selected = request?.files ?? (Array.isArray(extra.files) ? extra.files as string[] : null);
   const file = typeof extra.file === "string" ? extra.file : "";
-  const files = [...new Set(selected ?? (command.endsWith("_all") ? rows.map((row) => row.path) : rows.filter((row) => row.path === file || row.path.startsWith(`${file}/`)).map((row) => row.path)))];
+  const chosen = new Set(selected ?? (command.endsWith("_all") ? rows.map((row) => row.path) : rows.filter((row) => row.path === file || row.path.startsWith(`${file}/`)).map((row) => row.path)));
+  if (unstage) {
+    for (const row of rows) {
+      if (row.kind === "renamed" && row.previousPath && chosen.has(row.path)) chosen.add(row.previousPath);
+    }
+  }
+  const files = [...chosen];
   if (files.length === 0) return undefined;
   const updateSubmodules = files.some((path) => path === ".gitmodules" || shell.refs?.submodules.some((row) => row.path === path || row.path.startsWith(`${path}/`)));
   const operation = traceOperation();

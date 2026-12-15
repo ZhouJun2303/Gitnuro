@@ -42,30 +42,6 @@ pub struct StagedFileSize {
     pub bytes: u64,
 }
 
-/// `git ls-files` has no `--pathspec-from-file`, so long selections stay on the
-/// command line in batches that fit Windows' limit.
-fn ls_files_batches(repo: &Path, paths: &[String]) -> Result<Vec<u8>, Error> {
-    let mut stdout = Vec::new();
-    let mut start = 0;
-    while start < paths.len() {
-        let mut end = start;
-        let mut bytes = 0;
-        while end < paths.len() && end - start < 40 {
-            let next = paths[end].len() + 1;
-            if end > start && bytes + next > 4_000 {
-                break;
-            }
-            bytes += next;
-            end += 1;
-        }
-        let mut args: Vec<&str> = vec!["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
-        args.extend(paths[start..end].iter().map(String::as_str));
-        stdout.extend_from_slice(&run(repo, &args)?.stdout);
-        start = end;
-    }
-    Ok(stdout)
-}
-
 /// Index blob sizes for the given staged paths. A staged deletion and a gitlink
 /// have no blob, so they are omitted; the caller treats a missing path as zero.
 pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>, Error> {
@@ -75,13 +51,17 @@ pub fn staged_sizes(repo: &Path, paths: &[String]) -> Result<Vec<StagedFileSize>
     for path in paths {
         check_path(path)?;
     }
-    let listing = ls_files_batches(repo, paths)?;
+    let wanted: HashSet<_> = paths.iter().map(|path| {
+        if cfg!(windows) { path.replace('\\', "/").into_bytes() } else { path.as_bytes().to_vec() }
+    }).collect();
+    let listing = crate::ops::list_index_paths(repo, paths, true)?.stdout;
     let mut entries: Vec<(String, String)> = Vec::new();
     for record in listing.split(|byte| *byte == 0) {
         if record.is_empty() {
             continue;
         }
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+        if !wanted.contains(&record[tab + 1..]) { continue; }
         let header = &record[..tab];
         let path = std::str::from_utf8(&record[tab + 1..])
             .map_err(|_| Error::Git("path is not utf-8".into()))?
@@ -789,6 +769,7 @@ fn apply_line_edits(
     eol: &str,
     remove: impl Fn(&LineEdit) -> bool,
 ) -> Result<(), Error> {
+    let unterminated = body.last().is_some_and(|line| !line.ends_with('\n'));
     let mut ordered: Vec<&LineEdit> = edits.iter().collect();
     ordered.sort_by(|left, right| {
         right
@@ -803,7 +784,12 @@ fn apply_line_edits(
                 return Err(Error::Git(format!("line {} is not in the file", edit.at)));
             }
         } else {
-            insert_line(body, at, &edit.text, eol);
+            // Replacing the entire file leaves no previous line to carry its EOF style.
+            if body.is_empty() && unterminated {
+                body.push(edit.text.clone());
+            } else {
+                insert_line(body, at, &edit.text, eol);
+            }
         }
     }
     Ok(())
@@ -930,14 +916,15 @@ pub fn conflict_view(repo: &Path, path: &str) -> Result<ConflictView, Error> {
     }
     let base = stages[1].as_deref();
     let (their_label, their_rev) = theirs_party(repo, path, stages[3].as_deref());
-    let sizes = conflict_sizes(repo, &stages);
+    let (sizes, binary_blob) = conflict_blob_info(repo, &stages);
     let (ours_commit, theirs_commit) = conflict_commits(repo, their_rev.as_deref());
-    let binary = file_has_nul(repo, path) || stages.iter().flatten().any(|oid| blob_has_nul_with_size(repo, oid, sizes.get(oid).copied()));
+    let binary = binary_blob || file_has_nul(repo, path);
     let ours_state = side_state(base, stages[2].as_deref());
     let theirs_state = side_state(base, stages[3].as_deref());
-    let (base_path, ours_path, theirs_path) = conflict_paths(repo, &entries, path);
+    let range = conflict_range(repo);
+    let (base_path, ours_path, theirs_path) = conflict_paths(repo, &entries, path, range.as_ref());
     let (ours_revisions, theirs_revisions) = conflict_revision_lists(
-        repo,
+        repo, range.as_ref(),
         theirs_path.as_deref().unwrap_or(path),
         ours_path.as_deref().unwrap_or(path),
     );
@@ -1029,6 +1016,27 @@ fn conflict_commits(repo: &Path, theirs: Option<&str>) -> (Option<ConflictCommit
     (commit_info(repo, "HEAD"), commit_info(repo, theirs))
 }
 
+struct ConflictRange {
+    src: String,
+    base: String,
+    replay: bool,
+}
+
+// Resolve the operation once for both rename searches and both history lists.
+fn conflict_range(repo: &Path) -> Option<ConflictRange> {
+    let (head, replay) = match in_progress(repo).ok()?? {
+        InProgress::Rebase => ("REBASE_HEAD", true),
+        InProgress::CherryPick => ("CHERRY_PICK_HEAD", true),
+        InProgress::Revert => ("REVERT_HEAD", true),
+        InProgress::Merge => ("MERGE_HEAD", false),
+        InProgress::Am => return None,
+    };
+    let src = revision_of(repo, head)?;
+    let base = git_text(repo, &["merge-base", &src, "HEAD"])?;
+    let base = base.trim().to_string();
+    matches!(base.len(), 40 | 64).then_some(ConflictRange { src, base, replay })
+}
+
 /// Commit lists for both sides, so the conflict card can name the commits
 /// that actually changed each version of the file.
 ///
@@ -1038,25 +1046,14 @@ fn conflict_commits(repo: &Path, theirs: Option<&str>) -> (Option<ConflictCommit
 /// merge base. Stash and patch conflicts have no commit range and stay empty.
 fn conflict_revision_lists(
     repo: &Path,
+    range: Option<&ConflictRange>,
     theirs_path: &str,
     ours_path: &str,
 ) -> (Vec<ConflictCommit>, Vec<ConflictCommit>) {
-    let (src, replay) = match in_progress(repo).ok().flatten() {
-        Some(InProgress::Rebase) => (revision_of(repo, "REBASE_HEAD"), true),
-        Some(InProgress::CherryPick) => (revision_of(repo, "CHERRY_PICK_HEAD"), true),
-        Some(InProgress::Revert) => (revision_of(repo, "REVERT_HEAD"), true),
-        Some(InProgress::Merge) => (revision_of(repo, "MERGE_HEAD"), false),
-        Some(InProgress::Am) | None => (None, false),
-    };
-    let Some(src) = src else { return (Vec::new(), Vec::new()) };
-    let Some(base) = git_text(repo, &["merge-base", &src, "HEAD"]) else { return (Vec::new(), Vec::new()) };
-    let base = base.trim();
-    if !matches!(base.len(), 40 | 64) {
-        return (Vec::new(), Vec::new());
-    }
-    let src_from = if replay { format!("{src}~") } else { base.to_string() };
+    let Some(ConflictRange { src, base, replay }) = range else { return (Vec::new(), Vec::new()) };
+    let src_from = if *replay { format!("{src}~") } else { base.to_string() };
     let ours = revisions_between(repo, base, "HEAD", ours_path);
-    let theirs = revisions_between(repo, &src_from, &src, theirs_path);
+    let theirs = revisions_between(repo, &src_from, src, theirs_path);
     (ours, theirs)
 }
 
@@ -1085,6 +1082,33 @@ fn revisions_between(repo: &Path, from: &str, to: &str, path: &str) -> Vec<Confl
     text.split('\x1e')
         .filter_map(|record| parse_conflict_commit(record.trim()))
         .collect()
+}
+
+// Read only small local objects directly. The capped Git reader handles
+// large blobs and repositories with objects not available to gitoxide.
+pub(crate) fn small_blob(repo: &gix::Repository, oid: &str) -> Option<Vec<u8>> {
+    let id = gix::ObjectId::from_hex(oid.as_bytes()).ok()?;
+    if repo.find_header(id).ok()?.size() > 256 * 1024 { return None; }
+    Some(repo.find_blob(id).ok()?.detach().data)
+}
+
+fn conflict_blob_info(repo: &Path, stages: &[Option<String>; 4]) -> (HashMap<String, u64>, bool) {
+    if let Ok(opened) = crate::open_repo(repo) {
+        let mut sizes = HashMap::new();
+        let mut binary = false;
+        for oid in stages.iter().flatten() {
+            if sizes.contains_key(oid) { continue; }
+            let Some(bytes) = small_blob(&opened, oid) else { break };
+            sizes.insert(oid.clone(), bytes.len() as u64);
+            binary |= bytes[..bytes.len().min(8192)].contains(&0);
+        }
+        if stages.iter().flatten().all(|oid| sizes.contains_key(oid)) {
+            return (sizes, binary);
+        }
+    }
+    let sizes = conflict_sizes(repo, stages);
+    let binary = stages.iter().flatten().any(|oid| blob_has_nul_with_size(repo, oid, sizes.get(oid).copied()));
+    (sizes, binary)
 }
 
 fn conflict_sizes(repo: &Path, stages: &[Option<String>; 4]) -> HashMap<String, u64> {
@@ -1142,7 +1166,7 @@ fn stage_oids_from(entries: &[StageEntry], path: &str) -> [Option<String>; 4] {
     stages
 }
 
-fn conflict_paths(repo: &Path, entries: &[StageEntry], path: &str) -> (Option<String>, Option<String>, Option<String>) {
+fn conflict_paths(repo: &Path, entries: &[StageEntry], path: &str, range: Option<&ConflictRange>) -> (Option<String>, Option<String>, Option<String>) {
     let mut paths = [None, None, None];
     for entry in entries {
         if entry.path == path {
@@ -1152,7 +1176,7 @@ fn conflict_paths(repo: &Path, entries: &[StageEntry], path: &str) -> (Option<St
     // Git's unmerged index keeps the destination path for many rename
     // conflicts and omits the source name. Recover each side from the
     // in-progress operation's NUL-safe rename summaries.
-    if let Some((previous, current)) = merge_rename_pair(repo, path) {
+    if let Some((previous, current)) = range.and_then(|r| rename_pair(repo, &format!("{}..{}", r.base, r.src), path)) {
         if current == path {
             paths[0] = Some(previous.clone());
             if paths[1].is_none() {
@@ -1163,7 +1187,7 @@ fn conflict_paths(repo: &Path, entries: &[StageEntry], path: &str) -> (Option<St
             }
         }
     }
-    if let Some((previous, current)) = head_rename_pair(repo, path) {
+    if let Some((previous, current)) = range.and_then(|r| rename_pair(repo, &format!("{}..HEAD", r.base), path)) {
         if current == path {
             if paths[0].is_none() {
                 paths[0] = Some(previous.clone());
@@ -1179,60 +1203,20 @@ fn conflict_paths(repo: &Path, entries: &[StageEntry], path: &str) -> (Option<St
     (paths[0].clone(), paths[1].clone(), paths[2].clone())
 }
 
-fn merge_rename_pair(repo: &Path, path: &str) -> Option<(String, String)> {
-    for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
-        let Ok(revision) = run(repo, &["rev-parse", "--verify", "--quiet", head]) else {
-            continue;
-        };
-        let revision = String::from_utf8_lossy(&revision.stdout).trim().to_string();
-        if revision.is_empty() {
-            continue;
-        }
-        let triple = format!("HEAD...{revision}");
-        if let Some(pair) = rename_pair(repo, &triple, path) {
-            return Some(pair);
-        }
-    }
-    None
-}
-
-fn head_rename_pair(repo: &Path, path: &str) -> Option<(String, String)> {
-    for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
-        let Ok(revision) = run(repo, &["rev-parse", "--verify", "--quiet", head]) else {
-            continue;
-        };
-        let revision = String::from_utf8_lossy(&revision.stdout).trim().to_string();
-        if revision.is_empty() {
-            continue;
-        }
-        let Ok(base) = run(repo, &["merge-base", "HEAD", &revision]) else {
-            continue;
-        };
-        let base = String::from_utf8_lossy(&base.stdout).trim().to_string();
-        if base.is_empty() {
-            continue;
-        }
-        let range = format!("{base}..HEAD");
-        if let Some(pair) = rename_pair(repo, &range, path) {
-            return Some(pair);
-        }
-    }
-    None
-}
-
 fn rename_pair(repo: &Path, range: &str, path: &str) -> Option<(String, String)> {
     for rename_flag in ["-M", "-M0"] {
         let Ok(output) = run(repo, &["diff", "--name-status", "-z", rename_flag, "--no-ext-diff", range]) else {
             continue;
         };
-        if let Some(rename) = parse_merge_name_status(&output.stdout).into_iter().find(|file| {
+        let files = parse_merge_name_status(&output.stdout);
+        if let Some(rename) = files.iter().find(|file| {
             file.previous_path.as_deref() == Some(path) || file.path == path
         }) {
-            if let Some(previous) = rename.previous_path {
-                return Some((previous, rename.path));
+            if let Some(previous) = &rename.previous_path {
+                return Some((previous.clone(), rename.path.clone()));
             }
         }
-        let files = parse_merge_name_status(&output.stdout);
+        if !files.iter().any(|file| file.status == "A" || file.status == "D") { break; }
         let additions: Vec<_> = files.iter().filter(|file| file.status == "A" && file.path == path).collect();
         let deletions: Vec<_> = files.iter().filter(|file| file.status == "D").collect();
         if additions.len() == 1 && deletions.len() == 1 {
@@ -1451,7 +1435,7 @@ fn git_file(repo: &Path, name: &str) -> Option<String> {
     }
 }
 
-fn file_has_nul(repo: &Path, path: &str) -> bool {
+pub(crate) fn file_has_nul(repo: &Path, path: &str) -> bool {
     let mut file = match File::open(repo.join(path)) {
         Ok(file) => file,
         Err(_) => return false,
@@ -2130,7 +2114,6 @@ pub(crate) fn parse_diff(path: &str, staged: bool, text: &str) -> FileDiff {
     let mut old_i = 0u32;
     let mut new_i = 0u32;
     let mut insert_at = 0u32;
-    let mut last_keep: i32 = -1;
     for raw in text.lines() {
         if raw.starts_with("Binary files ") || raw.starts_with("GIT binary patch") {
             binary = true;
@@ -2148,12 +2131,11 @@ pub(crate) fn parse_diff(path: &str, staged: bool, text: &str) -> FileDiff {
             break;
         }
         if raw.starts_with("@@") {
-            if let Some((old_start, old_count, new_start, _)) = hunk_header(raw) {
+            if let Some((old_start, old_count, new_start, new_count)) = hunk_header(raw) {
                 in_hunk = true;
                 old_i = old_start.saturating_sub(1);
-                new_i = new_start.saturating_sub(1);
+                new_i = if new_count == 0 { new_start } else { new_start.saturating_sub(1) };
                 insert_at = if old_count == 0 { old_start } else { old_i };
-                last_keep = new_start as i32 - 1;
             }
             lines.push(DiffLine {
                 kind: DiffLineKind::Hunk,
@@ -2174,7 +2156,7 @@ pub(crate) fn parse_diff(path: &str, staged: bool, text: &str) -> FileDiff {
             DiffLineKind::Add
         } else if raw.starts_with('-') {
             DiffLineKind::Delete
-        } else if raw.starts_with(' ') || raw == "\\ No newline at end of file" {
+        } else if raw.starts_with(' ') {
             DiffLineKind::Context
         } else {
             DiffLineKind::Meta
@@ -2185,24 +2167,17 @@ pub(crate) fn parse_diff(path: &str, staged: bool, text: &str) -> FileDiff {
             match kind {
                 DiffLineKind::Context => {
                     insert_at = old_i + 1;
-                    last_keep = new_i as i32;
                     old_i += 1;
                     new_i += 1;
                 }
                 DiffLineKind::Delete => {
-                    let unstage_at = if last_keep < 0 {
-                        0
-                    } else {
-                        last_keep as u32 + 1
-                    };
-                    stage_at = Some(if staged { unstage_at } else { old_i });
+                    stage_at = Some(if staged { new_i } else { old_i });
                     work_at = Some(new_i);
                     old_i += 1;
                 }
                 DiffLineKind::Add => {
                     stage_at = Some(if staged { new_i } else { insert_at });
                     work_at = Some(new_i);
-                    last_keep = new_i as i32;
                     new_i += 1;
                 }
                 _ => {}

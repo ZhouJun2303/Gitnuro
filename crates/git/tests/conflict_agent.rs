@@ -199,3 +199,29 @@ fn write_conflict_brief_works_when_awegit_is_a_file() {
     assert_eq!(fs::read(existing).unwrap(), b"existing data");
     assert!(repo.output(&["status", "--porcelain", "-uall"]).is_empty());
 }
+
+#[test]
+fn bulk_conflicts_respect_diff_attributes_and_deduplicated_binary_blobs() {
+    let repo = repo();
+    save(&repo, ".gitattributes", b"forced.bin diff\nforced.txt -diff\n");
+    let write = |text: &[u8], binary: &[u8]| {
+        for i in 0..64 { save(&repo, &format!("file-{i}.txt"), text); }
+        save(&repo, "forced.txt", text);
+        save(&repo, "forced.bin", binary);
+        save(&repo, "auto.bin", binary);
+    };
+    write(b"base\n", b"base\0");
+    commit_all(&repo, "base");
+    repo.git(&["checkout", "-b", "other"]);
+    write(b"other\n", b"other\0");
+    commit_all(&repo, "other");
+    repo.git(&["checkout", "main"]);
+    write(b"main\n", b"main\0");
+    commit_all(&repo, "main");
+    assert!(!repo.raw(&["merge", "other"]).status.success());
+    let plan = conflict_agent_plan(&repo.path, "en", "", false).unwrap();
+    assert_eq!(plan.tasks.len(), 67);
+    for task in plan.tasks {
+        assert_eq!(task.binary, matches!(task.path.as_str(), "forced.txt" | "auto.bin"), "{}", task.path);
+    }
+}

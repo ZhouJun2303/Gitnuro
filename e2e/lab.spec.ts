@@ -911,6 +911,44 @@ test("a long stash summary stays readable inside the confirmation", async ({ pag
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test("large file pickers retain offscreen selections (" + theme + ")", async ({ page }) => {
+    const count = 5000;
+    const path = (i: number) => "Assets/generated-" + String(i).padStart(5, "0") + ".txt";
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd } = route.request().postDataJSON();
+      if (cmd !== "workspace_status") return route.fallback();
+      const response = await route.fetch();
+      const json = await response.json();
+      json.value.staged = [];
+      json.value.unstaged = Array.from({ length: count }, (_, i) => ({ path: path(i), kind: "modified", previousPath: null }));
+      await route.fulfill({ json });
+    });
+    await openLabScene(page, "changes", ".unstaged-pane .file-list", { theme });
+    await page.locator(".unstaged-pane .file-select").first().click();
+    await page.keyboard.press("Control+a");
+    for (const stash of [false, true]) {
+      const button = stash ? page.locator(".unstaged-pane .pick-action").nth(2) : page.locator(".unstaged-pane .pick-action.danger").first();
+      await button.click();
+      const list = page.locator(stash ? "[data-dialog-files] ol" : "[data-confirm-files] ol");
+      const first = list.getByRole("checkbox", { name: path(0), exact: true });
+      const last = list.getByRole("checkbox", { name: path(count - 1), exact: true });
+      await expect(first).toBeChecked();
+      expect(await list.locator("input").count()).toBeLessThan(100);
+      await first.uncheck();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect(last).toBeInViewport();
+      await last.uncheck();
+      await list.evaluate((el) => { el.scrollTop = 0; });
+      await expect(first).toBeInViewport();
+      await expect(first).not.toBeChecked();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect(last).toBeInViewport();
+      await expect(last).not.toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+    }
+  });
+
   test(`multi-file confirmation keeps every candidate visible and inherits the selection (${theme})`, async ({ page }) => {
     await openLabScene(page, "discard-many-confirm", '[data-layer="confirm"]', { theme });
     const confirm = page.locator('[data-layer="confirm"]');

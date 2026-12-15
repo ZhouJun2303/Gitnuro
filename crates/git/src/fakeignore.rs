@@ -60,27 +60,27 @@ pub(crate) fn unstage(repo: &Path) -> Result<(), Error> {
     let case = ignore_case(&opened);
     drop(opened);
 
-    let snapshot = crate::status(&root)?;
+    let output = crate::cli::run(&root, &["diff", "--cached", "--name-status", "-z", "-M", "--no-relative", "--"])?;
+    let staged = crate::model::parse_name_status(&output.stdout);
     let paths = with_rules(&root, case, |rules| {
         let mut paths = Vec::new();
         if rules.is_empty() {
             return paths;
         }
-        for change in snapshot.staged {
+        for change in staged {
             if change.kind == ChangeKind::Conflict || !rules.hides(&change.path) {
                 continue;
             }
-            push_unique(&mut paths, change.path);
+            paths.push(change.path);
             if let Some(previous) = change.previous_path {
-                push_unique(&mut paths, previous);
+                paths.push(previous);
             }
         }
+        paths.sort_unstable();
+        paths.dedup();
         paths
     });
-    for chunk in paths.chunks(32) {
-        unstage_paths(&root, chunk)?;
-    }
-    Ok(())
+    unstage_paths(&root, &paths)
 }
 
 fn retain(rules: &Rules, changes: &mut Vec<FileChange>) {
@@ -151,12 +151,6 @@ fn ignore_case(repo: &gix::Repository) -> Case {
         Case::Fold
     } else {
         Case::Sensitive
-    }
-}
-
-fn push_unique(paths: &mut Vec<String>, path: String) {
-    if !paths.iter().any(|have| have == &path) {
-        paths.push(path);
     }
 }
 

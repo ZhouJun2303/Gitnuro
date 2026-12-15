@@ -813,6 +813,7 @@ export const en: Messages = {
     deleteWorkspaceBody: "The tabs in this workspace close. Repositories on disk stay.",
     restoreFileBody: "Uncommitted work in the working copy is replaced by this revision.",
     discardBody: "These changes cannot be recovered.",
+    discardStagedBody: "Discard the selected staged changes? Added files will be removed and renames reversed. Files edited or recreated after staging will only be unstaged, keeping the current contents on disk.",
     discardFilesBody: "Discard changes in the files below?",
     discardSubmoduleBody: "Discard changes in the files below? Tracked local changes inside selected submodules will also be overwritten. Untracked files inside them are kept.",
     fileCount: "{count} files",

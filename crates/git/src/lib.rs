@@ -283,10 +283,17 @@ fn gitoxide_changes(
 ) -> Result<(Vec<FileChange>, Vec<FileChange>), Error> {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
-    let iter = repo
-        .status(gix::progress::Discard)?
-        .untracked_files(gix::status::UntrackedFiles::Files)
-        .into_iter(patterns.iter().cloned())?;
+    let scan = repo.status(gix::progress::Discard)?
+        .untracked_files(gix::status::UntrackedFiles::Files);
+    // On Windows, concurrent metadata lookups start contending on large trees.
+    // Keep the normal settings for path-limited refreshes and small repositories.
+    #[cfg(windows)]
+    let scan = if patterns.is_empty() && repo.index_or_empty().is_ok_and(|index| index.entries().len() >= 50_000) {
+        scan.index_worktree_options_mut(|options| {
+            options.thread_limit = Some(options.thread_limit.unwrap_or(4).min(4));
+        })
+    } else { scan };
+    let iter = scan.into_iter(patterns.iter().cloned())?;
     for item in iter {
         match item? {
             gix::status::Item::TreeIndex(change) => push_staged(&mut staged, change),

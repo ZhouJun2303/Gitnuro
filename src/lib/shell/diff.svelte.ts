@@ -1010,14 +1010,26 @@ function pathSelection(files: string[], candidates: string[] = files) {
 export function discardChosen(shell: ShellState, files: string[], focusConfirm = false, candidates = files, side: Side = "unstaged") {
     const { names, listed } = pathSelection(files, candidates);
     if (names.length === 0 || shell.mode !== "live") return;
-    const includesSubmodule = shell.refs?.submodules.some((row) => names.includes(row.path));
+    const allowed = new Set(listed);
+    const includesSubmodule = shell.refs?.submodules.some((row) => allowed.has(row.path));
+    const renames = new Map<string, string>();
+    if (side === "staged") {
+      for (const row of shell.stagedFiles) {
+        if (row.kind === "renamed" && row.previousPath && allowed.has(row.path)) renames.set(row.path, row.previousPath);
+      }
+    }
     const path = shell.repoPath(), openGen = shell.openGen;
-    shell.ask(shell.tr("chrome.discardSelected"), shell.tr(includesSubmodule ? "dialog.discardSubmoduleBody" : "dialog.discardFilesBody"), (selectedFiles = names) => {
-      const chosen = [...new Set(selectedFiles.filter((file) => listed.includes(file)))];
+    const body = side === "staged" ? "dialog.discardStagedBody" : includesSubmodule ? "dialog.discardSubmoduleBody" : "dialog.discardFilesBody";
+    shell.ask(shell.tr("chrome.discardSelected"), shell.tr(body), (selectedFiles = names) => {
+      if (shell.openGen !== openGen || !shell.viewing(path)) return;
+      const chosen = [...new Set(selectedFiles.filter((file) => allowed.has(file)))];
       if (chosen.length === 0) return;
       const request = side === "unstaged"
         ? { action: "discardUnstaged", files: chosen }
-        : chosen.length === 1 ? { action: "discard", file: chosen[0] } : { action: "discardPaths", files: chosen };
+        : { action: "discardStaged", files: chosen.flatMap((file) => {
+            const previous = renames.get(file);
+            return previous ? [previous, file] : [file];
+          }) };
       const discard = shell.bindMutation(request);
       void discard().then((outcome) => {
         if (outcome === "completed" && openGen === shell.openGen && shell.viewing(path)) unpickFiles(shell, chosen);
@@ -1034,7 +1046,8 @@ export function deleteChosen(shell: ShellState, files: string[], candidates = fi
       return;
     }
     shell.ask(shell.tr("chrome.deleteSelected"), "", (selectedFiles = names) => {
-      const chosen = [...new Set(selectedFiles.filter((file) => listed.includes(file)))];
+      const allowed = new Set(listed);
+      const chosen = [...new Set(selectedFiles.filter((file) => allowed.has(file)))];
       if (chosen.length === 0) return;
       const remove = shell.bindMutation(chosen.length === 1 ? { action: "delete", file: chosen[0] } : { action: "deletePaths", files: chosen });
       void remove();
@@ -1566,7 +1579,7 @@ function changedHunkIndex(lines: DiffLine[]) {
           headers.set(header, hunk);
           header = -1;
         }
-      } else if (!changed) {
+      } else if (!changed && !(kind === "meta" && lines[cursor]?.text.startsWith("\\ "))) {
         inChange = false;
       }
       if (changed) changes[cursor] = hunk;
