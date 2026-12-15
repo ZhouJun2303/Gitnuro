@@ -1,12 +1,12 @@
 {
-    "appVersion": "2.1.7",
-    "notes":  "✨ 新功能\n\n· 同步按钮可关闭确认弹窗，直接执行同步\n· 项目标签悬浮显示上次使用的 AgentGUI 与 CLI 快捷图标\n· 表格差异支持复制单元格和工作表名称\n\n⚡ 体验优化\n\n· 同步按钮的闪电徽标可点击，快速切换确认弹窗开关\n· Agent 图标改用官方彩色标识，并区分 GUI 与 CLI",
-    "appCode":  52,
-    "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.6/AweGit_2.1.6_x64-setup.exe",
+    "appVersion":  "2.1.7",
+    "notes":  "✨ 新功能\n\n· 新增仓库统计，默认分析全部历史，可按日期、作者和时区筛选\n· 支持对比两个本地仓库，并拖动月度图表定位严重加班月份\n· 统计包含提交热力图、功能模块和文件热点等视图\n· 新增好工作指数，给出综合作息评分\n· 新增个人疲劳信号，可按贡献者查看\n· 统计时区支持作者当地时间或固定时区切换\n· 作息评分按晚间提交频率调整\n· 作息评分展示近 90 天变化\n· 仓库标签页右键菜单新增统计入口\n· 支持右键将所选文件导出为补丁\n· 支持直接拖入补丁文件进行导入\n· 克隆新增“大仓库模式”，分批下载并支持断线续传\n\n⚡ 体验优化\n\n· 克隆和推送按阶段显示实时进度与速度\n· 优化经典白色和黑色主题，提高对比度、柔化高亮并改善长列表阅读\n· 优化大仓库批量操作，减少界面卡顿\n· AI 合并与解决冲突会检查正式发布兼容性\n· 未安装 Git LFS 时显示提示并禁用相关操作\n· 终端设置按系统显示选项并自动识别 Git Bash\n\n🐛 问题修复\n\n· 修复克隆和推送进度显示停在 66% 的问题\n· 修复丢弃暂存修改时可能丢失后续改动的问题\n· 修复按行暂存或丢弃可能改错行的问题\n· 修复正式安装包混入试验台和开发内容的问题\n· 修复外部工具找不到可用 Git 的问题\n· 修复无法正确匹配失效工作树路径的问题\n· 修复切回默认终端后仍使用旧命令的问题\n· 修复 macOS 上默认终端和编辑器无法打开的问题\n· 修复 AI 解决冲突时 Aider 自动提交更改的问题\n· 修复未安装 OpenSSH 时生成 SSH 密钥提示不清的问题",
+    "appCode":  53,
+    "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.7/AweGit_2.1.7_x64-setup.exe",
     "downloads":  {
                       "windows":  {
-                                      "url":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.6/AweGit_2.1.6_x64-setup.exe",
-                                      "sha256":  "b786861278f692fc163a6f18754ff42578627abbcc56d391a8617a2454136d5e"
+                                      "url":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.7/AweGit_2.1.7_x64-setup.exe",
+                                      "sha256":  "13b1695ff3320ab3110bdd5c18274727ddc8d2eafaf8ab922ba78d765e5f5e51"
                                   },
                       "macos":  ""
                   }
