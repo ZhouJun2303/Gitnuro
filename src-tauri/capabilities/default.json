@@ -123,6 +123,7 @@
     "allow-commit-tree",
     "allow-repository-summary",
     "allow-repository-inspection",
+    "allow-repository-statistics",
     "allow-rebase-conflicts",
     "allow-lfs-locks",
     "allow-launch-tool",

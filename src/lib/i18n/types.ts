@@ -2,6 +2,7 @@ export type Locale = "en" | "zh";
 
 export type Messages = {
   repoInfo: Record<string, string>;
+  statistics: Record<string, string>;
   worktree: Record<string, string>;
   shortcuts: Record<string, string>;
   flow: Record<string, string>;
@@ -1393,7 +1394,6 @@ export type Messages = {
     aboutProfileRelease: string;
     aboutPlatform: string;
     weekdays: string;
-    byHour: string;
     flowName: string;
     flowMaster: string;
     flowDevelop: string;

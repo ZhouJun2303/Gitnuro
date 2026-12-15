@@ -242,6 +242,7 @@ fn layout() -> Result<Value, String> {
         "python-bytecode",
         "commit-deleted-file",
         "refspecs-patches",
+        "statistics",
         "ai-merge-many",
         "ai-conflict-many",
         "worktree-status",
@@ -563,6 +564,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             url: "https://example.com/lab/pull/1".into(),
         }]),
         "repo_facts" => done_result(super::repo_facts(req(args, "path")?, req(args, "full")?)),
+        "repository_statistics" => done_result(super::read_statistics(req(args, "path")?, req(args, "query")?)),
         "scan_repositories" => {
             let root: String = req(args, "root")?;
             ensure_lab_path(Path::new(&root))?;

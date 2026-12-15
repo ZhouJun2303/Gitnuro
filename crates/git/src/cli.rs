@@ -818,6 +818,12 @@ pub fn run_capped(
     run_prepared_capped(repo, args, &[], None, AuthorMode::Both, false, Some(limit))
 }
 
+pub(crate) fn run_stdin_capped(
+    repo: &Path, args: &[&str], stdin: &[u8], limit: usize,
+) -> Result<(std::process::Output, bool), Error> {
+    run_prepared_capped(repo, args, &[], Some(stdin), AuthorMode::Both, false, Some(limit))
+}
+
 /// Run a command with many pathspecs. Short lists stay on the command line; long
 /// ones go through `--pathspec-from-file=-` so Windows never hits the 32K limit.
 pub(crate) fn run_paths(

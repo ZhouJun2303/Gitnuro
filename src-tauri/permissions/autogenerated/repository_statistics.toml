@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repository-statistics"
+description = "Enables the repository_statistics command without any pre-configured scope."
+commands.allow = ["repository_statistics"]
+
+[[permission]]
+identifier = "deny-repository-statistics"
+description = "Denies the repository_statistics command without any pre-configured scope."
+commands.deny = ["repository_statistics"]

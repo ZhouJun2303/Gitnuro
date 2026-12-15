@@ -16,6 +16,7 @@
   import { resolveRemoteAccount } from "./remoteAccount";
   import { issuesUrl, openFeedbackIssue, openIssuesPage } from "./feedback";
   import RepoInfoPanel from "./RepoInfoPanel.svelte";
+  import StatisticsPanel from "./StatisticsPanel.svelte";
   import AccountAvatar from "./AccountAvatar.svelte";
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
@@ -300,6 +301,10 @@
         {/key}
       {:else if shell.dialog === "conflictAgent"}
         <ConflictAgentDialog />
+      {:else if shell.dialog === "stats"}
+        {#key shell.repoPath()}
+          <StatisticsPanel path={shell.repoPath() ?? ""} />
+        {/key}
       {:else}
       <form
         onchange={() => { if (shell.dialog === "prefs") void shell.savePrefs(false); }}
@@ -1217,20 +1222,6 @@
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={loading}>{shell.tr("dialog.save")}</button>
-          </div>
-        {:else if shell.dialog === "stats"}
-          <h2>{shell.tr("chrome.stats")}</h2>
-          <div class="stats-row">{#each shell.tr("dialog.weekdays").split(" ") as day}<span>{day}</span>{/each}</div>
-          <div class="stats-row">{#each shell.facts?.weekday ?? [] as count, index (index)}<span title={String(count)}>{count}</span>{/each}</div>
-          <p class="empty">{shell.tr("dialog.byHour")}</p>
-          <div class="stats-row">{#each shell.facts?.hour ?? [] as count, index (index)}<span title={`${index}:00 ${count}`} aria-label={`${index}:00 ${count}`}>{count}</span>{/each}</div>
-          <div class="treemap">
-            {#each shell.facts?.hot ?? [] as item (item.path)}
-              <span style:flex-grow={item.count} title={`${item.path} ${item.count}`}>{item.path.split("/").pop()}</span>
-            {/each}
-          </div>
-          <div class="composer-row actions">
-            <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
           </div>
         {:else if shell.dialog === "lfs"}
           <h2>{shell.tr("chrome.lfsFiles")}</h2>

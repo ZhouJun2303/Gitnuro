@@ -133,10 +133,7 @@ export type RepoFacts = {
     bisectLog: string;
     template: string;
     headMessage: string;
-    weekday: number[];
-    hour: number[];
     lfs: string;
-    hot: { path: string; count: number }[];
   };
 
 export type MenuItem = { label: string; run?: () => void; disabled?: boolean; shortcut?: string; children?: MenuItem[]; sep?: boolean; checked?: boolean; icon?: { id?: string; kind: "desktop" | "cli" } };

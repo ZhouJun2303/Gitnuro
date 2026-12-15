@@ -2928,6 +2928,18 @@ fn repository_summary(path: String) -> Result<awegit_git::RepoSummary, String> {
 }
 
 #[tauri::command]
+async fn repository_statistics(path: String, query: awegit_git::statistics::Query) -> Result<awegit_git::statistics::Report, String> {
+    tauri::async_runtime::spawn_blocking(move || read_statistics(path, query))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn read_statistics(path: String, query: awegit_git::statistics::Query) -> Result<awegit_git::statistics::Report, String> {
+    let repo = Path::new(&path);
+    lab::ensure_lab_path(repo)?;
+    awegit_git::statistics::report(repo, &query).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn rebase_conflicts(path: Option<String>, onto: String) -> Result<Vec<String>, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -3010,7 +3022,7 @@ fn facts_reusable(stored_stamp: &str, stored_full: bool, stamp: &str, full: bool
     stored_stamp == stamp && (stored_full || !full)
 }
 
-/// `full: false` skips the ignored-file list, statistics, and LFS files.
+/// `full: false` skips the ignored-file list and LFS files.
 /// A full result can answer a later brief request when HEAD and the index are unchanged.
 #[tauri::command]
 fn repo_facts(path: Option<String>, full: Option<bool>) -> Result<awegit_git::RepoFacts, String> {
@@ -3940,6 +3952,7 @@ pub fn run() {
             forge_notifications,
             forge_pulls,
             repo_facts,
+            repository_statistics,
             scan_repositories,
             scan_repositories_page,
             mark_notification,
@@ -4482,10 +4495,7 @@ mod watch_plan_tests {
             bisect_log: marker.into(),
             template: String::new(),
             head_message: String::new(),
-            weekday: Vec::new(),
-            hour: Vec::new(),
             lfs: String::new(),
-            hot: Vec::new(),
         };
         super::facts_cache().lock().unwrap().insert(key.clone(), super::CachedFacts { stamp: stamp.clone(), full: true, facts: facts.clone() });
         let brief = super::repo_facts(Some(path.clone()), Some(false)).unwrap();

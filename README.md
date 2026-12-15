@@ -21,6 +21,7 @@ AweGit 是 Windows 和 macOS 上的 Git 客户端，基于 Gitnuro 修改。界�
 | 工作区与标签 | 给源码目录起别名，按工作区记住仓库、标签和当前标签。 |
 | 变更与提交 | 分栏差异、按块暂存，`type: 描述`，AI 说明和提交大小上限。 |
 | 历史与差异 | 提交图、搜索、文件历史；图片、表格、二进制和累计差异各有视图。 |
+| 仓库统计 | 在「仓库 → 统计」中按日期、作者和时区对比两个本地仓库，查看提交热力图、功能模块、月度趋势、文件热点和参考 [code996](https://github.com/hellodigua/code996) 的作息分析。 |
 | 合并与冲突 | 两侧合并、批量处理、流程窗口，AI 解决冲突和 AI 合并。 |
 | 远程与托管 | 账号同步、按主机选账号、Killer 推送、补丁和 refspec。 |
 | 仓库工具 | Git Flow、交互变基、重置、贮藏、子模块、LFS、工作树和自定义命令。 |
@@ -90,6 +91,7 @@ Workspaces, diffs, history, merges, and agents live in one window. Text, spreads
 | Workspaces and tabs | Root aliases, with repositories, tabs, and the selected tab remembered per workspace. |
 | Changes and commits | Split diffs, hunk staging, `type: description`, AI messages, and commit size caps. |
 | History and diffs | Graph, search, file history; images, spreadsheets, binaries, and cumulative diffs each get a view. |
+| Statistics | Open Repository → Statistics to compare two local repositories by date, author and UTC offset. Explore activity heatmaps, modules, monthly trends, file hotspots and work patterns based on [code996](https://github.com/hellodigua/code996). |
 | Merge and conflicts | Two-sided merges, batches, the pipeline window, AI conflict resolution, and AI merges. |
 | Remotes and hosting | Account sync, per-host accounts, killer push, patches, and refspecs. |
 | Repository tools | Git Flow, interactive rebase, reset, stash, submodules, LFS, worktrees, and custom commands. |

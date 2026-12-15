@@ -5693,7 +5693,7 @@ export class ShellState {
 
 
 
-  /** `full` adds the ignored files, statistics, and LFS list, which take seconds in a large work tree. */
+  /** `full` adds the ignored files and LFS list, which take seconds in a large work tree. */
   async loadFacts(force = false, full = false) {
     if (!this.backend() || this.mode !== "live") return null;
     const path = this.repoPath() ?? "";
@@ -5703,7 +5703,7 @@ export class ShellState {
     try {
       const value = await invoke<RepoFacts>("repo_facts", { path, full });
       if (!current()) return null;
-      const kept = !full && this.facts && this.factsPath === path ? { ignored: this.facts.ignored, weekday: this.facts.weekday, hour: this.facts.hour, lfs: this.facts.lfs, hot: this.facts.hot } : {};
+      const kept = !full && this.facts && this.factsPath === path ? { ignored: this.facts.ignored, lfs: this.facts.lfs } : {};
       this.facts = { ...value, ...kept };
       this.factsPath = path;
       return this.facts;

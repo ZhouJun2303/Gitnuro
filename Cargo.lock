@@ -259,6 +259,7 @@ name = "awegit-git"
 version = "2.1.6"
 dependencies = [
  "calamine",
+ "chrono",
  "gix",
  "imara-diff",
  "libc",

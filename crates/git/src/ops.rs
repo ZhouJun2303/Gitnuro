@@ -3687,25 +3687,13 @@ pub struct RepoFacts {
     pub bisect_log: String,
     pub template: String,
     pub head_message: String,
-    pub weekday: Vec<u32>,
-    pub hour: Vec<u32>,
     pub lfs: String,
-    pub hot: Vec<HotPath>,
-}
-
-/// A path that shows up often in recent history. Used by the statistics treemap.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HotPath {
-    pub path: String,
-    pub count: u32,
 }
 
 pub fn repo_facts(repo: &Path) -> Result<RepoFacts, Error> {
     std::thread::scope(|scope| {
         let ignored =
             scope.spawn(|| lines_of(repo, &["ls-files", "-o", "-i", "--exclude-standard"], 500));
-        let activity = scope.spawn(|| activity(repo));
         let lfs = scope.spawn(|| {
             if crate::lfs_available(repo) {
                 text_of(repo, &["lfs", "ls-files"])
@@ -3713,21 +3701,16 @@ pub fn repo_facts(repo: &Path) -> Result<RepoFacts, Error> {
                 String::new()
             }
         });
-        let hot = scope.spawn(|| hot_paths(repo));
         let brief = repo_facts_brief(repo)?;
-        let (weekday, hour) = activity.join().unwrap_or_default();
         Ok(RepoFacts {
             ignored: ignored.join().unwrap_or_default(),
-            weekday,
-            hour,
             lfs: lfs.join().unwrap_or_default(),
-            hot: hot.join().unwrap_or_default(),
             ..brief
         })
     })
 }
 
-/// Bisect state, the commit template, and the `HEAD` message. The lists and statistics stay empty.
+/// Bisect state, the commit template, and the `HEAD` message.
 pub fn repo_facts_brief(repo: &Path) -> Result<RepoFacts, Error> {
     let bisect_log = if crate::flow::git_dir(repo)
         .is_ok_and(|dir| matches!(dir.join("BISECT_LOG").try_exists(), Ok(false)))
@@ -3742,34 +3725,8 @@ pub fn repo_facts_brief(repo: &Path) -> Result<RepoFacts, Error> {
         bisect_log,
         template: commit_template(repo),
         head_message: text_of(repo, &["log", "-1", "--format=%B"]),
-        weekday: Vec::new(),
-        hour: Vec::new(),
         lfs: String::new(),
-        hot: Vec::new(),
     })
-}
-
-fn hot_paths(repo: &Path) -> Vec<HotPath> {
-    let mut counts = std::collections::BTreeMap::<String, u32>::new();
-    for line in text_of(
-        repo,
-        &["log", "-n", "400", "--name-only", "--pretty=format:"],
-    )
-    .lines()
-    {
-        let path = line.trim();
-        if path.is_empty() {
-            continue;
-        }
-        *counts.entry(path.to_string()).or_default() += 1;
-    }
-    let mut hot: Vec<HotPath> = counts
-        .into_iter()
-        .map(|(path, count)| HotPath { path, count })
-        .collect();
-    hot.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.path.cmp(&b.path)));
-    hot.truncate(24);
-    hot
 }
 
 /// `-S` or `-G` search. The needle is one argv token, not a shell string.
@@ -3928,26 +3885,6 @@ fn commit_template(repo: &Path) -> String {
         }
     }
     BUILTIN_COMMIT_TEMPLATE.to_string()
-}
-
-fn activity(repo: &Path) -> (Vec<u32>, Vec<u32>) {
-    let mut weekday = vec![0; 7];
-    let mut hour = vec![0; 24];
-    for line in text_of(repo, &["log", "-n", "4000", "--format=%at"]).lines() {
-        let Ok(unix) = line.trim().parse::<i64>() else {
-            continue;
-        };
-        let days = unix.div_euclid(86_400);
-        let hour_index = (unix.rem_euclid(86_400) / 3_600) as usize;
-        let day_index = ((days + 4).rem_euclid(7)) as usize;
-        if day_index < 7 {
-            weekday[day_index] += 1;
-        }
-        if hour_index < 24 {
-            hour[hour_index] += 1;
-        }
-    }
-    (weekday, hour)
 }
 
 /// Parent directories of tracked files, plus the work tree root. Stops at `limit`.

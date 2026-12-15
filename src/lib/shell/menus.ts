@@ -273,7 +273,7 @@ export function repositoryItems(shell: ShellState) {
       { label: shell.tr("chrome.stash"), disabled: locked || shell.writeBlocked, run: () => shell.openStash([]) },
       { label: shell.tr("chrome.bisect"), disabled: locked || shell.writeBlocked, run: () => void shell.mutate({ action: "bisect", verb: shell.facts?.bisectActive ? "reset" : "start", rev: "" }).then(() => shell.loadFacts(true)) },
       { label: shell.tr("dialog.gitignore"), disabled: locked, run: () => { shell.draft = "node_modules/\ntarget/\n"; shell.dialog = "gitignore"; } },
-      { label: shell.tr("chrome.stats"), disabled: locked, run: () => { void shell.loadFacts(true, true); shell.dialog = "stats"; } },
+      { label: shell.tr("chrome.stats"), disabled: locked, run: () => { shell.dialog = "stats"; } },
       { label: shell.tr("chrome.lfsFiles"), disabled: locked, run: () => { void shell.loadFacts(true, true); shell.dialog = "lfs"; } },
       { label: shell.tr("chrome.githubRepo"), disabled: locked, run: () => { shell.draft = ""; shell.draftExtra = ""; shell.draftUser = ""; shell.privateRepo = false; shell.hostForge = "github"; shell.dialog = "github"; } },
       { label: shell.tr("chrome.activity"), shortcut: shortcutLabel("commandLog"), run: () => shell.openCommandLog() },

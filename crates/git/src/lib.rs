@@ -19,6 +19,7 @@ mod proc;
 mod pull;
 pub mod remote;
 mod status_fallback;
+pub mod statistics;
 mod submodule;
 mod timing;
 pub mod worktree;
@@ -73,7 +74,7 @@ pub use worktree::WorktreeRow;
 pub use ops::{
     approve_credential, cherry_preview, merge_preview, merge_state, merged_branches, perform, perform_stashed,
     pick_history, push_commit_target, repo_facts, repo_facts_brief, scan_repositories, search_commits, set_repo_author,
-    tracked_directories, HotPath, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
+    tracked_directories, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
     PushRefsKind, RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
 };
 
