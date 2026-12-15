@@ -169,12 +169,13 @@ async function fillSurface(shell: ShellState, id: string) {
   if (["fetch-progress", "pull-progress", "push-progress", "checkout-progress", "fetch-background-progress"].includes(id)) {
     const path = shell.repoPath() ?? "";
     const action = id.split("-")[0];
-    const job = { label: shell.taskLabel(action), percent: action === "push" ? 42 : null, depth: 1 };
+    const job = { label: shell.taskLabel(action), percent: null, depth: 1 };
     if (id === "fetch-background-progress") shell.backgroundJobs[shell.jobKey(path)] = job;
     else shell.jobs[shell.jobKey(path)] = job;
     acceptTask({ id: `lab-${id}`, path, action, label: job.label, targets: [], state: "running", dependsOn: [], revision: 0, queuedMs: 0, executeMs: 0, verifyMs: 0,
       phase: action === "fetch" ? "fetch" : ["pull", "checkout"].includes(action) ? "integration" : "operation",
-      percent: action === "pull" ? 50 : action === "checkout" ? 20 : action === "push" ? 42 : 33 });
+      percent: action === "pull" ? 50 : action === "checkout" ? 20 : action === "push" ? 66 : 33,
+      transfer: action === "push" ? { stage: "writing", percent: 42, current: 84, total: 200, throughput: "12.50 MiB | 1.25 MiB/s" } : null });
     return;
   }
   if (id === "sync-stash-conflict") {
@@ -668,8 +669,10 @@ async function fillSurface(shell: ShellState, id: string) {
     const repo = shell.repoPath() ?? "";
     const destination = `${repo.replace(/[\\/][^\\/]+$/, "")}/lab-clone`;
     shell.cloneJob = { name: "lab-clone", destination, workspace: shell.settings.currentWorkspace || "" };
-    shell.jobs = { ...shell.jobs, [shell.jobKey(destination)]: { label: "clone", percent: id === "clone-waiting" ? null : 42, depth: 1 } };
-    if (id === "clone-waiting") acceptTask({ id: "lab-clone-waiting", path: destination, action: "clone", label: "clone", targets: [], state: "running", dependsOn: [], revision: 0, queuedMs: 0, executeMs: 0, verifyMs: 0, phase: "operation", percent: 33 });
+    shell.jobs = { ...shell.jobs, [shell.jobKey(destination)]: { label: "clone", percent: null, depth: 1 } };
+    acceptTask({ id: `lab-${id}`, path: destination, action: "clone", label: "clone", targets: [], state: "running", dependsOn: [], revision: 0, queuedMs: 0, executeMs: 0, verifyMs: 0,
+      phase: "operation", percent: id === "clone-waiting" ? 33 : 66,
+      transfer: id === "clone-waiting" ? null : { stage: "receiving", percent: 42, current: 420, total: 1000, throughput: "12.50 MiB | 1.25 MiB/s" } });
     return;
   }
   if (id === "clone-done") {

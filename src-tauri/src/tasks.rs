@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use awegit_git::TransferProgress;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::Emitter;
@@ -32,6 +33,8 @@ pub struct Snapshot {
     pub state: String,
     pub phase: String,
     pub percent: u8,
+    // Explicit null clears the previous meter when the client merges snapshots.
+    pub transfer: Option<TransferProgress>,
     pub depends_on: Vec<String>,
     pub revision: u64,
     pub sequence: u64,
@@ -295,7 +298,7 @@ fn enqueue_in_lane(command: &str, args: &Value, target: PathBuf, lane: String) -
     let mut preview: HashMap<String, String> = ["name", "to", "branch", "rev", "start", "remote", "path"].into_iter().filter_map(|key| request.get(key).and_then(Value::as_str).map(|value| (key.to_string(), value.chars().take(1024).collect()))).collect();
     if action == "stashRename" { if let Some(message) = request.get("message").and_then(Value::as_str) { preview.insert("message".into(), message.chars().take(1024).collect()); } }
     let mut snapshot = Snapshot { id: id.clone(), path: target.to_string_lossy().into_owned(), action, label, preview, targets, target_count,
-        state: "queued".into(), phase: String::new(), percent: 0, depends_on, revision: super::changes::revision(&target), sequence: 0,
+        state: "queued".into(), phase: String::new(), percent: 0, transfer: None, depends_on, revision: super::changes::revision(&target), sequence: 0,
         refresh_scope: None, queued_ms: 0, execute_ms: 0, verify_ms: 0 };
     {
         let mut registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
@@ -348,12 +351,12 @@ pub fn run<T>(id: &str, body: impl FnOnce() -> Result<T, String>, outcome: impl 
     struct Scope(Option<String>);
     impl Drop for Scope { fn drop(&mut self) { CURRENT.with(|current| *current.borrow_mut() = self.0.take()); } }
     let _scope = Scope(CURRENT.with(|current| current.replace(Some(id.to_string()))));
-    update_progress(id, Progress::prepared);
+    update_progress(id, None, Progress::prepared);
     let task_id = id.to_string();
     let observer = Arc::new(move |event: awegit_git::flow::Event| observe(&task_id, &event));
     let task_id = id.to_string();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        awegit_git::with_transfer_progress(move |_, percent| update_progress(&task_id, |progress| progress.transfer(percent)), || {
+        awegit_git::with_transfer_details(move |_, transfer| report_transfer(&task_id, transfer), || {
             awegit_git::flow::observe(observer, || awegit_git::with_cancellation(token, body))
         })
     })).unwrap_or_else(|_| Err("Task stopped unexpectedly".into()));
@@ -372,6 +375,7 @@ fn finish(id: &str, state: &str) {
     let Some(task) = registry.tasks.get_mut(id) else { return };
     task.snapshot.state = state.to_string();
     task.progress.finish(state == "completed");
+    task.snapshot.transfer = None;
     task.snapshot.percent = task.progress.percent;
     if task.started.is_none() { task.snapshot.queued_ms = task.queued.elapsed().as_millis() as u64; }
     task.snapshot.revision = super::changes::revision(Path::new(&task.snapshot.path));
@@ -409,6 +413,7 @@ pub fn verifying() {
     if task.verifying.is_some() { return; }
     task.verifying = Some(Instant::now());
     task.progress.verifying();
+    task.snapshot.transfer = None;
     task.snapshot.percent = task.progress.percent;
     task.snapshot.phase = task.progress.phase.into();
     task.snapshot.state = if task.cancelled.load(Ordering::Acquire) { "cancelling" } else { "verifying" }.into();
@@ -419,15 +424,22 @@ pub fn verifying() {
 pub fn current_id() -> Option<String> { CURRENT.with(|current| current.borrow().clone()) }
 
 pub fn observe(id: &str, event: &awegit_git::flow::Event) {
-    update_progress(id, |progress| progress.observe(event));
+    update_progress(id, None, |progress| progress.observe(event));
 }
 
-fn update_progress(id: &str, update: impl FnOnce(&mut Progress)) {
+fn report_transfer(id: &str, transfer: &TransferProgress) {
+    update_progress(id, Some(transfer), |progress| progress.transfer(transfer.percent));
+}
+
+fn update_progress(id: &str, transfer: Option<&TransferProgress>, update: impl FnOnce(&mut Progress)) {
     let mut registry = registry().0.lock().unwrap_or_else(|error| error.into_inner());
     let Some(task) = registry.tasks.get_mut(id) else { return };
     if terminal(&task.snapshot.state) { return; }
     update(&mut task.progress);
-    if task.snapshot.phase == task.progress.phase && task.snapshot.percent == task.progress.percent { return; }
+    // Overall progress is monotonic. Git restarts the percentage for each transfer stage.
+    if task.snapshot.phase == task.progress.phase && task.snapshot.percent == task.progress.percent
+        && task.snapshot.transfer.as_ref() == transfer { return; }
+    task.snapshot.transfer = transfer.cloned();
     task.snapshot.phase = task.progress.phase.into();
     task.snapshot.percent = task.progress.percent;
     touch(&mut task.snapshot);
@@ -734,6 +746,36 @@ mod tests {
         let refs = slow_read.recv_timeout(timeout).unwrap().unwrap();
         assert!(refs.branches.iter().any(|branch| branch.name == "after"));
         assert!(!refs.branches.iter().any(|branch| branch.name == "before"));
+    }
+
+    #[test]
+    fn task_progress_publishes_git_resets_and_bytes_while_overall_progress_is_unchanged() {
+        let repo = Repo::new();
+        for (action, stage) in [("clone", "receiving"), ("push", "writing")] {
+            let id = enqueue("mutate", &json!({ "path": repo.0, "request": { "action": action } })).unwrap();
+            let snapshot = || list().into_iter().find(|task| task.id == id).unwrap();
+            run(&id, || {
+                let mut meter = TransferProgress { stage: "compressing", percent: 100, current: 8, total: 8, throughput: String::new() };
+                report_transfer(&id, &meter);
+                let mut prior = snapshot();
+                assert_eq!(prior.percent, 66);
+                for (percent, bytes) in [(3, 1), (3, 2), (78, 27)] {
+                    meter = TransferProgress { stage, percent, current: percent.into(), total: 100, throughput: format!("{bytes} MiB | 1 MiB/s") };
+                    report_transfer(&id, &meter);
+                    let next = snapshot();
+                    assert_eq!(next.percent, prior.percent);
+                    assert!(next.sequence > prior.sequence);
+                    assert_eq!(next.transfer.as_ref(), Some(&meter));
+                    prior = next;
+                }
+                verifying();
+                let verified = snapshot();
+                assert!(verified.transfer.is_none());
+                assert_eq!(serde_json::to_value(verified).unwrap().get("transfer"), Some(&Value::Null));
+                Ok(Value::Null)
+            }, ok).unwrap();
+            assert_eq!(snapshot().percent, 100);
+        }
     }
 
     #[test]
