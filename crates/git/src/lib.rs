@@ -19,6 +19,7 @@ mod proc;
 mod pull;
 pub mod remote;
 mod status_fallback;
+pub mod statistics;
 mod submodule;
 mod timing;
 pub mod worktree;
@@ -47,11 +48,11 @@ pub use conflict_agent::{
     ConflictAgentTask,
 };
 pub use cli::{
-    cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
+    add_git_fallback, cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,
     set_https_credentials, set_passphrase, set_progress, set_trace, stop_process_tree, use_bundled_git,
     common_repo_key, check_cancelled, cancel_token, check_path, with_cancellation, without_cancellation, with_operation_repo, GitRuntime, HttpsCredential, Session, Trace,
-    with_transfer_progress,
+    with_transfer_details, with_transfer_progress, TransferProgress,
 };
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};
@@ -73,7 +74,7 @@ pub use worktree::WorktreeRow;
 pub use ops::{
     approve_credential, cherry_preview, merge_preview, merge_state, merged_branches, perform, perform_stashed,
     pick_history, push_commit_target, repo_facts, repo_facts_brief, scan_repositories, search_commits, set_repo_author,
-    tracked_directories, HotPath, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
+    tracked_directories, MergeFile, MergePreview, MergeState, Mutation, RebaseStep,
     PushRefsKind, RepoFacts, RepositoryScan, ResetMode, ScanResult, SearchHit, TrackedDirs,
 };
 
@@ -283,10 +284,17 @@ fn gitoxide_changes(
 ) -> Result<(Vec<FileChange>, Vec<FileChange>), Error> {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
-    let iter = repo
-        .status(gix::progress::Discard)?
-        .untracked_files(gix::status::UntrackedFiles::Files)
-        .into_iter(patterns.iter().cloned())?;
+    let scan = repo.status(gix::progress::Discard)?
+        .untracked_files(gix::status::UntrackedFiles::Files);
+    // On Windows, concurrent metadata lookups start contending on large trees.
+    // Keep the normal settings for path-limited refreshes and small repositories.
+    #[cfg(windows)]
+    let scan = if patterns.is_empty() && repo.index_or_empty().is_ok_and(|index| index.entries().len() >= 50_000) {
+        scan.index_worktree_options_mut(|options| {
+            options.thread_limit = Some(options.thread_limit.unwrap_or(4).min(4));
+        })
+    } else { scan };
+    let iter = scan.into_iter(patterns.iter().cloned())?;
     for item in iter {
         match item? {
             gix::status::Item::TreeIndex(change) => push_staged(&mut staged, change),

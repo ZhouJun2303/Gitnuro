@@ -240,7 +240,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "awegit"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "awegit-git",
  "chrono",
@@ -256,9 +256,10 @@ dependencies = [
 
 [[package]]
 name = "awegit-git"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "calamine",
+ "chrono",
  "gix",
  "imara-diff",
  "libc",

@@ -329,12 +329,12 @@ test("batch stage failures preserve stale lock removal and retry", async ({ page
   } finally { rmSync(lock, { force: true }); }
 });
 
-test("renamed files keep their confirmed sides until the index result arrives", async ({ page }) => {
+for (const theme of ["apple", "light", "dark"]) test("renamed files keep their confirmed sides until the index result arrives (" + theme + ")", async ({ page }) => {
   test.setTimeout(60_000);
   const old = "tracked/file-00000.txt", renamed = "renamed.txt";
   git("mv", "--", old, renamed);
   try {
-    const errors = await open(page, "apple", "list");
+    const errors = await open(page, theme, "list");
     const held = await holdWrites(page);
     try {
       await row(page, "list", "staged", renamed).dblclick();
@@ -347,10 +347,9 @@ test("renamed files keep their confirmed sides until the index result arrives", 
     const filter = await filterUnstaged(page, renamed);
     await expect(row(page, "list", "unstaged", renamed)).toBeVisible();
     await filter.fill("");
-    // Native path-limited reset may leave the old path's deletion staged.
-    // The UI must show the actual result instead of guessing both boundaries.
     const cached = git("diff", "--cached", "--name-only").trim().split("\n").filter(Boolean);
     expect(cached).not.toContain(renamed);
+    expect(cached).not.toContain(old);
     await expect(page.locator(".staged-pane .pane-head .count")).toHaveText(String(cached.length));
     expect(readFileSync(resolve(repo, renamed), "utf8")).toBe("working\n");
     expect(errors).toEqual([]);
@@ -402,4 +401,29 @@ test("tracked deletions can stage and unstage before the first write completes",
     expect(git("diff", "--name-status")).toContain(`D\t${file}`);
     expect(errors).toEqual([]);
   } finally { writeFileSync(resolve(repo, file), contents); }
+});
+
+for (const theme of ["apple", "light", "dark"]) test("staged discard protects a recreated file (" + theme + ")", async ({ page }) => {
+  const file = "tracked/file-00000.txt";
+  const disk = resolve(repo, file);
+  const original = readFileSync(disk);
+  git("rm", "--cached", "--", file);
+  writeFileSync(disk, "recreated content\n");
+  try {
+    const errors = await open(page, theme, "list");
+    await row(page, "list", "staged", file).click({ button: "right" });
+    await page.locator('[data-layer="menu"] button').filter({ hasText: /丢弃修改/ }).first().click();
+    const selected = page.locator("[data-confirm-files] input:checked");
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toHaveAttribute("aria-label", file);
+    await page.locator("[data-confirm] [data-dialog-primary]").click();
+    await expect(row(page, "list", "staged", file)).toHaveCount(0);
+    await idle(page);
+    expect(git("diff", "--cached", "--name-only", "--", file)).toBe("");
+    expect(readFileSync(disk, "utf8")).toBe("recreated content\n");
+    expect(errors).toEqual([]);
+  } finally {
+    git("reset", "--quiet", "--no-refresh", "--", file);
+    writeFileSync(disk, original);
+  }
 });

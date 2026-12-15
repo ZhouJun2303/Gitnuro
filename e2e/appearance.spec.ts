@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openLabScene } from "./helpers";
 
 // Keep theme selection local to this test; the shared lab settings must stay intact.
@@ -30,6 +30,28 @@ async function appearance(page: Page) {
   });
 }
 
+async function previewPalette(button: Locator) {
+  const preview = button.locator(".theme-preview");
+  return {
+    canvas: await preview.evaluate((node) => getComputedStyle(node).backgroundColor),
+    chrome: await preview.locator(".theme-preview-bar").evaluate((node) => getComputedStyle(node).backgroundColor),
+    sidebar: await preview.locator(".theme-preview-side").evaluate((node) => getComputedStyle(node).backgroundColor),
+    accent: await preview.locator(".theme-preview-side i").first().evaluate((node) => getComputedStyle(node).color),
+  };
+}
+
+async function expectPalette(page: Page, palette: Awaited<ReturnType<typeof previewPalette>>, text: string, selection: string) {
+  await expect(page.locator(".shell")).toHaveCSS("background-color", palette.canvas);
+  await expect(page.locator(".shell")).toHaveCSS("color", text);
+  await expect(page.locator(".chrome")).toHaveCSS("background-color", palette.chrome);
+  await expect(page.locator(".sidebar")).toHaveCSS("background-color", palette.sidebar);
+  await expect(page.locator("[data-dialog-primary]")).toHaveCSS("background-color", palette.accent);
+  for (const selector of [".side.nav.selected", ".pref-nav-item.on"]) {
+    await expect(page.locator(selector)).toHaveCSS("background-color", selection);
+    await expect(page.locator(selector)).toHaveCSS("color", text);
+  }
+}
+
 test("three independent themes default to Apple and the selection survives reload", async ({ page }) => {
   await openLabScene(page, "prefs-appearance", ".theme-styles");
   const code = page.getByRole("button", { name: /VS Code 黑色/ });
@@ -38,11 +60,16 @@ test("three independent themes default to Apple and the selection survives reloa
   await expect(page.locator(".theme-style")).toHaveCount(3);
   await expect(apple).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "apple");
+  // Read each preview before switching so it cannot borrow colors from the active theme.
+  const graphite = await previewPalette(code);
   await code.click();
   await expect(code).toHaveAttribute("aria-pressed", "true");
+  await expectPalette(page, graphite, "rgb(224, 223, 229)", "rgb(65, 58, 79)");
   const dark = await appearance(page);
   expect(Math.max(...dark.surface)).toBeLessThan(60);
-  expect(Math.max(...dark.surface) - Math.min(...dark.surface)).toBeLessThanOrEqual(2);
+  expect(Math.max(...dark.surface) - Math.min(...dark.surface)).toBeLessThanOrEqual(8);
+
+  const classic = await previewPalette(white);
 
   const saved = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
     && response.request().postDataJSON().cmd === "save_settings"
@@ -59,6 +86,9 @@ test("three independent themes default to Apple and the selection survives reloa
   await white.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(white).toHaveAttribute("aria-pressed", "true");
+  await expectPalette(page, classic, "rgb(48, 47, 54)", "rgb(232, 226, 239)");
+  expect(classic.canvas).toBe("rgb(251, 250, 249)");
+  expect(classic.accent).toBe("rgb(112, 86, 136)");
   expect(await page.locator(".dialog").evaluate((node) => getComputedStyle(node).backdropFilter)).toBe("none");
   expect(await page.locator(".shell").evaluate((node) => getComputedStyle(node).backgroundImage)).toBe("none");
   await apple.click();
@@ -72,6 +102,37 @@ test("three independent themes default to Apple and the selection survives reloa
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(code).toHaveAttribute("aria-pressed", "true");
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`remote commit metadata keeps readable contrast in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openLabScene(page, "history-remote", ".history .commit-row.remote-only", { theme, locale: "zh" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const nav = await page.locator(".sidebar .side.nav.selected").boundingBox();
+    const tool = await page.locator(".sidebar .side-tool.on").boundingBox();
+    expect(tool!.y).toBeGreaterThan(nav!.y + nav!.height);
+    for (const selected of [false, true]) {
+      const row = page.locator(".history .commit-row.remote-only" + (selected ? ".selected" : ":not(.selected)")).first();
+      const contrast = await row.evaluate((node, selected) => {
+        // Account for the opacity applied to the entire author/date group.
+        const side = getComputedStyle(node.querySelector(".commit-side")!);
+        const surface = getComputedStyle(selected ? node : node.closest(".history-stage")!);
+        const rgb = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+        const bg = rgb(surface.backgroundColor);
+        const fg = rgb(side.color).map((c, i) => bg[i] + (c - bg[i]) * Number(side.opacity));
+        const luminance = (channels: number[]) => {
+          const [r, g, b] = channels.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+        return Math.max(ratio, 1 / ratio);
+      }, selected);
+      expect(contrast).toBeGreaterThanOrEqual(selected ? 4.5 : 7);
+    }
+    const run = process.env.AWEGIT_UI_AUDIT_RUN;
+    if (run) await page.screenshot({ path: `.lab/ui-audit/${run}/zh-${theme}/history-contrast.png` });
+  });
+}
 
 for (const theme of ["apple", "light", "dark"]) {
   test(`welcome actions remain usable in a narrow ${theme} window`, async ({ page }) => {

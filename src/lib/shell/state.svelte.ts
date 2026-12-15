@@ -4,6 +4,7 @@ import { invoke, traceOperation } from "../perf";
 import { listen, emit } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { watchPatchDrops } from "./patch-drop";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
@@ -74,7 +75,6 @@ import { watchOperationTasks } from "./task-monitor";
 import { cancelReads, HISTORY_READS, invalidateReads, isReadSuperseded } from "../read-scheduler";
 import { subscribeUpdate } from "../update-loop";
 import { mergeFields, mergeResponse } from "../reconcile";
-import { sceneById } from "../lab/scenes";
 
 const initialErrors = readErrorLog();
 
@@ -473,7 +473,7 @@ export class ShellState {
 
 
   /** Browser scene page. The desktop app keeps using Tauri. */
-  labPage = typeof window !== "undefined" && !this.desktopApp && new URLSearchParams(window.location.search).has("scene");
+  labPage = import.meta.env.DEV && typeof window !== "undefined" && !this.desktopApp && new URLSearchParams(window.location.search).has("scene");
 
 
   section = $state<"changes" | "history">("changes");
@@ -783,7 +783,7 @@ export class ShellState {
 
 
   settings = $state<Settings>(
-    this.desktopApp
+    !import.meta.env.DEV || this.desktopApp
       ? { ...this.defaultSettings }
       : {
           ...this.defaultSettings,
@@ -977,6 +977,7 @@ export class ShellState {
   cloneIntent = $state<"clone" | "init">("clone");
 
   cloneFromClipboard = $state(false);
+  cloneLargeRepo = $state(false);
 
   clipboardCloneUrls = new Set<string>();
 
@@ -1233,7 +1234,7 @@ export class ShellState {
 
   updateCancelRequested = false;
 
-  appVersion = $state("2.1.6");
+  appVersion = $state("2.1.7");
 
   appInfo = $state<AppInfo | null>(null);
 
@@ -1387,10 +1388,10 @@ export class ShellState {
 
 
   /** All paths shown in the stash dialog. */
-  stashFiles = $state<string[]>([]);
+  stashFiles = $state.raw<string[]>([]);
 
   /** Paths currently selected in the stash dialog. */
-  stashSelectedFiles = $state<string[]>([]);
+  stashSelectedFiles = $state.raw<string[]>([]);
 
 
   flowKind = $state("feature");
@@ -1476,7 +1477,8 @@ export class ShellState {
   menuOpener: HTMLElement | null = null;
 
 
-  confirmAsk = $state<ConfirmAsk | null>(null);
+  // File arrays are immutable snapshots. Editable revert options own their reactive state.
+  confirmAsk = $state.raw<ConfirmAsk | null>(null);
 
 
   imageMode = $state<"side" | "swipe" | "onion" | "pixel">("side");
@@ -1985,6 +1987,7 @@ export class ShellState {
   stagedSizes = $state.raw<{ repo: string; key: string; bytes: Record<string, number> } | null>(null);
   stagedSizeFailed = $state(false);
   private stagedSizeGen = 0;
+  private stagedSizeRead: Promise<void> | null = null;
 
   /** Staged content that the next commit will contain. Missing paths count as zero. */
   stagedSizeKey = $derived(
@@ -2152,6 +2155,7 @@ export class ShellState {
   operationTasks = $state.raw<OperationTask[]>([]);
   refView = $derived(projectRefs(this.refs, this.operationTasks, this.repoPath() ?? "", this.contextRevision));
   writeBlocked = $derived(this.switching || this.mode !== "live");
+  patchImportBlocked = $derived(this.writeBlocked || !!this.progress || this.conflicted);
   commitPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "commit_changes" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   flowPending = $derived(this.writeBlocked || this.operationTasks.some((task) => !taskDone(task) && ["merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "abort", "continue", "skip", "bisect"].includes(task.action) && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message"));
@@ -2201,7 +2205,7 @@ export class ShellState {
       addRemote: "chrome.remotes", removeRemote: "menu.remove", setRemoteUrl: "chrome.remotes",
       stash: "chrome.stash", stashPaths: "chrome.stash", stashRename: "menu.renameStash", stashPatch: "menu.stashPatch",
       stageHunk: "menu.stageHunk", stageLine: "menu.stageLine", stageLines: "menu.stageLines", stagePaths: "menu.stage",
-      discardHunk: "menu.discardHunk", discardLine: "menu.discardLine", discardLines: "menu.discardLines", discard: "chrome.discardSelected", discardPaths: "chrome.discardSelected", discardUnstaged: "chrome.discardSelected",
+      discardHunk: "menu.discardHunk", discardLine: "menu.discardLine", discardLines: "menu.discardLines", discard: "chrome.discardSelected", discardPaths: "chrome.discardSelected", discardStaged: "chrome.discardSelected", discardUnstaged: "chrome.discardSelected",
       delete: "chrome.deleteSelected", deletePaths: "chrome.deleteSelected", restoreFile: "menu.restoreFile", reword: "dialog.rewordAction", bisect: "chrome.bisect",
       appendIgnore: "dialog.gitignore", writeGitignore: "dialog.gitignore", writeMailmap: "chrome.mailmap", applyPatch: "flow.applyPatch",
       abort: "chrome.abort", continue: "chrome.continueAction", skip: "chrome.skip", resolve: "flow.resolveFile", resolvePaths: "flow.resolvePaths",
@@ -2285,8 +2289,11 @@ export class ShellState {
     return this.currentTask ?? (this.showingClone ? this.repositoryTask(this.cloneJob?.destination) : undefined);
   });
 
+  workTransfer = $derived(this.workTask?.state === "running" ? this.workTask.transfer : null);
+
   workPercent = $derived.by(() => {
     if (this.workDepth <= 0) return null;
+    if (this.workTransfer) return this.workTransfer.percent;
     if (this.workTask?.percent != null) return this.workTask.percent;
     if (this.workTask?.state === "queued") return 0;
     if ((this.currentJob?.depth ?? 0) > 0) return this.currentJob?.percent ?? 0;
@@ -2299,6 +2306,11 @@ export class ShellState {
     if (task.state === "queued") return this.tr("chrome.taskQueued");
     if (task.state === "verifying") return this.tr("chrome.taskVerifying");
     if (task.state === "cancelling") return this.tr("chrome.taskCancelling");
+    const transfer = this.workTransfer;
+    if (transfer) {
+      const detail = transfer.throughput || `${transfer.current}/${transfer.total}`;
+      return `${this.tr(`flow.phase-${transfer.stage}`)} · ${detail}`;
+    }
     return task.phase ? this.tr(`flow.phase-${task.phase}`) : "";
   });
 
@@ -3613,9 +3625,11 @@ export class ShellState {
 
 
   async bootLab() {
+    if (!import.meta.env.DEV) return;
     const params = new URLSearchParams(window.location.search);
     const id = params.get("scene") ?? "";
     try {
+      const { sceneById } = await import("../lab/scenes");
       const { applyLabScene } = await import("../lab/apply");
       const item = sceneById(id);
       if (!item) throw new Error(`未知场景 ${id}`);
@@ -3818,7 +3832,7 @@ export class ShellState {
 
 
   noteProgress(path: string, percent: number) {
-    // Task snapshots already map Git transfer progress into the whole command.
+    // Repository tasks carry their own Git meter, including stage resets.
     if (this.repositoryTask(path)?.percent != null) return;
     const key = this.jobKey(path);
     const background = this.backgroundJobs[key];
@@ -3839,11 +3853,11 @@ export class ShellState {
 
   noteTaskProgress(task: OperationTask) {
     if (task.percent == null || task.state === "queued") return;
+    const percent = task.state === "running" && task.transfer ? task.transfer.percent : task.percent;
     const key = this.jobKey(task.path);
-    const job = this.jobs[key];
-    const background = this.backgroundJobs[key];
-    if (background) this.backgroundJobs[key] = { ...background, percent: task.percent };
-    else if (job) this.jobs[key] = { ...job, percent: task.percent };
+    const jobs = this.backgroundJobs[key] ? this.backgroundJobs : this.jobs;
+    const job = jobs[key];
+    if (job && job.percent !== percent) jobs[key] = { ...job, percent };
   }
 
 
@@ -4009,6 +4023,17 @@ export class ShellState {
 
   /** Read staged blob sizes after the list settles. A stale header never blocks staging. */
   async loadStagedSizes(gen: number, repo: string, files: string[], key: string) {
+    // A refresh may arrive while Git is still reading the previous index.
+    // Only the latest settled selection may start another read.
+    if (this.stagedSizeRead) await this.stagedSizeRead;
+    if (gen !== this.stagedSizeGen) return;
+    const read = this.readStagedSizes(gen, repo, files, key);
+    this.stagedSizeRead = read;
+    try { await read; }
+    finally { if (this.stagedSizeRead === read) this.stagedSizeRead = null; }
+  }
+
+  private async readStagedSizes(gen: number, repo: string, files: string[], key: string) {
     try {
       const rows = await invoke<StagedFileSize[]>("staged_sizes", { path: repo, files });
       if (gen !== this.stagedSizeGen) return;
@@ -4399,11 +4424,12 @@ export class ShellState {
       case "revert":
         return { title: this.tr("dialog.revert"), command: this.gitLine(["revert", request.noCommit ? "--no-commit" : "", text("rev")]) };
       case "discard":
-        return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--worktree", "--source=HEAD", "--recurse-submodules", "--", text("file")]) };
+        return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--staged", "--worktree", "--source=HEAD", "--no-recurse-submodules", "--", text("file")]) };
       case "discardPaths":
+      case "discardStaged":
       case "discardUnstaged": {
         const files = Array.isArray(request.files) ? request.files.map((file) => String(file)) : [];
-        const source = action === "discardPaths" ? ["--source=HEAD", "--recurse-submodules"] : [];
+        const source = action === "discardUnstaged" ? [] : ["--staged", "--source=HEAD", "--no-recurse-submodules"];
         return { title: this.tr("chrome.discardSelected"), command: this.gitLine(["restore", "--worktree", ...source, "--", ...files.slice(0, 8)]) };
       }
       case "resolvePaths": {
@@ -5676,7 +5702,7 @@ export class ShellState {
 
 
 
-  /** `full` adds the ignored files, statistics, and LFS list, which take seconds in a large work tree. */
+  /** `full` adds the ignored files and LFS list, which take seconds in a large work tree. */
   async loadFacts(force = false, full = false) {
     if (!this.backend() || this.mode !== "live") return null;
     const path = this.repoPath() ?? "";
@@ -5686,7 +5712,7 @@ export class ShellState {
     try {
       const value = await invoke<RepoFacts>("repo_facts", { path, full });
       if (!current()) return null;
-      const kept = !full && this.facts && this.factsPath === path ? { ignored: this.facts.ignored, weekday: this.facts.weekday, hour: this.facts.hour, lfs: this.facts.lfs, hot: this.facts.hot } : {};
+      const kept = !full && this.facts && this.factsPath === path ? { ignored: this.facts.ignored, lfs: this.facts.lfs } : {};
       this.facts = { ...value, ...kept };
       this.factsPath = path;
       return this.facts;
@@ -8199,7 +8225,7 @@ export class ShellState {
 
 
 
-  sampleRecent = [
+  sampleRecent = !import.meta.env.DEV ? [] : [
     "D:\\work\\MyTest",
     "D:\\work\\VPNCloudRelay",
     "D:\\personal\\TinyCar",
@@ -8208,7 +8234,7 @@ export class ShellState {
   ];
 
 
-  sampleCatalog = [
+  sampleCatalog = !import.meta.env.DEV ? [] : [
     ...this.sampleRecent,
     "D:\\work\\ExcelMergeDiffTools_B\\left",
     "D:\\work\\ExcelMergeDiffTools_B\\right",
@@ -8821,7 +8847,7 @@ export class ShellState {
     if (!root) return;
     if (action === "exit") {
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat || (this.dialog === "stats" && !this.confirmAsk)) return;
       const search = event.target;
       if (search instanceof HTMLInputElement && search.hasAttribute("data-dialog-search") && search.value) {
         search.value = "";
@@ -9341,6 +9367,7 @@ export class ShellState {
     onMount(() => {
     const stopTasks = subscribeTasks((tasks) => { this.operationTasks = tasks; });
     const stopTaskMonitor = watchOperationTasks(this);
+    const stopPatchDrops = watchPatchDrops(this);
     const onMouseNav = (event: MouseEvent) => {
     if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
@@ -9413,6 +9440,7 @@ export class ShellState {
     stopClipboardClone();
     stopTasks();
     stopTaskMonitor();
+    stopPatchDrops();
     stopLocale();
     stopAppearance();
     stopHistoryScope();

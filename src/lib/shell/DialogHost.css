@@ -170,23 +170,6 @@
     border-radius: 50%;
   }
 
-.treemap { display: flex; flex-wrap: wrap; gap: 4px; min-height: 72px; }
-
-.treemap span { flex: 1 1 88px; min-width: 72px; padding: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: color-mix(in srgb, var(--accent) 25%, transparent); border-radius: var(--radius-sm); font-size: 11px; }
-
-.stats-row {
-    display: flex;
-    gap: 4px;
-    flex-wrap: wrap;
-    margin-bottom: 8px;
-  }
-
-.stats-row span {
-    min-width: 1.6em;
-    text-align: center;
-    font-size: 11px;
-  }
-
 .path-picker {
     display: flex;
     flex-direction: column;

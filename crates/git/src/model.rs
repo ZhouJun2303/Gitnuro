@@ -1750,7 +1750,7 @@ fn nul_records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter_map(|record| record.strip_suffix(&[0]))
 }
 
-fn parse_name_status(bytes: &[u8]) -> Vec<FileChange> {
+pub(crate) fn parse_name_status(bytes: &[u8]) -> Vec<FileChange> {
     let mut records = nul_records(bytes);
     let mut files = Vec::new();
     while let Some(status) = records.next() {
@@ -2156,14 +2156,17 @@ pub(crate) fn in_progress_in(dir: &Path) -> Result<Option<InProgress>, Error> {
 
 fn local_branches(repo: &Path) -> Result<Vec<BranchRow>, Error> {
     let has_checkout = !crate::open_repo(repo).is_ok_and(|repo| repo.is_bare());
-    let output = run(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname:lstrip=2)%09%(upstream:short)%09%(upstream:track)%09%(HEAD)%09%(upstream)",
-            "refs/heads",
-        ],
-    )?;
+    // Each upstream atom makes Git resolve tracking configuration for every
+    // branch. Include global and conditional config, and keep Git's full
+    // tracking calculation whenever any branch has a configured upstream.
+    let plain = run_output(repo, &["config", "--get-regexp", r"^branch\..*\.merge$"])
+        .is_ok_and(|output| output.status.code() == Some(1) && output.stderr.is_empty());
+    let format = if plain {
+        "--format=%(refname:lstrip=2)%09%09%09%(HEAD)"
+    } else {
+        "--format=%(refname:lstrip=2)%09%(upstream:short)%09%(upstream:track)%09%(HEAD)%09%(upstream)"
+    };
+    let output = run(repo, &["for-each-ref", format, "refs/heads"])?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut branches = Vec::new();
     for line in text.lines() {

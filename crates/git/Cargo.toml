@@ -1,11 +1,12 @@
 [package]
 name = "awegit-git"
-version = "2.1.6"
+version = "2.1.7"
 edition = "2021"
 description = "Git status, diff, and index changes for AweGit"
 
 [dependencies]
 calamine = { version = "0.39", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 gix = { version = "0.73", default-features = false, features = ["status", "parallel"] }
 imara-diff = { version = "0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }

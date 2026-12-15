@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::Error;
 
-static BUNDLED_GIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static BUNDLED_GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcessKind {
@@ -39,7 +39,17 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 static TRACE: std::sync::OnceLock<Trace> = std::sync::OnceLock::new();
 static PROGRESS: Mutex<Option<ProgressHook>> = Mutex::new(None);
 
-type ProgressHook = Arc<dyn Fn(&str, u8) + Send + Sync>;
+/// One Git progress meter. Each stage has its own denominator and can restart at zero.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TransferProgress {
+    pub stage: &'static str,
+    pub percent: u8,
+    pub current: u64,
+    pub total: u64,
+    pub throughput: String,
+}
+
+type ProgressHook = Arc<dyn Fn(&str, &TransferProgress) + Send + Sync>;
 
 /// Called after each `git` child exits.
 ///
@@ -58,7 +68,7 @@ pub fn set_trace(hook: Trace) {
 /// so the percent arrives even when stderr is not a terminal.
 pub fn set_progress(hook: impl Fn(&str, u8) + Send + Sync + 'static) {
     if let Ok(mut slot) = PROGRESS.lock() {
-        *slot = Some(Arc::new(hook));
+        *slot = Some(Arc::new(move |path, transfer| hook(path, transfer.percent)));
     }
 }
 
@@ -67,9 +77,42 @@ fn progress_hook() -> Option<ProgressHook> {
         .or_else(|| PROGRESS.lock().ok().and_then(|guard| guard.clone()))
 }
 
+pub(crate) fn report_clone_progress(repo: &Path, stage: &'static str, current: usize, total: usize, percent: u8) {
+    if let Some(hook) = progress_hook() {
+        hook(&operation_path(repo).display().to_string(), &TransferProgress {
+            stage, percent, current: current as u64, total: total as u64, throughput: String::new(),
+        });
+    }
+}
+
+/// Each fetch starts its own meters. Only count objects received for this batch,
+/// and commit its final count once Git has installed the pack successfully.
+pub(crate) fn with_batch_progress(
+    repo: &Path, done: usize, count: usize, total: usize, fetch: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(hook) = progress_hook() else { return fetch() };
+    let path = operation_path(repo).display().to_string();
+    let report = move |current: usize, throughput: String| hook(&path, &TransferProgress {
+        stage: "receiving", current: current as u64, total: total as u64,
+        percent: (current * 100 / total) as u8, throughput,
+    });
+    let update = report.clone();
+    with_transfer_details(move |_, transfer| {
+        if transfer.stage == "receiving" && transfer.total == count as u64 && transfer.current < transfer.total {
+            update(done + transfer.current as usize, transfer.throughput.clone());
+        }
+    }, fetch)?;
+    report(done + count, String::new());
+    Ok(())
+}
+
+pub fn with_transfer_progress<T>(hook: impl Fn(&str, u8) + Send + Sync + 'static, body: impl FnOnce() -> T) -> T {
+    with_transfer_details(move |path, transfer| hook(path, transfer.percent), body)
+}
+
 /// Bind transfer output to the write that starts the process. The reader gets
 /// this callback before it moves to the stderr thread.
-pub fn with_transfer_progress<T>(hook: impl Fn(&str, u8) + Send + Sync + 'static, body: impl FnOnce() -> T) -> T {
+pub fn with_transfer_details<T>(hook: impl Fn(&str, &TransferProgress) + Send + Sync + 'static, body: impl FnOnce() -> T) -> T {
     struct Restore(Option<ProgressHook>);
     impl Drop for Restore {
         fn drop(&mut self) { TRANSFER_PROGRESS.with(|slot| slot.replace(self.0.take())); }
@@ -269,7 +312,38 @@ static PROCESS: Mutex<Process> = Mutex::new(Process {
 /// When `mingw64\bin\git.exe` sits beside that directory, later commands start it directly.
 /// The `cmd\git.exe` wrapper would otherwise open a console for the real git.
 pub fn use_bundled_git(dir: &Path) {
-    let _ = BUNDLED_GIT.set(dir.display().to_string());
+    let _ = BUNDLED_GIT.set(dir.to_path_buf());
+}
+
+pub(crate) fn can_retry_with_schannel() -> bool {
+    cfg!(windows) && BUNDLED_GIT.get().is_some()
+        && std::env::var_os("GIT_SSL_CAINFO").is_none()
+        && std::env::var_os("GIT_SSL_CAPATH").is_none()
+        && PROCESS.lock().is_ok_and(|state| state.session.ssl_ca.is_empty() && state.session.ssl_verify)
+}
+
+/// External tools keep the user's Git first. Expose only MinGit's cmd wrapper,
+/// so its Unix utilities cannot shadow native commands in the user's shell.
+pub fn add_git_fallback(command: &mut Command) {
+    if let Some(dir) = BUNDLED_GIT.get() {
+        append_git_dir(command, dir);
+    }
+}
+
+fn append_git_dir(command: &mut Command, dir: &Path) {
+    let configured = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    let path = match configured {
+        Some((_, Some(path))) => path.to_owned(),
+        Some((_, None)) => return,
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let mut paths: Vec<_> = std::env::split_paths(&path).filter(|p| !p.as_os_str().is_empty()).collect();
+    if !paths.iter().any(|p| p == dir) {
+        paths.push(dir.to_path_buf());
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
 }
 
 struct GitLaunch {
@@ -302,7 +376,7 @@ fn git_command() -> Command {
 
 fn resolve_launch() -> GitLaunch {
     if let Some(bundled) = BUNDLED_GIT.get() {
-        if let Some(found) = bundled_launch(Path::new(bundled)) {
+        if let Some(found) = bundled_launch(bundled) {
             return found;
         }
     }
@@ -775,7 +849,7 @@ fn run_prepared(
     author: AuthorMode,
     allow_failure: bool,
 ) -> Result<std::process::Output, Error> {
-    run_prepared_capped(repo, args, env, stdin_bytes, author, allow_failure, None)
+    run_prepared_output(repo, args, env, stdin_bytes, author, allow_failure, OutputMode::Buffered)
         .map(|(output, _)| output)
 }
 
@@ -791,7 +865,25 @@ pub fn run_capped(
     if CANCELLATION.with(|slot| slot.borrow().as_ref().is_some_and(|token| token.load(Ordering::Acquire))) {
         return Err(Error::Git("awegit:cancelled:".into()));
     }
-    run_prepared_capped(repo, args, &[], None, AuthorMode::Both, false, Some(limit))
+    run_prepared_output(repo, args, &[], None, AuthorMode::Both, false, OutputMode::Capped(limit))
+}
+
+enum OutputMode<'a> {
+    Buffered,
+    Capped(usize),
+    Stream(&'a mut dyn FnMut(&mut dyn Read) -> std::io::Result<()>),
+}
+
+/// Process arbitrarily long output on the calling worker, retaining normal
+/// process tracking, concurrent stdin/stderr and Git error handling.
+pub(crate) fn run_stream(
+    repo: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    mut consume: impl FnMut(&mut dyn Read) -> std::io::Result<()>,
+) -> Result<(), Error> {
+    run_prepared_output(repo, args, &[], stdin, AuthorMode::Both, false, OutputMode::Stream(&mut consume))?;
+    Ok(())
 }
 
 /// Run a command with many pathspecs. Short lists stay on the command line; long
@@ -833,18 +925,18 @@ pub(crate) fn run_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_prepared_capped(
+fn run_prepared_output(
     repo: &Path,
     args: &[&str],
     env: &[(&str, &str)],
     stdin_bytes: Option<&[u8]>,
     author: AuthorMode,
     allow_failure: bool,
-    cap: Option<usize>,
+    mode: OutputMode<'_>,
 ) -> Result<(std::process::Output, bool), Error> {
     check_cancelled()?;
     let mut flow_command = crate::flow::CommandSpan::start(args);
-    let progress = if cap.is_none() && command_verb(args).is_some_and(|verb| matches!(verb,
+    let progress = if matches!(mode, OutputMode::Buffered) && command_verb(args).is_some_and(|verb| matches!(verb,
         "fetch" | "pull" | "push" | "clone" | "checkout" | "switch" | "restore" | "submodule" |
         "worktree" | "lfs" | "merge" | "rebase" | "cherry-pick" | "revert" | "reset" | "stash" | "add" | "apply")) {
         progress_hook()
@@ -941,9 +1033,9 @@ fn run_prepared_capped(
                 })
             })
         });
-        let (output, truncated) = if let Some(limit) = cap {
-            let (output, truncated) = stream_output_capped(&mut child, limit);
-            (output, truncated)
+        let (output, truncated) = if !matches!(mode, OutputMode::Buffered) {
+            drop(child.stdin.take());
+            read_piped_output(&mut child, mode)
         } else if let Some(progress) = progress {
             (
                 stream_output(&mut child, progress, owned.display().to_string()),
@@ -1025,10 +1117,10 @@ fn run_prepared_capped(
     }))
 }
 
-/// Read stdout until `limit` bytes, then stop the child. Stderr is drained in parallel.
-fn stream_output_capped(
+/// Drain stderr in parallel with a bounded or streaming stdout reader.
+fn read_piped_output(
     child: &mut Child,
-    limit: usize,
+    mode: OutputMode<'_>,
 ) -> (Result<std::process::Output, Error>, bool) {
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -1037,22 +1129,30 @@ fn stream_output_capped(
         .spawn(move || drain(stderr_pipe));
     let mut stdout = Vec::new();
     let mut truncated = false;
+    let mut read_error = None;
     if let Some(mut pipe) = stdout_pipe {
-        let mut chunk = [0u8; 16 * 1024];
-        loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let room = limit.saturating_sub(stdout.len());
-                    if read > room {
-                        stdout.extend_from_slice(&chunk[..room]);
-                        truncated = true;
-                        stop_process_tree(child.id());
-                        break;
+        if let OutputMode::Stream(consume) = mode {
+            if let Err(source) = consume(&mut pipe) {
+                read_error = Some(Error::Read { path: "git stdout".into(), source });
+                stop_process_tree(child.id());
+            }
+        } else if let OutputMode::Capped(limit) = mode {
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        let room = limit.saturating_sub(stdout.len());
+                        if read > room {
+                            stdout.extend_from_slice(&chunk[..room]);
+                            truncated = true;
+                            stop_process_tree(child.id());
+                            break;
+                        }
+                        stdout.extend_from_slice(&chunk[..read]);
                     }
-                    stdout.extend_from_slice(&chunk[..read]);
+                    Err(_) => break,
                 }
-                Err(_) => break,
             }
         }
     }
@@ -1064,6 +1164,9 @@ fn stream_output_capped(
         .ok()
         .and_then(|task| task.join().ok())
         .unwrap_or_default();
+    if let Some(error) = read_error {
+        return (Err(error), false);
+    }
     (
         Ok(std::process::Output {
             status,
@@ -1122,7 +1225,7 @@ fn read_stderr(pipe: Option<impl Read>, progress: ProgressHook, repo: String) ->
     let mut buf = Vec::new();
     let mut pending = Vec::new();
     let mut latest = None;
-    let mut published = None;
+    let mut published: Option<TransferProgress> = None;
     let mut next_update = std::time::Instant::now();
     let mut chunk = [0u8; 1024];
     loop {
@@ -1132,60 +1235,65 @@ fn read_stderr(pipe: Option<impl Read>, progress: ProgressHook, repo: String) ->
                 buf.extend_from_slice(&chunk[..n]);
                 pending.extend_from_slice(&chunk[..n]);
                 if let Some(end) = pending.iter().rposition(|byte| matches!(*byte, b'\r' | b'\n')) {
-                    latest = latest_percent(&pending[..=end]).or(latest);
+                    latest = latest_transfer(&pending[..=end]).or(latest);
                     pending.drain(..=end);
                 }
                 let now = std::time::Instant::now();
-                // A server-side hook can leave the pipe quiet after the last transfer line.
-                if let Some(percent) = latest.filter(|percent| {
-                    Some(*percent) != published && (*percent == 100 || now >= next_update)
+                // Don't throttle the first update of a new meter or the last one before a quiet hook.
+                if let Some(transfer) = latest.as_ref().filter(|transfer| {
+                    Some(*transfer) != published.as_ref() && (transfer.percent == 100 || now >= next_update
+                        || published.as_ref().is_some_and(|last| last.stage != transfer.stage))
                 }) {
-                    progress(&repo, percent);
-                    published = latest;
+                    progress(&repo, transfer);
+                    published = latest.take();
                     next_update = now + std::time::Duration::from_millis(50);
                 }
             }
         }
     }
     // Deliver the last actual measurement before the command's completion event.
-    if let Some(percent) = latest_percent(&pending).or(latest).filter(|percent| Some(*percent) != published) {
-        progress(&repo, percent);
+    if let Some(transfer) = latest_transfer(&pending).or(latest).filter(|value| Some(value) != published.as_ref()) {
+        progress(&repo, &transfer);
     }
     buf
 }
 
-fn latest_percent(bytes: &[u8]) -> Option<u8> {
+fn latest_transfer(bytes: &[u8]) -> Option<TransferProgress> {
     bytes.rsplit(|byte| matches!(*byte, b'\r' | b'\n'))
-        .find_map(|line| percent_in(&String::from_utf8_lossy(line)))
+        .find_map(|line| transfer_in(&String::from_utf8_lossy(line)))
 }
 
-/// Last `N% (` on a git progress line. Other text is ignored.
-fn percent_in(text: &str) -> Option<u8> {
-    let bytes = text.as_bytes();
-    let mut found = None;
-    for index in 0..bytes.len() {
-        if bytes[index] != b'%' {
-            continue;
-        }
-        let mut start = index;
-        while start > 0 && bytes[start - 1].is_ascii_digit() {
-            start -= 1;
-        }
-        if start == index {
-            continue;
-        }
-        let after = text[index + 1..].trim_start();
-        if !after.starts_with('(') {
-            continue;
-        }
-        let Ok(percent) = text[start..index].parse::<u8>() else {
-            continue;
-        };
-        if percent <= 100 {
-            found = Some(percent);
-        }
-    }
-    found
+fn transfer_in(line: &str) -> Option<TransferProgress> {
+    let (before, after) = line.rsplit_once('%')?;
+    let prefix = before.trim_end_matches(|c: char| c.is_ascii_digit());
+    let percent = before[prefix.len()..].parse::<u8>().ok()?;
+    if percent > 100 { return None; }
+    let (counts, tail) = after.trim_start().strip_prefix('(')?.split_once(')')?;
+    let (current, total) = counts.split_once('/')?;
+    // Only forward known labels and numeric measurements, never arbitrary remote stderr.
+    let label = prefix.trim_end_matches([' ', ':', '：']).rsplit([':', '：']).next()?.trim();
+    let stage = match label {
+        "Counting objects" | "对象计数中" => "counting",
+        "Compressing objects" | "压缩对象中" => "compressing",
+        "Receiving objects" | "接收对象中" => "receiving",
+        "Writing objects" | "写入对象中" => "writing",
+        "Resolving deltas" | "处理 delta 中" => "resolving",
+        "Updating files" | "正在更新文件" => "updating",
+        "Filtering content" | "过滤内容" => "filtering",
+        "Downloading LFS objects" => "lfsDownload",
+        "Uploading LFS objects" => "lfsUpload",
+        _ => "transfer",
+    };
+    let data = tail.trim_start_matches([',', '，', ' ']).trim_end();
+    let throughput = data.split_once(" | ").and_then(|(size, speed)| {
+        let rate = speed.split_once("/s")?.0;
+        let quantity = |value: &str| value.split_once(' ').is_some_and(|(number, unit)| {
+            !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'.' | b','))
+                && matches!(unit, "B" | "bytes" | "KiB" | "MiB" | "GiB" | "TiB" | "KB" | "kB" | "MB" | "GB" | "TB")
+        });
+        (data.len() <= 80 && quantity(size) && quantity(rate)).then(|| format!("{size} | {rate}/s"))
+    }).unwrap_or_default();
+    Some(TransferProgress { stage, percent, current: current.trim().parse().ok()?, total: total.trim().parse().ok()?, throughput })
 }
 
 /// Output tail for a failure the caller will surface. Expected non-zero exits stay empty.
@@ -1715,28 +1823,37 @@ mod progress_tests {
     use std::io::{self, Read};
     use std::sync::{mpsc, Arc};
 
-    use super::{failure_note, percent_in, progress_args, read_stderr, settle_stderr};
+    use super::{failure_note, latest_transfer, progress_args, read_stderr, settle_stderr, transfer_in, TransferProgress};
 
     #[test]
     fn reads_the_latest_git_percent() {
-        assert_eq!(
-            percent_in("Receiving objects:  45% (10/22), 1 KiB | 1 MiB/s"),
-            Some(45)
-        );
-        assert_eq!(
-            percent_in("remote: Counting objects: 100% (15/15), done."),
-            Some(100)
-        );
-        assert_eq!(
-            percent_in("Writing objects: 100% (11/11), done.\rReceiving objects: 3% (1/30)"),
-            Some(3)
-        );
-        assert_eq!(
-            percent_in("Downloading LFS objects:   0% (0/2), 0 B | 0 B/s"),
-            Some(0)
-        );
-        assert_eq!(percent_in("nothing to report"), None);
-        assert_eq!(percent_in("already 100% complete"), None);
+        assert_eq!(transfer_in("Receiving objects:  45% (10/22), 1 KiB | 1 MiB/s"), Some(TransferProgress {
+            stage: "receiving", percent: 45, current: 10, total: 22, throughput: "1 KiB | 1 MiB/s".into(),
+        }));
+        assert_eq!(transfer_in("remote: Counting objects: 100% (15/15), done.").unwrap().stage, "counting");
+        assert_eq!(latest_transfer(b"Writing objects: 100% (11/11), done.\rReceiving objects: 3% (1/30)").unwrap().percent, 3);
+        assert_eq!(transfer_in("Downloading LFS objects:   0% (0/2), 0 B | 0 B/s").unwrap().percent, 0);
+        assert_eq!(transfer_in("Uploading LFS objects: 100% (2/2), 32 MB | 4.2 MB/s, done.").unwrap().throughput, "32 MB | 4.2 MB/s");
+        assert_eq!(transfer_in("接收对象中：  12% (12/100)").unwrap().stage, "receiving");
+        assert_eq!(transfer_in("remote: unknown: 3% (1/30), message | text/s").unwrap().throughput, "");
+        assert_eq!(transfer_in("nothing to report"), None);
+        assert_eq!(transfer_in("already 100% complete"), None);
+        assert_eq!(transfer_in("Receiving objects: 600% (6/1)"), None);
+    }
+
+    #[test]
+    fn sends_new_stages_and_changed_throughput_even_at_the_same_percent() {
+        let (send, receive) = mpsc::channel();
+        let pipe = b"remote: Counting objects: 100% (10/10)\r".as_slice()
+            .chain(b"remote: Compressing objects: 100% (5/5)\r".as_slice())
+            .chain(b"Receiving objects:  10% (1/".as_slice())
+            .chain(b"10), 2 MiB | 1 MiB/s\r".as_slice())
+            .chain(b"Receiving objects:  10% (1/10), 5 MiB | 3 MiB/s\r".as_slice());
+        read_stderr(Some(pipe), Arc::new(move |_, transfer| send.send(transfer.clone()).unwrap()), "repo".into());
+        let reports: Vec<_> = receive.try_iter().collect();
+        assert_eq!(reports.iter().map(|t| (t.stage, t.percent)).collect::<Vec<_>>(),
+            [("counting", 100), ("compressing", 100), ("receiving", 10), ("receiving", 10)]);
+        assert_eq!(reports[3].throughput, "5 MiB | 3 MiB/s");
     }
 
     #[test]
@@ -1754,7 +1871,7 @@ mod progress_tests {
         let pipe = b"Writing objects: 99% (99/100)\r".as_slice()
             .chain(b"Writing objects: 100% (100/100), done.\n".as_slice())
             .chain(RemoteWait(receive));
-        read_stderr(Some(pipe), Arc::new(move |_, percent| send.send(percent).unwrap()), "repo".into());
+        read_stderr(Some(pipe), Arc::new(move |_, transfer| send.send(transfer.percent).unwrap()), "repo".into());
     }
 
     #[test]
@@ -1896,13 +2013,19 @@ mod launch_tests {
 
     use super::{bundled_launch, launch_beside};
 
+    fn shim_path(root: &Path) -> PathBuf {
+        root.join("cmd")
+            .join("git")
+            .with_extension(std::env::consts::EXE_EXTENSION)
+    }
+
     fn bundle(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("awegit-git-launch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("cmd")).unwrap();
         std::fs::create_dir_all(root.join("usr").join("bin")).unwrap();
-        std::fs::write(root.join("cmd").join("git.exe"), b"shim").unwrap();
+        std::fs::write(shim_path(&root), b"shim").unwrap();
         root
     }
 
@@ -1912,6 +2035,24 @@ mod launch_tests {
         let real = bin.join("git.exe");
         std::fs::write(&real, b"real").unwrap();
         real
+    }
+
+    #[test]
+    fn child_path_keeps_existing_tools_before_bundled_git() {
+        let git = Path::new("Awe Git/安装/git/cmd");
+        for original in ["custom tools", ""] {
+            let mut child = std::process::Command::new("test");
+            child.env("PATH", original);
+            super::append_git_dir(&mut child, git);
+            super::append_git_dir(&mut child, git);
+            let path = child.get_envs().next().unwrap().1.unwrap();
+            let paths: Vec<_> = std::env::split_paths(path).collect();
+            assert_eq!(paths.last().unwrap(), git);
+            assert_eq!(paths.len(), if original.is_empty() { 1 } else { 2 });
+            if !original.is_empty() {
+                assert_eq!(paths[0], Path::new(original));
+            }
+        }
     }
 
     #[test]
@@ -1946,7 +2087,7 @@ mod launch_tests {
     fn falls_back_to_the_shim_by_absolute_path() {
         let root = bundle("shim");
         let launch = bundled_launch(&root.join("cmd")).expect("shim");
-        assert_eq!(Path::new(&launch.program), root.join("cmd").join("git.exe"));
+        assert_eq!(Path::new(&launch.program), shim_path(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 

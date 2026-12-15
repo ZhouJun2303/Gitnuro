@@ -404,7 +404,18 @@ fn registered<'a>(
 ) -> Result<&'a WorktreeRow, Error> {
     let target = destination(repo, path)?;
     rows.iter()
-        .find(|row| same_path(&target, Path::new(&row.path)))
+        .find(|row| {
+            let registered = Path::new(&row.path);
+            if same_path(&target, registered) {
+                return true;
+            }
+            // A moved checkout cannot be canonicalized, but its parent may still
+            // resolve a junction, short Windows path or macOS /var alias.
+            row.missing
+                && target.file_name() == registered.file_name()
+                && target.parent().zip(registered.parent())
+                    .is_some_and(|(left, right)| same_path(left, right))
+        })
         .ok_or_else(|| {
             Error::Git(format!(
                 "Worktree is no longer registered / 工作树已不在列表中: {path}"

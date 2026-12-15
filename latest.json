@@ -1,5 +1,5 @@
 {
-    "appVersion":  "2.1.6",
+    "appVersion": "2.1.7",
     "notes":  "✨ 新功能\n\n· 同步按钮可关闭确认弹窗，直接执行同步\n· 项目标签悬浮显示上次使用的 AgentGUI 与 CLI 快捷图标\n· 表格差异支持复制单元格和工作表名称\n\n⚡ 体验优化\n\n· 同步按钮的闪电徽标可点击，快速切换确认弹窗开关\n· Agent 图标改用官方彩色标识，并区分 GUI 与 CLI",
     "appCode":  52,
     "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.6/AweGit_2.1.6_x64-setup.exe",

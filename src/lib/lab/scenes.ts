@@ -68,7 +68,7 @@ export const dialogScenes = {
   repo: dialog("repo", "仓库设置"),
   continue: dialog("continue", "继续变基", "rebase"),
   gitignore: dialog("gitignore", "忽略文件"),
-  stats: dialog("stats", "统计"),
+  stats: scene({ id: "dialog-stats", group: "弹窗", title: "统计", repo: "statistics", ready: "[data-statistics-ready]", dialog: "stats" }),
   lfs: dialog("lfs", "LFS"),
   github: dialog("github", "创建托管仓库"),
   stashRename: dialog("stashRename", "重命名贮藏"),

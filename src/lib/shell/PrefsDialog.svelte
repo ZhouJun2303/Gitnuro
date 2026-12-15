@@ -1085,13 +1085,24 @@
                 </select>
               </span>
             </label>
-            <div class="pref-card-actions">
-              <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "wt.exe"; shell.settings.shellArgs = "-d ."; }}>Windows Terminal</button>
-              <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "powershell.exe"; shell.settings.shellArgs = "-NoExit"; }}>PowerShell</button>
-              <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "C:\\Program Files\\Git\\bin\\bash.exe"; shell.settings.shellArgs = "--login -i"; }}>Git Bash</button>
-              <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "warp.exe"; shell.settings.shellArgs = ""; }}>Warp</button>
-              <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "ghostty"; shell.settings.shellArgs = ""; }}>Ghostty</button>
-            </div>
+            {#if shell.appInfo?.platform === "windows"}
+              <div class="pref-card-actions">
+                <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "wt.exe"; shell.settings.shellArgs = "-d ."; }}>Windows Terminal</button>
+                <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "powershell.exe"; shell.settings.shellArgs = "-NoExit"; }}>PowerShell</button>
+                {#if shell.appInfo.gitBash}
+                  {@const gitBash = shell.appInfo.gitBash}
+                  <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = gitBash; shell.settings.shellArgs = "--login -i"; }}>Git Bash</button>
+                {/if}
+                <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "warp.exe"; shell.settings.shellArgs = ""; }}>Warp</button>
+                <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "ghostty"; shell.settings.shellArgs = ""; }}>Ghostty</button>
+              </div>
+            {:else if shell.appInfo?.platform === "macos"}
+              <div class="pref-card-actions">
+                {#each ["Terminal", "Warp", "Ghostty"] as app}
+                  <button class="text-button" type="button" onclick={() => { shell.settings.shellKind = "custom"; shell.settings.shellPath = "/usr/bin/open"; shell.settings.shellArgs = `-a ${app} .`; }}>{app}</button>
+                {/each}
+              </div>
+            {/if}
             {#if shell.settings.shellKind === "custom"}
               <label class="pref-row wide">
                 <span class="pref-label">{shell.tr("dialog.shellPath")}</span>
@@ -1283,9 +1294,10 @@
         <section class="pref-card">
           <h3 class="pref-card-title">{shell.tr("dialog.prefSecMaintenance")}</h3>
           <div class="pref-card-body">
+            {#if shell.gitRuntime?.lfs === false}<p class="empty">{shell.tr("chrome.gitNoLfs")}</p>{/if}
             <div class="pref-card-actions">
-              <button class="text-button" type="button" onclick={() => shell.mutate({ action: "lfsPull" })}>{shell.tr("dialog.lfsPull")}</button>
-              <button class="text-button" type="button" onclick={() => shell.mutate({ action: "lfsPush" })}>{shell.tr("dialog.lfsPush")}</button>
+              <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => shell.mutate({ action: "lfsPull" })}>{shell.tr("dialog.lfsPull")}</button>
+              <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => shell.mutate({ action: "lfsPush" })}>{shell.tr("dialog.lfsPush")}</button>
               <button class="text-button" type="button" onclick={() => (shell.dialog = "patch")}>{shell.tr("dialog.applyPatch")}</button>
             </div>
           </div>

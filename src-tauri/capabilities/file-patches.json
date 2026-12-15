@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "file-patches",
+  "description": "Save selected file changes from workspace and history windows",
+  "windows": ["main", "desk", "commit", "history"],
+  "permissions": ["allow-export-file-patch"]
+}

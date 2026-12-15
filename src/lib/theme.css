@@ -111,26 +111,31 @@
   --scrollbar-thumb-hover: rgba(24, 24, 27, 0.38);
 }
 
+:root[data-theme="dark"],
+.theme-preview.code {
+  --sidebar: #202026;
+  --canvas: #25252b;
+  --chrome: #29292f;
+  --accent: #c3afd9;
+}
+
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --sidebar: #181818;
-  --canvas: #1e1e1e;
-  --elevated: #252525;
-  --chrome: #202020;
-  --panel-head: #222222;
-  --text: #e5e5e5;
-  --text-secondary: #a0a0a0;
-  --commit-meta-color: #b0b0b0;
-  --line: rgba(255, 255, 255, 0.075);
-  --separator: rgba(255, 255, 255, 0.13);
-  --hover: rgba(255, 255, 255, 0.045);
-  --pressed: rgba(255, 255, 255, 0.09);
-  --accent: #dedede;
-  --on-accent: #202020;
-  --selection: rgba(255, 255, 255, 0.085);
-  --field: rgba(255, 255, 255, 0.04);
-  --control-edge: rgba(255, 255, 255, 0.14);
-  --highlight: rgba(255, 255, 255, 0.055);
+  --elevated: #2c2c33;
+  --panel-head: #303037;
+  --text: #e0dfe5;
+  --text-secondary: #b4b3bf;
+  --commit-meta-color: #bcbac6;
+  --placeholder: #a6a5b2;
+  --line: #404049;
+  --separator: #54535e;
+  --hover: rgba(210, 198, 237, 0.075);
+  --pressed: rgba(210, 198, 237, 0.13);
+  --on-accent: #282131;
+  --selection: #413a4f;
+  --field: rgba(208, 203, 226, 0.055);
+  --control-edge: #666570;
+  --highlight: rgba(255, 255, 255, 0.035);
   --font: var(--font-user,) "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-display: var(--font);
   --radius-sm: 3px;
@@ -141,47 +146,42 @@
   --identity-radius: 5px;
   --welcome-radius: 6px;
   --shadow-control: inset 0 1px 0 var(--highlight);
-  --added: #3fb950;
-  --deleted: #ff7b72;
-  --modified: #d4a72c;
-  --on-added: #101411;
-  --on-deleted: #1c1c1f;
-  --on-modified: #1c1c1f;
-  --diff-add: #253329;
-  --diff-del: #382727;
-  --ref-local: #d4d4d4;
+  --added: #8ecfaf;
+  --deleted: #ee9f9e;
+  --modified: #e0b779;
+  --on-added: var(--on-accent);
+  --on-deleted: var(--on-accent);
+  --on-modified: var(--on-accent);
+  --diff-add: #233a33;
+  --diff-del: #402c34;
+  --ref-local: var(--accent);
   --ref-local-bg: color-mix(in srgb, var(--ref-local) 10%, transparent);
-  --ref-remote: #e4e4e7;
+  --ref-remote: #a4c7ce;
   --ref-remote-bg: color-mix(in srgb, var(--ref-remote) 14%, transparent);
-  --ref-tag: #86efac;
-  --ref-tag-bg: color-mix(in srgb, var(--ref-tag) 22%, transparent);
-  --ref-stash: #fcd34d;
-  --ref-stash-bg: color-mix(in srgb, var(--ref-stash) 22%, transparent);
+  --ref-tag: #9cd1b6;
+  --ref-stash: #e1bb8d;
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.12), 0 12px 28px rgba(0, 0, 0, 0.2);
   --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.4);
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-  --guide-line: #3f3f46;
-  --tok-word: #c9a6ff;
-  --tok-string: #7ee787;
-  --tok-number: #e3b341;
+  --guide-line: #53515d;
+  --tok-word: #ceb4e8;
+  --tok-string: #a9d4b7;
+  --tok-number: #e6bc95;
   --tok-comment: var(--text-secondary);
   --detail-accent: var(--accent);
-  --icon-folder: #e2b33c;
-  --icon-code: #8a9bff;
-  --icon-json: #e0b04a;
-  --icon-markup: #e8895a;
-  --icon-text: #6aa7ff;
-  --icon-image: #5cc08a;
-  --icon-added: #3fb950;
-  --icon-deleted: #ff7b72;
-  --icon-type: #a1a1aa;
-  --mark-amber: #e2b33c;
-  --mark-amber-text: #241a00;
-  --image-checker-a: #2a2a2e;
-  --image-checker-b: #1b1b1e;
-  --scrollbar-thumb: rgba(255, 255, 255, 0.2);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.4);
+  --mark-amber: var(--modified);
+  --mark-amber-text: var(--on-modified);
+  --image-checker-a: #303038;
+  --image-checker-b: #232328;
+  --scrollbar-thumb: rgba(202, 198, 218, 0.33);
+  --scrollbar-thumb-hover: rgba(202, 198, 218, 0.54);
+  --icon-folder: #d4ad73;
+  --icon-code: #b8a6de;
+  --icon-text: #9bbbc5;
+  --icon-json: #d8b579;
+  --icon-markup: #dc9c84;
+  --icon-image: #8ac5ae;
 }
 
 html,
@@ -248,24 +248,46 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 
 ::selection { color: var(--text); background: color-mix(in srgb, var(--accent) 25%, transparent); }
 
-/* Preserve the original white palette independently of Apple Liquid Glass. */
+/* The classic preview keeps these colors even when another theme is active. */
+:root[data-theme="light"],
+.theme-preview.classic {
+  --sidebar: #f1f0f2;
+  --canvas: #fbfaf9;
+  --chrome: #f7f6f7;
+  --accent: #705688;
+}
+
 :root[data-theme="light"] {
-  --sidebar: #f4f4f5;
-  --canvas: #fafafa;
-  --chrome: #fafafa;
-  --panel-head: #fafafa;
-  --text: #18181b;
-  --text-secondary: #65656d;
-  --commit-meta-color: #5a5a62;
-  --line: rgba(24, 24, 27, 0.08);
-  --separator: rgba(24, 24, 27, 0.08);
-  --accent: #5b5bd6;
-  --selection: color-mix(in srgb, var(--accent) 12%, transparent);
-  --field: rgba(24, 24, 27, 0.04);
-  --diff-add: #e6ffec;
-  --diff-del: #ffebe9;
-  --ref-local: #4338ca;
-  --detail-accent: #2a63d6;
+  --elevated: #fdfcfb;
+  --panel-head: #f4f3f5;
+  --text: #302f36;
+  --text-secondary: #605d69;
+  --commit-meta-color: #4b4953;
+  --placeholder: #6b6875;
+  --line: #e1dfe4;
+  --separator: #ceccd4;
+  --hover: rgba(96, 73, 125, 0.06);
+  --pressed: rgba(96, 73, 125, 0.12);
+  --selection: #e8e2ef;
+  --field: rgba(81, 66, 100, 0.045);
+  --control-edge: #b4b1bc;
+  --guide-line: #ccc9d1;
+  --scrollbar-thumb: rgba(72, 65, 85, 0.31);
+  --scrollbar-thumb-hover: rgba(72, 65, 85, 0.5);
+  --added: #21694c;
+  --deleted: #a53b49;
+  --modified: #895716;
+  --diff-add: #e7f3eb;
+  --diff-del: #faebed;
+  --ref-local: var(--accent);
+  --ref-remote: #35636d;
+  --ref-tag: #266548;
+  --ref-stash: #805326;
+  --tok-word: #6f4389;
+  --tok-string: #226343;
+  --tok-number: #8a4b26;
+  --mark-amber: #f6d89a;
+  --mark-amber-text: var(--text);
   --radius: 8px;
   --radius-lg: 12px;
   --radius-xl: 14px;
@@ -273,9 +295,75 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   --identity-radius: 8px;
   --welcome-radius: 12px;
   --shadow-control: none;
-  --shadow-sm: 0 8px 24px rgba(24, 24, 27, 0.1);
-  --shadow-menu: 0 16px 40px rgba(24, 24, 27, 0.16);
-  --shadow: 0 24px 64px rgba(24, 24, 27, 0.18);
+  --shadow-sm: 0 5px 16px rgba(37, 31, 48, 0.09);
+  --shadow-menu: 0 14px 36px rgba(37, 31, 48, 0.14);
+  --shadow: 0 20px 60px rgba(37, 31, 48, 0.16);
+  --icon-folder: #ac7c39;
+  --icon-code: #7a5b9a;
+  --icon-text: #597689;
+  --icon-json: #986822;
+  --icon-markup: #b26145;
+  --icon-image: #398066;
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) {
+  --remote-commit-opacity: 0.84;
+  --remote-meta-opacity: 0.94;
+  --icon-added: var(--added);
+  --icon-deleted: var(--deleted);
+  --icon-type: var(--text-secondary);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.sidebar .side.selected, .pref-nav-item.on, .changes-column .file.selected) {
+  background: var(--selection);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.side.nav.selected .side-glyph, .pref-nav-item.on svg, .side-glyph.check) {
+  color: var(--accent);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .side.nav.selected .count {
+  background: var(--elevated);
+  color: var(--accent);
+}
+
+/* Keep the active branch tool separate from the selected navigation row. */
+:root:is([data-theme="light"], [data-theme="dark"]) .side-tools { height: 36px; }
+
+:root:is([data-theme="light"], [data-theme="dark"]) .tab.active::after {
+  max-width: 72px;
+  border-radius: 2px;
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .side-glyph.folder { color: var(--icon-folder); }
+:root:is([data-theme="light"], [data-theme="dark"]) :is(span.avatar, .submodule-commit-avatar) {
+  color: var(--text);
+  font-weight: 600;
+}
+:root:is([data-theme="light"], [data-theme="dark"]) .commit-author span.avatar:empty { visibility: hidden; }
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.side-filter, .search, .summary-input, textarea, .dialog input, .dialog select) {
+  --line: var(--control-edge);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(input, textarea)::placeholder { color: var(--placeholder); }
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.sha-link.parent, a.issue) { text-decoration: underline; }
+:root:is([data-theme="light"], [data-theme="dark"]) .graph-toggle:is(:hover, :focus-visible) circle { stroke: var(--accent); }
+
+:root:is([data-theme="light"], [data-theme="dark"]) .conflict-agent-btn {
+  background: var(--accent);
+  color: var(--on-accent);
+  animation: none;
+  box-shadow: none;
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .commit:not(.danger):disabled {
+  background: var(--field);
+  color: var(--placeholder);
+  border-color: var(--line);
+  opacity: 1;
 }
 
 :root[data-senior-mode="true"] {
@@ -292,9 +380,9 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   --text: #ffffff;
   --text-secondary: #d4d4d4;
   --commit-meta-color: #dedede;
-  --line: rgba(255, 255, 255, 0.16);
-  --separator: rgba(255, 255, 255, 0.25);
-  --control-edge: rgba(255, 255, 255, 0.3);
+  --line: #606060;
+  --separator: #777;
+  --control-edge: #aaa;
   --tok-comment: #d0d0d0;
 }
 
@@ -306,13 +394,14 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* VS Code: flat, compact panels and square controls. */
 :root[data-theme="dark"] :is(.history-stage, .changes-column) { background: var(--canvas); }
 :root[data-theme="dark"] .tab.active { background: var(--canvas); }
-:root[data-theme="dark"] .tab.active::after { top: 0; bottom: auto; left: 0; right: 0; height: 1px; background: #8a8a8a; border-radius: 0; }
+:root[data-theme="dark"] .tab.active::after { top: 0; bottom: auto; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 0; }
 :root[data-theme="dark"] .vertical-tabs .tab.active::after { top: 4px; bottom: 4px; right: auto; height: auto; width: 1px; }
-:root[data-theme="dark"] .sidebar .side.selected { box-shadow: inset 2px 0 0 #a0a0a0; }
+:root[data-theme="dark"] .split-code.add .intra { background: #35594a; }
+:root[data-theme="dark"] .split-code.del .intra { background: #653b46; }
 :root[data-theme="dark"] .commit { box-shadow: none; }
 :root[data-theme="dark"] .welcome-btn:hover { transform: none; box-shadow: none; }
 :root[data-theme="dark"] :is(.repo-row.current, .command-item.current),
-:root[data-theme="dark"] :is(.repo-row.current, .command-item.current):hover { background: var(--selection); color: var(--text); box-shadow: inset 2px 0 0 #8a8a8a; }
+:root[data-theme="dark"] :is(.repo-row.current, .command-item.current):hover { background: var(--selection); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 :root[data-theme="dark"] .command-item.current :is(.time, .summary) { color: var(--text-secondary); }
 :root[data-theme="dark"] .repo-row.current .repo-glyph { color: var(--text-secondary); }
 :root[data-theme="dark"] .repo-row.current .repo-dot { border-color: var(--deleted); }

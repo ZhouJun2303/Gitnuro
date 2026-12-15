@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use awegit_git::patch::Source;
+use awegit_git::patch::{FileSource, Source};
 use awegit_git::remote::{refspecs, Refspecs};
 use awegit_git::{in_progress, patch, perform, InProgress, Mutation, PushRefsKind};
 use common::TempRepo;
@@ -112,6 +112,81 @@ fn remote_refspecs_validate_and_update_shared_config_as_one_write() {
     };
     perform(&repo.path, update(next, empty.clone())).unwrap();
     assert_eq!(refspecs(&repo.path, "origin").unwrap(), empty);
+}
+
+#[test]
+fn file_patches_keep_index_and_worktree_changes_separate_and_round_trip_untracked_bytes() {
+    let repo = repo();
+    let file = "literal [1].txt";
+    commit_file(&repo, file, b"base\n", "base");
+    commit_file(&repo, "literal 1.txt", b"other\n", "other");
+    fs::write(repo.path.join(file), "staged\n").unwrap();
+    repo.git(&["--literal-pathspecs", "add", "--", file]);
+    fs::write(repo.path.join(file), "unstaged\n").unwrap();
+    fs::write(repo.path.join("literal 1.txt"), "unrelated\n").unwrap();
+    fs::write(repo.path.join("new.bin"), b"\0\xff\x01").unwrap();
+    let index = fs::read(repo.path.join(".git/index")).unwrap();
+    let staged = repo.path.join("staged.patch");
+    let work = repo.path.join("work.patch");
+    patch::export_files(&repo.path, FileSource::Staged, &[file.into()], &staged).unwrap();
+    patch::export_files(
+        &repo.path,
+        FileSource::Unstaged,
+        &[file.into(), "new.bin".into()],
+        &work,
+    )
+    .unwrap();
+    assert_eq!(fs::read(repo.path.join(".git/index")).unwrap(), index);
+    let first = fs::read_to_string(&staged).unwrap();
+    assert!(first.contains("-base\n+staged\n"));
+    assert!(!first.contains("unstaged"));
+    let second = fs::read_to_string(&work).unwrap();
+    assert!(second.contains("-staged\n+unstaged\n"));
+    assert!(second.contains("GIT binary patch"));
+    assert!(!second.contains("unrelated"));
+    for paths in [vec![], vec!["../bad".into()], vec!["absent".into()]] {
+        assert!(patch::export_files(&repo.path, FileSource::Unstaged, &paths, &work).is_err());
+        assert_eq!(fs::read_to_string(&work).unwrap(), second);
+    }
+    repo.git(&["reset", "--hard", "HEAD"]);
+    fs::remove_file(repo.path.join("new.bin")).unwrap();
+    import_patch(&repo.path, file_source(&staged), false).unwrap();
+    import_patch(&repo.path, file_source(&work), false).unwrap();
+    assert_eq!(fs::read(repo.path.join(file)).unwrap(), b"unstaged\n");
+    assert_eq!(fs::read(repo.path.join("new.bin")).unwrap(), b"\0\xff\x01");
+    assert_eq!(repo.output(&["show", ":literal 1.txt"]), "other\n");
+}
+
+#[test]
+fn file_patch_handles_root_commits_and_the_two_sides_of_a_rename() {
+    let repo = repo();
+    let base = commit_file(&repo, "before.txt", b"original\n", "base");
+    let patch = repo.path.join("file.patch");
+    patch::export_files(
+        &repo.path,
+        FileSource::Commit(base.clone()),
+        &["before.txt".into()],
+        &patch,
+    )
+    .unwrap();
+    assert!(fs::read_to_string(&patch).unwrap().contains("+original\n"));
+    repo.git(&["mv", "before.txt", "after.txt"]);
+    commit_file(&repo, "other.txt", b"unrelated\n", "rename");
+    patch::export_files(
+        &repo.path,
+        FileSource::Commit("HEAD".into()),
+        &["after.txt".into()],
+        &patch,
+    )
+    .unwrap();
+    repo.git(&["checkout", "-b", "apply", &base]);
+    import_patch(&repo.path, file_source(&patch), false).unwrap();
+    assert!(!repo.path.join("before.txt").exists());
+    assert!(!repo.path.join("other.txt").exists());
+    assert_eq!(
+        fs::read(repo.path.join("after.txt")).unwrap(),
+        b"original\n"
+    );
 }
 
 #[test]

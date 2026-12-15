@@ -58,6 +58,10 @@ for (const theme of themes) {
     await expect(confirm).toBeEnabled();
     expect(launches).toEqual([]);
     const prompt = await promptBox.inputValue();
+    expect(prompt).toContain(theme.locale === "zh" ? "分发兼容性" : "Distribution compatibility");
+    expect(prompt).toContain("git ls-files -u");
+    expect(prompt).toContain("git diff --cached --check");
+    expect(prompt).not.toMatch(/\{(directory|git|branch|operation|tasks|fakeignore)\}/);
     await confirm.click();
     await expect.poll(() => launches.length).toBe(1);
     expect(launches[0]?.kind).toBe("cli");

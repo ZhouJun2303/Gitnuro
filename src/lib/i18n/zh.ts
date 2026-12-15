@@ -45,6 +45,53 @@ export const zh: Messages = {
     distance: "领先 {ahead} · 落后 {behind}", lost: "该工作树已从仓库移除。", noHead: "该工作树还没有提交。",
     copyPath: "复制工作树路径", editor: "在编辑器中打开工作树", moreChanges: "另有 {count} 项",
   },
+  statistics: {
+    clock: "统计时区", authorClock: "按作者当地时间", localCalendar: "按时区匹配日历",
+    zoneNote: "作者时区按提交记录筛选。统计时区默认沿用每次提交的偏移，固定偏移会换算日期和时段，不自动切换夏令时。",
+    jobScore: "好工作指数", nightsRatio: "深夜活跃占比", restRatio: "休息日活跃占比", scoreHelp: "仅供参考 · 评分怎么算？",
+    resultS: "神仙作息，好好干", tipS: "下班键没坏。待遇和成长也合适的话，值得珍惜。",
+    resultA: "节奏不错，稳稳干", tipA: "偶尔加个钟，记得把调休也提交了。",
+    resultB: "有点卷，先观望", tipB: "看看高峰月份，问清上线后能不能补休。",
+    resultC: "电量告急，开启省电模式", tipC: "咖啡可以续杯，休息也得排进日程。",
+    resultD: "为爱发电，记得充电", tipD: "代码可以明天再提，今晚给自己放个假。",
+    minSample: "至少需要 20 次人工提交和 5 个活跃日期。", bot: "机器人 · 不评分", fatigue: "疲劳信号",
+    riskS: "很低", riskA: "较低", riskB: "中等", riskC: "偏高", riskD: "很高", personDays: "活跃 {a} · 晚 1h+ {l} · 晚 2.5h+ {v} · 深夜 {n} · 休息日 {r} 天",
+    lateRatio: "下班后 ≥ 1 小时", veryLateRatio: "下班后 ≥ 2.5 小时", activeWorkdays: "{n} 个活跃工作日",
+    eveningActivity: "晚间提交", lateOn: "{time} 起有提交 {n} 天", viewPeriod: "查看明细",
+    weights: "按活跃人日计算。工作日下班至少 1 小时、2.5 小时后仍提交，分别最多扣 30、15 分，占比达到 50%、25% 时扣满。深夜（23:00–06:00）和休息日各最多扣 20 分，占比达到 20% 时扣满。各档按比例计分，可叠加，非工时提交占比另占 15 分。每人每天每档只计一次。工作日天数按日期去重，单独展示。排除已识别的机器人，至少 20 次提交、5 个活跃日期才评分。近 90 天独立计算，自动工时也按该时段推算。",
+    grades: "好工作指数为 100 减去团队疲劳信号。S ≥ 90、A ≥ 80、B ≥ 65、C ≥ 50、D < 50。只看所选范围内的提交作息，不含薪资、成长空间和真实工时。",
+    scopes: "功能模块 · 仅统计注明范围的提交，每仓前 12 项", scopeName: "模块", earlyPattern: "提交集中在工作日上班前",
+    overview: "总览", rhythm: "作息分析", trend: "月度趋势", team: "贡献者", files: "文件热点",
+    compare: "对比仓库…", remove: "取消对比", same: "请选择其他仓库", filters: "筛选", reset: "重置",
+    period: "时间范围", all: "全部历史", daysAgo: "近 {n} 天", custom: "自定义日期", from: "开始日期", to: "结束日期",
+    author: "作者名或邮箱", noBots: "排除常见机器人", allZones: "所有作者时区", start: "开始时间", end: "结束时间",
+    auto: "自动推算工时", manual: "手动设置工时", calendar: "工作日历", detect: "自动选择日历", china: "中国调休", weekends: "周六日休息",
+    rangeError: "请检查起止日期及工时范围，结束时间需晚于开始时间。", empty: "没有符合条件的提交", unborn: "这个仓库还没有提交",
+    scope: "当前 HEAD · 排除合并提交", note: "仅供参考 · 提交时间只反映活动规律，无法衡量实际工时、个人疲劳或工作好坏。",
+    loading: "正在分析本地提交…", loadingFiles: "正在统计文件改动…", truncated: "样本不完整，已读取 {n} 次提交", shallow: "浅克隆，仅含本地历史",
+    commits: "提交数", contributors: "贡献者", days: "活跃天数", perDay: "活跃日均", streak: "最长连续天数", off: "非工时占比", index: "996 指数",
+    delta: "A − B", points: "百分点", mismatch: "两仓使用的工时或日历不同，可在筛选中统一。",
+    hourly: "提交时段", half: "半小时", hour: "小时", peak: "峰值", heat: "每周分布", kinds: "提交类型", other: "其他",
+    work: "提交时段构成", early: "工作日开始前", late: "工作日结束后", rest: "休息日", night: "深夜", nightDays: "深夜活跃天数", restDays: "休息日活跃天数",
+    afterShift: "工作日下班后提交", nightSlots: "夜间活跃天数 · 占全部活跃日", changed: "仓库已更新，请刷新统计。",
+    dayPattern: "提交集中在工作时段", latePattern: "提交集中在工作日下班后", restPattern: "提交集中在休息日", mixedPattern: "提交时段分散", limited: "样本不足，暂不判断规律",
+    patternNote: "至少有 5 个活跃日和 20 次提交时，按占比达到一半的时段判断活动规律。",
+    sustained: "覆盖至少 3 个小时段的休息日", window: "标准工时", sample: "有效首提 {n} 天 · 置信度 {p}%", first: "首提推算区间",
+    last: "工作日末提中位数", span: "工作日首末间隔中位数", spanNote: "间隔按同日有多次不同时刻提交的工作日计算。深夜为 23:00 至次日 06:00，与其他分类重叠。",
+    fallback: "无有效首提样本，采用 09:00–18:00。", uncertainty: "样本有限。按 09:00、09:30、10:00 起算 9 小时，指数范围为 {range}。",
+    formula: "计算方式", method: "自动工时取工作日 05:00–12:00 首提的第 10 至 20 百分位，以下界起算 9 小时。非工时占比按实际休息日及工作日时段外提交去重计算。",
+    indexNote: "参考 code996。时段外提交数加上时段内提交数乘休息日占比，四舍五入后除以总数，百分数向上取整再乘 3。稀疏样本最低为 0。中国调休覆盖 2024–2026 年，其他年份按周六日计算。",
+    zones: "作者时区", multiple: "存在多个 UTC 偏移，可按时区筛选。", month: "月份",
+    severeMonths: "严重加班月", peakMonth: "最高指数", activeMonths: "共 {n} 个活跃月", longest: "最长连续月数", monthsUnit: "{n} 个月",
+    threshold: "严重加班月指数门槛", severeRule: "严重加班月按 996 指数 ≥ {n}、提交 ≥ 20 次、活跃 ≥ 5 天标记。红点标记严重月份，空心点表示样本不足，缺失月份留空。",
+    few: "样本不足", noSevere: "未发现符合条件的月份", offDays: "非工时活跃天数", inactive: "当月无提交", mom: "指数环比",
+    previous: "向前滑动", next: "向后滑动", slide: "拖动图表或滑块查看历史月份", latest: "最新", earliest: "最早",
+    allMonths: "全部月份", severeOnly: "严重月份排行", order: "排序依据", previousPage: "上一页", nextPage: "下一页",
+    monthNote: "排行按所选指标降序排列，双仓取符合条件的较高值。环比仅与上一个自然月比较，深夜为 23:00–06:00，与其他时段重叠。",
+    top: "按邮箱合并，点击作者筛选。原始时区显示为 UTC 偏移范围。", share: "贡献占比", name: "作者", fileScope: "全部 {n} 次符合条件的提交 · 重命名按增删计算 · 行数不含二进制文件",
+    touched: "变更文件", added: "新增行", deleted: "删除行", binary: "二进制改动", paths: "高频文件 · 修改次数", folders: "顶层目录 · 文件改动次数",
+    mixed: "非工时提交", inHours: "工时内提交", noFiles: "这些提交没有文件改动", calendarAuto: "自动模式仅对统计时区为 UTC+08:00 的提交采用中国调休，其他时区按周六日。",
+  },
   repoInfo: {
     title: "仓库信息", path: "路径", kind: "项目类型", generic: "普通 Git 仓库", unity: "Unity", android: "Android",
     files: "工作区文件", directories: "目录", worktreeSize: "工作区大小", gitSize: "Git 数据大小",
@@ -76,6 +123,10 @@ export const zh: Messages = {
     overview: "完整流水线", pipelineHint: "从左到右依次执行 · 点击阶段查看步骤", progress: "已完成 {done} / {total} 步", executionDetails: "执行命令与记录",
     "phase-saved": "保存本地修改", "phase-fetch": "获取远程提交", "phase-integration": "整合提交", "phase-restore": "恢复本地修改", "phase-finished": "结束",
     "phase-preparing": "准备操作", "phase-operation": "执行命令",
+    "phase-cloneRetry": "连接中断，正在重试",
+    "phase-counting": "统计对象", "phase-compressing": "压缩对象", "phase-receiving": "接收对象", "phase-writing": "写入对象",
+    "phase-resolving": "解析增量", "phase-updating": "更新文件", "phase-filtering": "过滤内容", "phase-transfer": "传输中",
+    "phase-lfsDownload": "下载 LFS 对象", "phase-lfsUpload": "上传 LFS 对象",
     "fetch-inferred": "已进入提交整合阶段；未记录单独的获取命令。",
     "not-run": "未执行（流程已结束）",
     leftLane: "当前分支 / 累积结果", rightLane: "传入提交 / 本地修改", timeAxis: "时间轴", observing: "正在观察",
@@ -310,7 +361,7 @@ export const zh: Messages = {
     gitSummary: "Git {version} · {program}",
     gitMissing: "没有找到 Git。请安装 2.39 或更新的版本。",
     gitOld: "Git {version} 低于 2.39，部分合并和工作树操作可能失败。",
-    gitNoLfs: "没有 Git LFS。",
+    gitNoLfs: "未检测到 Git LFS。请安装 Git LFS，确保 git lfs version 可用后重启 AweGit。",
     largeFileHint: "这是较大的文本文件，加载差异可能需要一点时间。",
     loadDiff: "加载差异",
     openRepo: "打开仓库",
@@ -699,6 +750,7 @@ export const zh: Messages = {
     copyChangeDetails: "复制修改详情",
     importPatch: "导入补丁…",
     exportPatch: "导出补丁…",
+    exportSelectedPatch: "将 {count} 个文件导出为补丁…",
     editRefspecs: "编辑 refspec…",
     pushSelectedBranches: "推送选定分支…",
     pushSelectedTags: "推送选定标签…",
@@ -814,6 +866,7 @@ export const zh: Messages = {
     deleteWorkspaceBody: "工作区里的仓库标签会关闭，磁盘上的仓库会保留。",
     restoreFileBody: "工作区里的未提交修改会被这个版本覆盖。",
     discardBody: "这些修改无法恢复。",
+    discardStagedBody: "丢弃所选暂存修改？新增文件将被删除，重命名会恢复原名。暂存后又改动或重新创建的文件只撤销暂存，保留磁盘内容。",
     discardFilesBody: "丢弃以下文件的修改？",
     discardSubmoduleBody: "丢弃以下文件的修改？所选子模块内已跟踪文件的本地修改也会被覆盖；未跟踪文件会保留。",
     fileCount: "共 {count} 个文件",
@@ -893,29 +946,29 @@ export const zh: Messages = {
     aiMergeDirty: "目标目录有未提交的修改。提示词要求先贮藏，不要丢弃。",
     aiMergeTargetLocal: "目标必须是本地分支。",
     aiMergeSituationWorktree: "源工作树目录：{path}。只合并已经提交的历史。源工作树里尚未提交的修改不要带走，也不要删除源工作树。",
-    aiMergeSituationCheckedOut: "目标分支已经在工作目录检出，直接在这里合并。",
-    aiMergeSituationCheckout: "目标分支当前没有工作树检出。确认工作区干净后再 checkout 到它，然后合并。",
+    aiMergeSituationCheckedOut: "目标分支已在此工作树检出。",
+    aiMergeSituationCheckout: "目标分支当前没有工作树检出。确认工作区干净后再切换到目标分支。",
     aiMergeRemoteSource: "源是远程跟踪分支。合并这个引用本身，不要为了合并新建同名本地分支。",
     aiMergePromptBody: `把 {source} 合并到 {target}。
-工作目录：{directory}
+目标工作目录 {directory}
+若终端找不到 git，可使用 AweGit 检测到的 Git 程序 {git}。
 {situation}
 {remoteNote}
-在这个工作目录里完成合并，并遵守这些规则：
-- 如果已经在合并、变基、拣选或还原，停下来说明，不要再开一次操作。
-- 不要执行 git reset --hard，不要推送，不要强制，不要丢弃未提交的工作。只有为了给合并腾出空间才贮藏，结束后再把贮藏恢复回来。
-- 如果目标分支已经在另一个工作树检出，就在那个工作树里操作，不要在别处 checkout 覆盖它。
-- 用 git merge 合并 {source}。能快进就快进。
-- 内容冲突：阅读 base、ours 和 theirs，保留双方意图，不要悄悄丢掉任何一边。
-- 只有空白差异时，跟随周围代码的风格。
-- 修改/删除：改动仍然适用就保留文件；否则接受删除，并说明原因。
-- 双方新增：把两边的新增内容合在一起。
-- 重命名冲突：跟随重命名，再把另一边的改动重放上去，不要留下重复副本。
-- 目录/文件：不要删除仍含有独有工作的目录。
-- 二进制或生成文件：不要编造字节。锁文件重新生成。其他二进制文件停下来说明。
-- 子模块：不要递归进入。只有双方的提交都存在时才更新 gitlink，否则停下来。
-- 没有把握的冲突：留下冲突标记，并解释原因。
-- 解决之后执行 git add，用恰好一行主题完成合并提交：chore: 合并 {source} 到 {target}
-- 最后的 git status 不能还有未合并路径。不要推送。`,
+合并前
+- 用 git status 和 git worktree list 核对工作树、分支和源提交。已有合并、变基、拣选、还原或未解决冲突时停下说明。路径和引用按字面值传参。
+- 仅在目标工作树操作。保护已有暂存、未暂存和未跟踪文件。必要时单独贮藏并记下标识，成功后在原分支恢复原暂存状态。无法安全恢复时保留贮藏并说明。禁止强制切换、reset --hard、清理或推送。
+
+分发兼容性
+- 先根据目标分支的文档、构建和打包配置确认支持的平台及发布方式。审查全部传入改动，包括 Git 自动合并的文件。在本次改动范围内适配不兼容的功能，保留双方意图和已有用户配置。
+- 按全新安装和旧版升级检查。运行时资源随包定位，用户数据写入可写目录。移除对开发机绝对路径、源码目录、调试服务和私有配置的依赖。必需依赖按项目约定提供，可选工具缺失时给出可用回退或明确提示。不要打包密钥、测试数据或开发工具。
+
+执行与验收
+- 已包含源提交就报告，无需提交。可快进且无需适配时用 git merge --ff-only。其余情况用 git merge --no-ff --no-commit，完成适配和检查后再提交。
+- 内容冲突对照 base、ours、theirs。双方新增要整合，重命名后保留另一侧改动，修改与删除按现有引用判断。保留独有文件。锁文件用项目工具生成，不猜测二进制内容或子模块提交。
+- 只按路径暂存本次解决和适配的文件。用 git ls-files -u 和 git diff --cached --check 检查，再运行项目已有的相关测试和本地发布构建，核对产物资源。不要发布或上传。
+- 有未决冲突、分发风险或关键检查失败时停下说明，不要强行标记解决或提交。仅在 MERGE_HEAD 存在且检查通过时提交，主题为 chore: 合并 {source} 到 {target}
+- 最后用 git status 核对结果，简报适配内容、验证结果、未验证项和剩余风险。
+{fakeignore}`,
     fastForward: "快进",
     noFastForward: "非快进",
     squash: "压缩",
@@ -941,13 +994,15 @@ export const zh: Messages = {
     dark: "VS Code 黑色",
     apple: "Apple Liquid Glass",
     themeStyles: "界面风格",
-    themeCodeHint: "中性黑灰 · 紧凑平面 · 清晰边界",
+    themeCodeHint: "炭灰底色 · 雾紫点缀 · 紧凑布局",
     themeAppleHint: "通透玻璃 · 悬浮控件 · 柔和高光",
-    themeLightHint: "原始白色 · 实色面板 · 经典布局",
+    themeLightHint: "柔白底色 · 深灰文字 · 浅紫高亮",
     resetLayout: "重置布局",
     url: "地址",
     folderName: "文件夹名",
     cloneInto: "将克隆到 {path}",
+    cloneLargeRepo: "大仓库模式",
+    cloneLargeHint: "保留全部提交，分批下载当前版本。历史文件按需联网获取，LFS 文件需另行拉取。下载中断后用相同地址和目录再次勾选可续传。",
     cloneClipboard: "已从剪贴板填入仓库地址。",
     cloneMissing: "填写仓库地址，并选择一个源代码文件夹。子目录会用仓库名自动建好。",
     cloneBusy: "已经有一个克隆在后台进行。",
@@ -1169,9 +1224,9 @@ export const zh: Messages = {
     prefSecAgentPrompts: "Agent 提示词",
     agentPromptHint: "这两个提示词分别用于 AI 合并和 AI 解决冲突。修改后对新打开的对话框生效；留空或点「恢复默认」使用内置模板。",
     agentPromptMerge: "AI 合并提示词",
-    agentPromptMergePlaceholders: "占位符：{source} {target} {directory} {situation} {remoteNote} {fakeignore}。模板里没有 {fakeignore} 时，.fakeignore 规则会自动追加到末尾。",
+    agentPromptMergePlaceholders: "可用占位符有 {source} {target} {directory} {git} {situation} {remoteNote} {fakeignore}。模板里没有 {fakeignore} 时，.fakeignore 规则会自动追加到末尾。",
     agentPromptConflict: "AI 解决冲突提示词",
-    agentPromptConflictPlaceholders: "占位符：{operation} {branch} {rebaseNote} {tasks} {fakeignore}。{tasks} 是自动生成的冲突清单，缺少时会追加到末尾。",
+    agentPromptConflictPlaceholders: "可用占位符有 {operation} {branch} {directory} {git} {rebaseNote} {tasks} {fakeignore}。{tasks} 是自动生成的冲突清单，缺少时会追加到末尾。",
     agentPromptReset: "恢复默认",
     prefSecGitFetch: "获取与拉取",
     prefSecSync: "同步按钮",
@@ -1413,6 +1468,8 @@ export const zh: Messages = {
     rewordAction: "改写",
     applyPatch: "应用补丁",
     patchBody: "补丁内容",
+    patchDropHint: "粘贴补丁内容，或拖入一个 .patch、.diff、.mbox 或 .eml 文件",
+    patchDropSingle: "请一次拖入一个补丁文件。",
     patchFile: "选择补丁文件…",
     usePatchText: "使用补丁文本",
     patchCreateCommits: "创建提交",
@@ -1512,7 +1569,6 @@ export const zh: Messages = {
     aboutProfileRelease: "正式版",
     aboutPlatform: "平台：{platform} {arch} · Tauri {tauri}",
     weekdays: "日 一 二 三 四 五 六",
-    byHour: "小时（UTC）",
     flowName: "功能名称",
     flowMaster: "master 分支",
     flowDevelop: "develop 分支",

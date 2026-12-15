@@ -98,7 +98,7 @@ pnpm start
 
 重新链接桌面程序前先关掉 `awegit.exe`。它占着 `WebView2Loader.dll` 时，`cargo build -p awegit` 会失败。Vite 可以留着。
 
-`pnpm dev` 还会编译并启动浏览器试验台后端 `awegit-lab.exe`。Windows 上，如果旧试验台仍在运行，Cargo 替换 `target\debug\awegit-lab.exe` 时会报“拒绝访问（os error 5）”；先在旧终端按 Ctrl+C，残留进程可用 `Get-Process awegit-lab` 查到 PID 后再停止。`pnpm start` 启动的是 `awegit.exe`，因此试验台文件被占用时桌面仍可能正常启动。
+`pnpm dev` 还会编译并启动浏览器试验台后端 `awegit-lab.exe`。它是 Cargo example，避免 Tauri 把它作为桌面程序一起打包。Windows 上，如果旧试验台仍在运行，Cargo 替换 `target\debug\examples\awegit-lab.exe` 时会报“拒绝访问（os error 5）”。先在旧终端按 Ctrl+C，残留进程可用 `Get-Process awegit-lab` 查到 PID 后再停止。`pnpm start` 启动的是 `awegit.exe`，因此试验台文件被占用时桌面仍可能正常启动。
 
 ## 测试
 
@@ -244,7 +244,9 @@ pnpm test:ui -- --reuse e2e/performance-refresh.spec.ts e2e/operation-flow.spec.
 
 ## 检出与命令记录
 
-fetch、pull、push、克隆、检出及其他仓库写操作从排队开始显示百分比进度条，后台自动获取和提交后自动推送也使用同一入口。百分比按准备、实际命令、状态核验等阶段等权计算；需要保护本地修改的操作另计保存、整合与恢复，拉取另计获取。Git 提供传输百分比时用于细化当前阶段；没有输出时保留该命令阶段的百分比，不按时间增长。进入核验时把未执行的条件阶段视为跳过，只有任务成功完成才显示 100%，失败、冲突与取消不会伪装为完成。不同仓库分别显示进度，排队任务不会覆盖正在执行的任务，浏览、滚动和输入保持可用。
+fetch、pull、push、克隆、检出及其他仓库写操作从排队开始显示百分比进度条，后台自动获取和提交后自动推送也使用同一入口。Git 报告进度时，工具栏显示当前阶段的名称和实际百分比，优先显示传输量和速度，缺少速度时显示已处理数量和总数。计数、压缩、接收、写入等阶段分别计数，上一阶段达到 100% 后，下一阶段可以从 0% 开始。即使整数百分比没变，传输量或速度变化也会刷新界面。
+
+Git 没有报告进度或已进入核验时，工具栏显示任务总进度。总进度按准备、实际命令、状态核验等阶段等权计算，保护本地修改的操作另计保存、整合与恢复，拉取另计获取。进入核验时把未执行的条件阶段视为跳过。总进度不按时间增长，只有任务成功完成才达到 100%。不同仓库分别显示进度，排队任务不会覆盖正在执行的任务，浏览、滚动和输入保持可用。
 
 回归：`tasks::progress::tests`、`tasks::tests::real_fetch_commands_report_phase_progress_without_transfer_output`、`tasks::tests::a_noop_pull_reports_its_command_phases_and_finishes_after_verification` 和 `e2e/operation-progress.spec.ts`。试验台包含 `fetch-progress`、`pull-progress`、`push-progress`、`fetch-background-progress`、`checkout-progress`、`clone-waiting` 与原 `clone-progress` 场景，覆盖 Apple、经典白色和 VS Code 黑色。
 
@@ -350,10 +352,11 @@ Windows：
 pnpm package:windows
 ```
 
-脚本会下载并校验 MinGit 2.56.0，放到 `src-tauri\resources\git`，然后执行 `pnpm tauri build --no-bundle` 编译，再用 `pnpm tauri bundle` 打包。打包会重新下载 WebView2 引导程序，失败时最多重试三次，避免一次网络超时让整次构建失败。编译时 `src-tauri\build.rs` 把 UTC 构建时间和 `appCode` 写进二进制，关于面板显示构建时间、应用编号（发布时与 `latest.json` 的 `appCode` 相同）、平台和 Tauri 版本；同一个版本号的两个包也能用构建时间区分。这一步自己设置 WinLibs 和 cargo 的 PATH。安装包在 `target\release\bundle`，文件名里的版本号来自 `src-tauri\tauri.conf.json`。版本号以 `src-tauri/Cargo.toml` 为准，`node scripts/check-versions.mjs` 会核对安装包、清单和关于页。当前版本是 2.0.7：
+脚本为本次构建设置 WinLibs 和 Cargo 的 PATH，下载并校验 MinGit 2.56.0，放到 `src-tauri\resources\git`，然后执行 `pnpm tauri build --no-bundle` 编译，再用 `pnpm tauri bundle` 打包。打包时需要下载 WebView2 引导程序，打包失败最多尝试三次。安装包在 `target\release\bundle`，版本号以 `src-tauri/Cargo.toml` 为准。`node scripts/check-versions.mjs` 会核对版本号。
 
-- `target\release\bundle\nsis\AweGit_2.0.7_x64-setup.exe`
-- `target\release\bundle\msi\AweGit_2.0.7_x64_en-US.msi`
+编译时 `src-tauri\build.rs` 把 UTC 构建时间和 `appCode` 写进二进制。关于面板显示构建时间、应用编号、平台和 Tauri 版本，同版本的不同构建可按时间区分。发布时应用编号与 `latest.json` 的 `appCode` 一致。
+
+Tauri 打包前自动运行 `scripts/check-distribution.mjs`，检查桌面程序清单和前端产物是否混入试验台，并在 Windows 检查 MinGit 的关键文件。预设的 Agent、编辑器、终端和自定义命令沿用原有 PATH，末尾追加随包 MinGit 的 `cmd` 目录，不改系统配置。
 
 发布到 GitHub 时，在仓库根目录双击或运行 `publish.bat`。第 1 项会把修订号加一（2.0.0 变成 2.0.1），然后打包并上传。也可以选次版本、主版本、指定版本、不改版本，或只打包不上传。
 

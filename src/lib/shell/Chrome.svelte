@@ -358,8 +358,12 @@
           {@const notice = shell.floorNotice}
           {@const tone = shell.identityTone}
           {@const primary = notice ? shell.floorNoticeAction(notice) : null}
+          {@const transfer = notice ? null : shell.workTransfer}
+          {@const repository = shell.focusPath && !shell.viewing(shell.focusPath) ? shell.folderName(shell.focusPath) : shell.snapshot ? shell.folderName(shell.snapshot.path) : shell.mode === "sample" ? "AweGit" : shell.tr("chrome.welcomeTitle")}
+          {@const operation = shell.showingClone && shell.cloneJob ? shell.tr("chrome.cloning", { name: shell.cloneJob.name }) : shell.busyLabel || shell.tr("chrome.working")}
           <div
             class="identity-floor"
+            class:transferring={!!transfer}
             class:working={shell.workDepth > 0 || !!notice}
             class:tone-conflict={tone === "conflict"}
             class:tone-progress={tone === "progress"}
@@ -376,12 +380,15 @@
               {#if shell.unseenErrors > 0}<em class="error-count">{shell.unseenErrors > 99 ? "99+" : shell.unseenErrors}</em>{:else if shell.statusNotices.length > 0}<em class="notice-count">{shell.statusNotices.length > 99 ? "99+" : shell.statusNotices.length}</em>{/if}
             </button>
             <button class="identity-copy" type="button" onclick={() => shell.openCommandLog(notice?.id ?? "notices")}>
-              <strong>{shell.focusPath && !shell.viewing(shell.focusPath) ? shell.folderName(shell.focusPath) : shell.snapshot ? shell.folderName(shell.snapshot.path) : shell.mode === "sample" ? "AweGit" : shell.tr("chrome.welcomeTitle")}</strong>
+              <strong>{transfer ? `${repository} · ${operation}` : repository}</strong>
               <span>
                 {#if notice}
                   <em class="identity-branch">{notice.title}</em>
+                {:else if transfer}
+                  {@const counts = transfer.throughput ? ` · ${transfer.current}/${transfer.total}` : ""}
+                  <em class="identity-branch" data-layer={shell.showingClone ? "clone" : undefined} title={`${operation} · ${shell.workPhaseLabel}${counts}`}>{shell.workPhaseLabel}</em>
                 {:else if shell.showingClone && shell.cloneJob}
-                  <em class="identity-branch" data-layer="clone">{shell.tr("chrome.cloning", { name: shell.cloneJob.name })}{shell.workPhaseLabel ? ` · ${shell.workPhaseLabel}` : ""}</em>
+                  <em class="identity-branch" data-layer="clone">{operation}{shell.workPhaseLabel ? ` · ${shell.workPhaseLabel}` : ""}</em>
                 {:else if shell.workDepth > 0}
                   <em class="identity-branch">{shell.busyLabel ? `${shell.tr("chrome.working")} ${shell.busyLabel}` : shell.tr("chrome.working")}{shell.workPhaseLabel ? ` · ${shell.workPhaseLabel}` : ""}</em>
                 {:else if shell.snapshot || shell.mode === "sample"}
@@ -403,7 +410,7 @@
               <span>{shell.tr("dialog.branch")}<svg class="line-icon caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>
             {#if shell.workDepth > 0}
-              <div class="identity-bar" role="progressbar" aria-label={shell.showingClone && shell.cloneJob ? shell.tr("chrome.cloning", { name: shell.cloneJob.name }) : shell.busyLabel || shell.tr("chrome.working")} aria-valuemin="0" aria-valuemax="100" aria-valuenow={shell.workPercent ?? 0} aria-valuetext={`${shell.workPhaseLabel ? `${shell.workPhaseLabel} · ` : ""}${shell.workPercent ?? 0}%`}>
+              <div class="identity-bar" role="progressbar" aria-label={operation} aria-valuemin="0" aria-valuemax="100" aria-valuenow={shell.workPercent ?? 0} aria-valuetext={`${shell.workPhaseLabel ? `${shell.workPhaseLabel} · ` : ""}${shell.workPercent ?? 0}%`}>
                 <span style:width="{shell.workPercent ?? 0}%"></span>
               </div>
             {/if}
@@ -437,7 +444,10 @@
       {#each shell.repos as repo (repo)}
         {@const job = shell.jobs[shell.jobKey(repo)] ?? shell.backgroundJobs[shell.jobKey(repo)]}
         <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerenter={(event) => { if (event.pointerType !== "touch") showLaunchStrip(event.currentTarget as HTMLElement, repo); }} onpointerleave={hideLaunchStripSoon} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => { hideLaunchStrip(); shell.openMenu(event, [
-          { label: shell.tr("repoInfo.title"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
+          { label: shell.tr("repoInfo.title"), children: [
+            { label: shell.tr("statistics.overview"), run: () => { shell.repoInfoPath = repo; shell.dialog = "repoInfo"; } },
+            { label: shell.tr("chrome.stats"), run: () => { shell.repoInfoPath = repo; shell.dialog = "stats"; } },
+          ] },
           terminalMenu(shell, repo, shell.mode !== "live"),
           ...tabAgentMenu(repo),
           { label: shell.tr("chrome.explorer"), run: () => void shell.openLocal(repo) },

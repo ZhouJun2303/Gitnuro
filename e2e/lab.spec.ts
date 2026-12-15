@@ -189,6 +189,7 @@ test("tab repository info inspects the clicked repo once and lists every remote"
   const other = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
   await other.click({ button: "right" });
   await page.locator('[data-layer="menu"] button', { hasText: /仓库信息|Repository info/ }).click();
+  await page.locator('[data-layer="submenu"] button', { hasText: /总览|Overview/ }).click();
   const dialog = page.locator('[data-dialog="repoInfo"]');
   await expect(dialog.getByRole("status")).toBeVisible();
   await expect(dialog.locator(".repo-info-path strong")).toHaveText(layout.even);
@@ -911,6 +912,44 @@ test("a long stash summary stays readable inside the confirmation", async ({ pag
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test("large file pickers retain offscreen selections (" + theme + ")", async ({ page }) => {
+    const count = 5000;
+    const path = (i: number) => "Assets/generated-" + String(i).padStart(5, "0") + ".txt";
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd } = route.request().postDataJSON();
+      if (cmd !== "workspace_status") return route.fallback();
+      const response = await route.fetch();
+      const json = await response.json();
+      json.value.staged = [];
+      json.value.unstaged = Array.from({ length: count }, (_, i) => ({ path: path(i), kind: "modified", previousPath: null }));
+      await route.fulfill({ json });
+    });
+    await openLabScene(page, "changes", ".unstaged-pane .file-list", { theme });
+    await page.locator(".unstaged-pane .file-select").first().click();
+    await page.keyboard.press("Control+a");
+    for (const stash of [false, true]) {
+      const button = stash ? page.locator(".unstaged-pane .pick-action").nth(2) : page.locator(".unstaged-pane .pick-action.danger").first();
+      await button.click();
+      const list = page.locator(stash ? "[data-dialog-files] ol" : "[data-confirm-files] ol");
+      const first = list.getByRole("checkbox", { name: path(0), exact: true });
+      const last = list.getByRole("checkbox", { name: path(count - 1), exact: true });
+      await expect(first).toBeChecked();
+      expect(await list.locator("input").count()).toBeLessThan(100);
+      await first.uncheck();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect(last).toBeInViewport();
+      await last.uncheck();
+      await list.evaluate((el) => { el.scrollTop = 0; });
+      await expect(first).toBeInViewport();
+      await expect(first).not.toBeChecked();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect(last).toBeInViewport();
+      await expect(last).not.toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+    }
+  });
+
   test(`multi-file confirmation keeps every candidate visible and inherits the selection (${theme})`, async ({ page }) => {
     await openLabScene(page, "discard-many-confirm", '[data-layer="confirm"]', { theme });
     const confirm = page.locator('[data-layer="confirm"]');
@@ -1200,7 +1239,7 @@ test("pushed commits are bold, local ones stay regular and readable", async ({ p
 });
 
 test("remote-only commits stay dimmed and regular", async ({ page }) => {
-  await openLabScene(page, "history-remote", ".history .commit-row.remote-only");
+  await openLabScene(page, "history-remote", ".history .commit-row.remote-only", { theme: "apple" });
   const subject = page.locator(".history .commit-row.remote-only .subject").nth(1);
   expect(await subject.evaluate((node) => getComputedStyle(node).fontWeight)).toBe("400");
   expect(await subject.evaluate((node) => getComputedStyle(node).opacity)).toBe("0.55");

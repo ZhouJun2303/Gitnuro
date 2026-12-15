@@ -242,6 +242,7 @@ fn layout() -> Result<Value, String> {
         "python-bytecode",
         "commit-deleted-file",
         "refspecs-patches",
+        "statistics",
         "ai-merge-many",
         "ai-conflict-many",
         "worktree-status",
@@ -416,7 +417,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "terminal_cli_presets" => done(crate::tools::default_terminal_clis()),
         "detect_agent_desktops" => done(std::collections::BTreeMap::<String, String>::new()),
         "agent_desktop_presets" => done(crate::tools::default_agent_desktops()),
-        "editor_tools" => done(super::editor_tools()),
+        "editor_tools" => done(crate::tools::editor_tools()),
         "program_exists" => done(super::program_exists(req(args, "path")?)),
         "watch_repository" => Ok(Value::Null),
         "open_terminal" => Ok(Value::Null),
@@ -498,7 +499,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "approve_credential" => Ok(Value::Null),
         "check_for_update" => Ok(Value::Null),
         "app_version" => done(super::app_version()),
-        "app_info" => done(super::app_info()),
+        "app_info" => done(super::build_info()),
         "update_release_page" => done(super::updates::release_page()),
         "download_update" => Ok(Value::Null),
         "conflict_sides" => done_result(super::read_conflict_sides(req(args, "path")?, req(args, "file")?, req(args, "layout")?)),
@@ -563,6 +564,7 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             url: "https://example.com/lab/pull/1".into(),
         }]),
         "repo_facts" => done_result(super::repo_facts(req(args, "path")?, req(args, "full")?)),
+        "repository_statistics" => done_result(super::read_statistics(req(args, "path")?, req(args, "query")?)),
         "scan_repositories" => {
             let root: String = req(args, "root")?;
             ensure_lab_path(Path::new(&root))?;
@@ -616,6 +618,13 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "reveal_commit" => Ok(Value::Null),
         "save_revision" => done_result(save_revision_lab(req(args, "path")?, req(args, "rev")?, req(args, "file")?)),
         "remote_refspecs" => done_result(super::remote_refspecs(req(args, "path")?, req(args, "name")?)),
+        "export_file_patch" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let files: Vec<String> = req(args, "files")?;
+            let dir = lab_root()?.join("saved");
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            done_result(super::export_file_patch_to(&repo, req(args, "source")?, &files, &dir.join("changes.patch")).map(|()| true))
+        }
         "export_patch" => {
             let repo = super::repo_from(req(args, "path")?)?;
             let first: String = req(args, "first")?;

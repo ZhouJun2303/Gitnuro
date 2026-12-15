@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilePickerList from "./shell/FilePickerList.svelte";
   import { setShell } from "./shell/context";
   import Chrome from "./shell/Chrome.svelte";
   import Welcome from "./shell/Welcome.svelte";
@@ -311,7 +312,7 @@
     background: var(--canvas);
   }
 
-.confirm-files ol {
+.confirm-files :global(ol) {
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -324,7 +325,7 @@
     scrollbar-gutter: stable;
   }
 
-.confirm-files li {
+.confirm-files :global(li) {
     display: flex;
     flex: 0 0 auto;
     min-width: 0;
@@ -1295,17 +1296,15 @@
         {#if ask.files?.length}
           <div class="confirm-files" data-confirm-files>
             <div class="confirm-count">{shell.tr("dialog.fileCount", { count: String(ask.files.length) })}</div>
-            <ol>
-              {#each ask.files as file (file)}
+            <FilePickerList files={ask.files}>
+              {#snippet children(file)}
                 {@const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))}
-                <li title={file}>
-                  <label class="confirm-file">
-                    <input type="checkbox" checked={selectedFiles.has(file)} aria-label={file} onchange={(event) => toggleConfirmFile(file, event.currentTarget.checked)} />
-                    <span class="confirm-file-path"><span class="confirm-file-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="confirm-file-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
-                  </label>
-                </li>
-              {/each}
-            </ol>
+                <label class="confirm-file">
+                  <input type="checkbox" checked={selectedFiles.has(file)} aria-label={file} onchange={(event) => toggleConfirmFile(file, event.currentTarget.checked)} />
+                  <span class="confirm-file-path"><span class="confirm-file-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="confirm-file-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
+                </label>
+              {/snippet}
+            </FilePickerList>
           </div>
         {/if}
         <div class="confirm-actions">

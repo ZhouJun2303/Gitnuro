@@ -21,6 +21,28 @@ async function openMissing(page: Page, theme: (typeof themes)[number]) {
 }
 
 for (const theme of themes) {
+  test(theme.name + ": large clone passes the chosen mode and destination", async ({ page }) => {
+    const url = "https://github.com/heygen-com/hyperframes.git";
+    const requests: Record<string, unknown>[] = [];
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd, args } = route.request().postDataJSON();
+      if (cmd !== "mutate" || args?.request?.action !== "clone") return route.fallback();
+      requests.push(args.request);
+      await route.fulfill({ json: { ok: true, value: { outcome: "failed", error: "Test interruption" } } });
+    });
+    await openLabScene(page, "dialog-clone", '[data-dialog="clone"]', { locale: theme.locale, theme: theme.name });
+    const dialog = page.locator('[data-dialog="clone"]');
+    const mode = dialog.getByRole("checkbox", { name: theme.locale === "zh" ? "大仓库模式" : "Large repository mode" });
+    await expect(mode).not.toBeChecked();
+    await dialog.getByRole("textbox").first().fill(url);
+    await dialog.locator(".clone-root").first().click();
+    await mode.check();
+    await dialog.getByRole("button", { name: labels(theme.locale).items[0], exact: true }).click();
+    await expect.poll(() => requests).toEqual([{
+      action: "clone", url, largeRepo: true, destination: expect.stringMatching(/[\\/]hyperframes$/),
+    }]);
+  });
+
   test(`${theme.name}: file menu holds clone, open and new repository`, async ({ page }) => {
     const text = labels(theme.locale);
     await openMissing(page, theme);
@@ -42,6 +64,7 @@ for (const theme of themes) {
     await bar.getByRole("button", { name: text.file, exact: true }).click();
     await menu.getByRole("menuitem", { name: text.items[2], exact: true }).click();
     await expect(page.locator('[data-dialog="clone"] h2')).toHaveText(text.items[2]);
+    await expect(page.locator('[data-dialog="clone"] input[type="checkbox"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
 
     await bar.getByRole("button", { name: text.repository, exact: true }).click();

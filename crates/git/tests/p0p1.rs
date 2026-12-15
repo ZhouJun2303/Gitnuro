@@ -268,3 +268,96 @@ fn a_conflict_subject_containing_editor_is_not_treated_as_an_editor_failure() {
     assert_eq!(in_progress(&repo.path).unwrap(), Some(InProgress::Rebase));
     perform(&repo.path, Mutation::Abort).unwrap();
 }
+
+#[test]
+fn discard_staged_restores_both_sides_and_keeps_later_work() {
+    let repo = repo();
+    for name in ["edit", "removed", "recreated", "mixed", "before"] {
+        fs::write(repo.path.join(name), name).unwrap();
+    }
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "base"]);
+    for name in ["edit", "added", "mixed", "newer"] {
+        fs::write(repo.path.join(name), "staged").unwrap();
+    }
+    repo.git(&["rm", "removed", "recreated"]);
+    repo.git(&["mv", "before", "after"]);
+    repo.git(&["add", "."]);
+    for name in ["mixed", "recreated", "newer"] {
+        fs::write(repo.path.join(name), "later").unwrap();
+    }
+    perform(&repo.path, Mutation::Discard { file: "edit".into() }).unwrap();
+    assert_eq!(repo.output(&["show", ":edit"]), "edit");
+    assert_eq!(fs::read_to_string(repo.path.join("edit")).unwrap(), "edit");
+    perform(&repo.path, Mutation::Discard { file: "recreated".into() }).unwrap();
+    perform(&repo.path, Mutation::DiscardStaged {
+        files: ["removed", "added", "mixed", "newer", "before", "after"].map(String::from).to_vec(),
+    }).unwrap();
+    assert!(repo.output(&["diff", "--cached", "--name-only"]).is_empty());
+    for name in ["removed", "before"] {
+        assert_eq!(fs::read_to_string(repo.path.join(name)).unwrap(), name);
+    }
+    for name in ["mixed", "recreated", "newer"] {
+        assert_eq!(fs::read_to_string(repo.path.join(name)).unwrap(), "later");
+    }
+    for name in ["added", "after"] { assert!(!repo.path.join(name).exists()); }
+}
+
+#[test]
+fn stale_staged_discard_rejects_the_entire_selection_even_on_unborn_branch() {
+    let repo = repo();
+    for name in ["added", "other"] { fs::write(repo.path.join(name), name).unwrap(); }
+    repo.git(&["add", "added"]);
+    assert!(perform(&repo.path, Mutation::DiscardStaged { files: vec!["added".into(), "other".into()] }).is_err());
+    assert_eq!(repo.output(&["show", ":added"]), "added");
+    assert_eq!(fs::read_to_string(repo.path.join("other")).unwrap(), "other");
+    perform(&repo.path, Mutation::Discard { file: "added".into() }).unwrap();
+    assert!(!repo.path.join("added").exists());
+}
+
+#[test]
+fn reverse_deletion_uses_the_gap_at_the_start_and_between_lines() {
+    use awegit_git::{file_diff_with, discard_lines, stage_lines, LineEdit};
+    let repo = repo();
+    commit_file(&repo, "a", "a\nb\nc\n", "base");
+    for (body, lost, at, context) in [("b\nc\n", "a", 0, 3), ("a\nc\n", "b", 1, 0), ("a\nb\n", "c", 2, 0)] {
+        fs::write(repo.path.join("a"), body).unwrap();
+        repo.git(&["add", "a"]);
+        let diff = file_diff_with(&repo.path, "a", true, context, false, false).unwrap();
+        let line = diff.lines.iter().find(|row| row.text == format!("-{lost}")).unwrap();
+        assert_eq!(line.stage_at, Some(at));
+        let edit = LineEdit { text: lost.into(), addition: false, at };
+        stage_lines(&repo.path, "a", std::slice::from_ref(&edit), true).unwrap();
+        assert_eq!(repo.raw(&["show", ":a"]).stdout, b"a\nb\nc\n");
+        let diff = file_diff_with(&repo.path, "a", false, context, false, false).unwrap();
+        assert_eq!(diff.lines.iter().find(|row| row.text == format!("-{lost}")).unwrap().work_at, Some(at));
+        discard_lines(&repo.path, "a", &[edit]).unwrap();
+        assert_eq!(fs::read(repo.path.join("a")).unwrap(), b"a\nb\nc\n");
+    }
+}
+
+#[test]
+fn no_newline_markers_do_not_move_line_edits() {
+    use awegit_git::{discard_lines, stage_lines, LineEdit};
+    let repo = repo();
+    for (prefix, at) in [("", 0), ("a\n", 1), ("a\r\n", 1)] {
+        let base = format!("{prefix}b");
+        let edited = format!("{prefix}B");
+        commit_file(&repo, "a", &base, "base");
+        fs::write(repo.path.join("a"), &edited).unwrap();
+        let changes = [
+            LineEdit { text: "B".into(), addition: true, at },
+            LineEdit { text: "b".into(), addition: false, at },
+        ];
+        for staged in [false, true] {
+            let diff = file_diff(&repo.path, "a", staged).unwrap();
+            let line = diff.lines.iter().find(|row| row.text == "+B").unwrap();
+            assert_eq!((line.stage_at, line.work_at), (Some(at), Some(at)));
+            stage_lines(&repo.path, "a", &changes, staged).unwrap();
+            let expected = if staged { &base } else { &edited };
+            assert_eq!(repo.raw(&["show", ":a"]).stdout, expected.as_bytes());
+        }
+        discard_lines(&repo.path, "a", &changes).unwrap();
+        assert_eq!(fs::read(repo.path.join("a")).unwrap(), base.as_bytes());
+    }
+}

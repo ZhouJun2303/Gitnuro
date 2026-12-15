@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
@@ -24,7 +24,7 @@ test.beforeAll(async ({ request }) => {
   expect(result.ok, result.error).toBe(true);
 });
 
-async function openRepo(page: Page, theme: "apple" | "light" | "dark") {
+async function openRepo(page: Page, theme: "apple" | "light" | "dark", prepare?: (repo: string) => void) {
   test.setTimeout(90_000);
   // Windows Git processes can outlive the page that started them.
   const fixture = mkdtempSync(resolve(".lab/refspecs-patches-ui-"));
@@ -34,6 +34,7 @@ async function openRepo(page: Page, theme: "apple" | "light" | "dark") {
   mkdirSync(remote);
   git(remote, "init", "--bare", "--initial-branch=main");
   git(repo, "remote", "set-url", "origin", pathToFileURL(remote).href);
+  prepare?.(repo);
   await pinLabSettings(page, { fetchAutomatically: false, flowAutoOpen: false, statusInterval: 0 });
   await page.route("**/__lab/invoke", async (route) => {
     if (route.request().postDataJSON().cmd !== "lab_layout") return route.fallback();
@@ -51,6 +52,23 @@ function menuItem(page: Page, name: string) {
   return page.getByRole("menuitem", { name, exact: true });
 }
 
+async function exportFilePatch(page: Page, label = "Export patch…") {
+  const saved = page.waitForResponse((response) => response.url().endsWith("/__lab/invoke")
+    && response.request().postDataJSON()?.cmd === "export_file_patch");
+  await menuItem(page, label).click();
+  const result = await (await saved).json();
+  expect(result.ok, result.error).toBe(true);
+  return readFileSync(resolve(".lab/saved/changes.patch"), "utf8");
+}
+
+async function dropFiles(page: Page, names: string[], text: string) {
+  await page.evaluate(({ names, text }) => {
+    const dataTransfer = new DataTransfer();
+    for (const name of names) dataTransfer.items.add(new File([text], name));
+    document.body.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+  }, { names, text });
+}
+
 function completeMutation(page: Page, action: string) {
   return page.waitForResponse((response) => {
     if (!response.url().endsWith("/__lab/invoke") || response.request().method() !== "POST") return false;
@@ -64,6 +82,60 @@ function completeMutation(page: Page, action: string) {
 }
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`file patch export uses only the selected side and files (${theme})`, async ({ page }) => {
+    const { repo } = await openRepo(page, theme, (path) => {
+      writeFileSync(join(path, "readme.txt"), "staged\n");
+      git(path, "add", "readme.txt");
+      writeFileSync(join(path, "readme.txt"), "worktree\n");
+      writeFileSync(join(path, "extra.bin"), Buffer.from([0, 255, 123]));
+      writeFileSync(join(path, "notes.txt"), "unrelated\n");
+    });
+    const before = git(repo, "status", "--porcelain");
+    await page.locator('[data-section="changes"]').click();
+    await page.locator('.staged-pane .file-select[title="readme.txt"]').click({ button: "right" });
+    const staged = await exportFilePatch(page);
+    expect(staged).toContain("-base\n+staged");
+    expect(staged).not.toContain("worktree");
+    const file = page.locator('.unstaged-pane .file-select[title="readme.txt"]');
+    await file.click();
+    await page.locator('.unstaged-pane .file-select[title="extra.bin"]').click({ modifiers: ["Control"] });
+    await file.click({ button: "right" });
+    const work = await exportFilePatch(page, "Export 2 files as patch…");
+    expect(work).toContain("-staged\n+worktree");
+    expect(work).toContain("GIT binary patch");
+    expect(work).not.toContain("notes.txt");
+    expect(git(repo, "status", "--porcelain")).toBe(before);
+  });
+
+  test(`file patch from commit detail can be dropped, cancelled and applied (${theme})`, async ({ page }) => {
+    const { repo } = await openRepo(page, theme);
+    await page.locator('.patch-toggle:has(.patch-path[title="notes.txt"])').click({ button: "right" });
+    const text = await exportFilePatch(page);
+    expect(text).toContain("+patch notes");
+    await page.locator('.sidebar .file-select[title^="inbox"]').dblclick();
+    await expect(page.locator('.identity-branch[data-branch="inbox"]')).toBeVisible();
+    const dialog = page.locator('[data-dialog="patch"]');
+    await dropFiles(page, ["ignore.txt"], text);
+    await expect(dialog).toHaveCount(0);
+    await dropFiles(page, ["changes.DIFF"], text);
+    await expect(dialog.locator(".patch-targets")).toContainText("notes.txt");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    await page.locator(".menubar").getByRole("button", { name: "Repository", exact: true }).click();
+    await menuItem(page, "Import patch…").click();
+    await dropFiles(page, ["a.patch", "b.patch"], text);
+    await expect(dialog.getByRole("alert")).toContainText("one patch file");
+    await dropFiles(page, ["changes.patch"], text);
+    await expect(dialog.locator(".patch-targets")).toContainText("notes.txt");
+    const done = completeMutation(page, "applyPatch");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    expect(await done).toMatchObject({ outcome: "completed" });
+    expect(git(repo, "diff", "--cached", "--name-only")).toBe("notes.txt");
+    expect(git(repo, "show", ":notes.txt")).toBe("patch notes");
+  });
+
   test(`remote refspec edits validate and retain both lists (${theme})`, async ({ page }) => {
     const { repo } = await openRepo(page, theme);
     await page.locator('.sidebar .file-select:has(.name:text-is("origin"))').click({ button: "right" });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilePickerList from "./FilePickerList.svelte";
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ConflictAgentDialog from "./ConflictAgentDialog.svelte";
   import AiMergeBranchField from "./AiMergeBranchField.svelte";
@@ -15,6 +16,7 @@
   import { resolveRemoteAccount } from "./remoteAccount";
   import { issuesUrl, openFeedbackIssue, openIssuesPage } from "./feedback";
   import RepoInfoPanel from "./RepoInfoPanel.svelte";
+  import StatisticsPanel from "./StatisticsPanel.svelte";
   import AccountAvatar from "./AccountAvatar.svelte";
   import WrappedRows from "../WrappedRows.svelte";
   import { unpickFiles } from "./diff.svelte";
@@ -177,6 +179,8 @@
     }
   }
 
+  const stashSelection = $derived(new Set(shell.stashSelectedFiles));
+
   function toggleStashFile(file: string, checked: boolean) {
     const selected = new Set(shell.stashSelectedFiles);
     if (checked) selected.add(file);
@@ -288,15 +292,19 @@
 {/snippet}
 
 {#if shell.dialog}
-    <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs") return; closeDialog(); }}>
+    <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs" || shell.dialog === "stats") return; closeDialog(); }}>
       <div class="dialog {dialogSize(shell.dialog ?? "")}" class:prefs={shell.dialog === "prefs"} class:slider-dragging={shell.dialog === "prefs" && shell.prefSliderDragging} class:path-dialog={shell.dialog === "clone"} class:workspace={shell.dialog === "workspace"} data-dialog={shell.dialog} role="dialog" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={trapTab}>
-      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.shortcutTitle(shell.tr("chrome.close"), "exit")} onclick={closeDialog}>×</button>
+      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.dialog === "stats" ? shell.tr("chrome.close") : shell.shortcutTitle(shell.tr("chrome.close"), "exit")} onclick={closeDialog}>×</button>
       {#if shell.dialog === "worktree"}
         {#key shell.worktreeDialog}
           <WorktreeDialog view={shell.worktreeDialog} />
         {/key}
       {:else if shell.dialog === "conflictAgent"}
         <ConflictAgentDialog />
+      {:else if shell.dialog === "stats"}
+        {#key shell.repoInfoPath}
+          <StatisticsPanel path={shell.repoInfoPath} />
+        {/key}
       {:else}
       <form
         onchange={() => { if (shell.dialog === "prefs") void shell.savePrefs(false); }}
@@ -379,7 +387,7 @@
             }
           }
           else if (shell.dialog === "patch") {
-            if (!patchReady || shell.writeBlocked || shell.progress || shell.conflicted) return;
+            if (!patchReady || shell.patchImportBlocked) return;
             if (shell.patchFile || shell.patchCommit) {
               const source = shell.patchFile ? { file: shell.patchFile } : { text: shell.draft };
               void shell.mutate({ action: "importPatch", source, createCommits: shell.patchCommit });
@@ -544,6 +552,13 @@
           <label>{shell.tr("dialog.folderName")}
             <input placeholder={shell.tr("dialog.folderName")} value={shell.cloneFolder} use:focusWhen={shell.cloneIntent === "init"} oninput={(event) => shell.onCloneFolder(event.currentTarget.value)} />
           </label>
+          {#if shell.cloneIntent === "clone"}
+            <label class="check">
+              <input type="checkbox" bind:checked={shell.cloneLargeRepo} aria-describedby="large-clone-hint" />
+              {shell.tr("dialog.cloneLargeRepo")}
+            </label>
+            <p class="empty" id="large-clone-hint">{shell.tr("dialog.cloneLargeHint")}</p>
+          {/if}
           <div class="k">{shell.tr("dialog.sourceFolder")}</div>
           {#if shell.sourceRootList().length === 0}
             <p class="empty">{shell.tr("dialog.noSourceFolders")}</p>
@@ -734,17 +749,15 @@
           {#if shell.stashFiles.length > 0}
             <div class="path-picker" data-dialog-files>
               <div class="path-picker-count">{shell.tr("dialog.fileCount", { count: String(shell.stashFiles.length) })}</div>
-              <ol class="path-picker-list">
-                {#each shell.stashFiles as file (file)}
+              <FilePickerList class="path-picker-list" files={shell.stashFiles}>
+                {#snippet children(file)}
                   {@const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))}
-                  <li title={file}>
-                    <label class="path-picker-item">
-                      <input type="checkbox" checked={shell.stashSelectedFiles.includes(file)} aria-label={file} onchange={(event) => toggleStashFile(file, event.currentTarget.checked)} />
-                      <span class="path-picker-path"><span class="path-picker-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="path-picker-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
-                    </label>
-                  </li>
-                {/each}
-              </ol>
+                  <label class="path-picker-item">
+                    <input type="checkbox" checked={stashSelection.has(file)} aria-label={file} onchange={(event) => toggleStashFile(file, event.currentTarget.checked)} />
+                    <span class="path-picker-path"><span class="path-picker-dir">{cut > 0 ? file.slice(0, cut + 1) : ""}</span><span class="path-picker-name">{cut > 0 ? file.slice(cut + 1) : file}</span></span>
+                  </label>
+                {/snippet}
+              </FilePickerList>
             </div>
           {/if}
           <label>{shell.tr("dialog.message")}<input bind:value={shell.draft} /></label>
@@ -833,14 +846,14 @@
           {#if shell.patchFile}
             <p class="patch-targets" title={shell.patchFile}>{shell.patchFile}</p>
           {:else}
-            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
+            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchDropHint")} bind:value={shell.draft}></textarea>
             <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
           {/if}
           <label class="check"><input type="checkbox" bind:checked={shell.patchCommit} /> {shell.tr("dialog.patchCreateCommits")}</label>
           {#if shell.patchCommit}<p class="empty">{shell.tr("dialog.patchCommitHint")}</p>{/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading || !patchReady || shell.writeBlocked || !!shell.progress || shell.conflicted}>{shell.tr("dialog.applyNow")}</button>
+            <button class="commit" type="submit" disabled={loading || !patchReady || shell.patchImportBlocked}>{shell.tr("dialog.applyNow")}</button>
           </div>
         {:else if shell.dialog === "exportPatch"}
           <h2>{shell.tr("menu.exportPatch")}</h2>
@@ -1217,26 +1230,12 @@
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
             <button class="commit" type="submit" disabled={loading}>{shell.tr("dialog.save")}</button>
           </div>
-        {:else if shell.dialog === "stats"}
-          <h2>{shell.tr("chrome.stats")}</h2>
-          <div class="stats-row">{#each shell.tr("dialog.weekdays").split(" ") as day}<span>{day}</span>{/each}</div>
-          <div class="stats-row">{#each shell.facts?.weekday ?? [] as count, index (index)}<span title={String(count)}>{count}</span>{/each}</div>
-          <p class="empty">{shell.tr("dialog.byHour")}</p>
-          <div class="stats-row">{#each shell.facts?.hour ?? [] as count, index (index)}<span title={`${index}:00 ${count}`} aria-label={`${index}:00 ${count}`}>{count}</span>{/each}</div>
-          <div class="treemap">
-            {#each shell.facts?.hot ?? [] as item (item.path)}
-              <span style:flex-grow={item.count} title={`${item.path} ${item.count}`}>{item.path.split("/").pop()}</span>
-            {/each}
-          </div>
-          <div class="composer-row actions">
-            <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
-          </div>
         {:else if shell.dialog === "lfs"}
           <h2>{shell.tr("chrome.lfsFiles")}</h2>
-          <pre class="diff-body">{shell.facts?.lfs || shell.tr("chrome.noChanges")}</pre>
+          <pre class="diff-body">{shell.gitRuntime?.lfs === false ? shell.tr("chrome.gitNoLfs") : shell.facts?.lfs || shell.tr("chrome.noChanges")}</pre>
           <div class="composer-row actions">
-            <button class="text-button" type="button" onclick={() => void shell.mutate({ action: "lfsPull" })}>{shell.tr("chrome.pull")}</button>
-            <button class="text-button" type="button" onclick={() => void shell.mutate({ action: "lfsPush" })}>{shell.tr("chrome.push")}</button>
+            <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => void shell.mutate({ action: "lfsPull" })}>{shell.tr("chrome.pull")}</button>
+            <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => void shell.mutate({ action: "lfsPush" })}>{shell.tr("chrome.push")}</button>
             <span class="grow"></span>
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
           </div>

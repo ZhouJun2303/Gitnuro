@@ -2,6 +2,7 @@ export type Locale = "en" | "zh";
 
 export type Messages = {
   repoInfo: Record<string, string>;
+  statistics: Record<string, string>;
   worktree: Record<string, string>;
   shortcuts: Record<string, string>;
   flow: Record<string, string>;
@@ -595,6 +596,7 @@ export type Messages = {
     copyChangeDetails: string;
     importPatch: string;
     exportPatch: string;
+    exportSelectedPatch: string;
     editRefspecs: string;
     pushSelectedBranches: string;
     pushSelectedTags: string;
@@ -710,6 +712,7 @@ export type Messages = {
     deleteWorkspaceBody: string;
     restoreFileBody: string;
     discardBody: string;
+    discardStagedBody: string;
     discardFilesBody: string;
     discardSubmoduleBody: string;
     fileCount: string;
@@ -825,6 +828,8 @@ export type Messages = {
     url: string;
     folderName: string;
     cloneInto: string;
+    cloneLargeRepo: string;
+    cloneLargeHint: string;
     cloneClipboard: string;
     cloneMissing: string;
     cloneBusy: string;
@@ -1290,6 +1295,8 @@ export type Messages = {
     rewordAction: string;
     applyPatch: string;
     patchBody: string;
+    patchDropHint: string;
+    patchDropSingle: string;
     patchFile: string;
     usePatchText: string;
     patchCreateCommits: string;
@@ -1389,7 +1396,6 @@ export type Messages = {
     aboutProfileRelease: string;
     aboutPlatform: string;
     weekdays: string;
-    byHour: string;
     flowName: string;
     flowMaster: string;
     flowDevelop: string;

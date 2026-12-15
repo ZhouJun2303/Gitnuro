@@ -4,7 +4,7 @@
 //! they are placed on the command line. Cancellation of a running command is the
 //! caller's job; these functions wait for `git` to exit.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,8 @@ use crate::{
     stage_hunk, stage_line, stage_lines, stage_paths, unstage_paths, CommitRequest, Error,
     InProgress, LineEdit,
 };
+
+mod clone;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -366,6 +368,10 @@ pub enum Mutation {
     DiscardPaths {
         files: Vec<String>,
     },
+    /// Reject stale staged selections before touching the worktree.
+    DiscardStaged {
+        files: Vec<String>,
+    },
     /// Restore selected worktree paths from the index and remove untracked paths.
     DiscardUnstaged {
         files: Vec<String>,
@@ -483,6 +489,8 @@ pub enum Mutation {
     Clone {
         url: String,
         destination: String,
+        #[serde(default)]
+        large_repo: bool,
     },
     Init {
         destination: String,
@@ -545,7 +553,7 @@ impl Mutation {
             SetWorktreeLock { .. } | MoveWorktree { .. } | RepairWorktree { .. } => &["refs"],
             StashDrop { .. } | StashRename { .. } => &["stashes"],
             Stash { .. } | StashPop { .. } | StashPaths { .. } => &["worktree", "index", "stashes"],
-            StashApply { .. } | RestoreFile { .. } | Discard { .. } | DiscardPaths { .. } | Delete { .. } | DeletePaths { .. }
+            StashApply { .. } | RestoreFile { .. } | Discard { .. } | DiscardPaths { .. } | DiscardStaged { .. } | Delete { .. } | DeletePaths { .. }
                 | ApplyPatch { .. } | ImportPatch { create_commits: false, .. } => &["worktree", "index"],
             SubmoduleUpdate | SubmoduleUpdatePath { .. } => &["worktree", "index", "refs"],
             StageHunk { .. } | StageLine { .. } | StageLines { .. } | StagePaths { .. } => &["index"],
@@ -1213,8 +1221,9 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
                 pull_ref(repo, &remote, &branch, rebase)
             }
         }
-        Mutation::Discard { file } => discard(repo, &file),
-        Mutation::DiscardPaths { files } => discard_paths(repo, &files),
+        Mutation::Discard { file } => discard_paths(repo, &[file], false),
+        Mutation::DiscardPaths { files } => discard_paths(repo, &files, false),
+        Mutation::DiscardStaged { files } => discard_paths(repo, &files, true),
         Mutation::DiscardUnstaged { files } => discard_unstaged(repo, &files),
         Mutation::Delete { file } => delete_path(repo, &file),
         Mutation::DeletePaths { files } => delete_paths(repo, &files),
@@ -1288,7 +1297,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
             &format!("squash {}..{}", short_rev(&from), short_rev(&to)),
             || squash(repo, &from, &to, &summary),
         ),
-        Mutation::Clone { url, destination } => clone_repo(&url, &destination),
+        Mutation::Clone { url, destination, large_repo } => clone_repo(&url, &destination, large_repo),
         Mutation::Init { destination } => init_repo(&destination),
         Mutation::LfsPull => lfs(repo, &["lfs", "pull"]),
         Mutation::LfsPush => lfs(repo, &["lfs", "push", "--all"]),
@@ -2394,36 +2403,21 @@ fn tag(repo: &Path, name: &str, rev: &str, message: &str) -> Result<(), Error> {
     }
 }
 
-fn discard(repo: &Path, file: &str) -> Result<(), Error> {
-    let file = check_path(file)?;
-    if in_index(repo, file)? {
-        if let Some(recorded) = gitlink_target(repo, file)? {
-            return discard_gitlink(repo, file, &recorded);
-        }
-        run(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "restore",
-                "--worktree",
-                "--source=HEAD",
-                "--",
-                file,
-            ],
-        )
-        .map(|_| ())
-    } else {
-        remove_worktree_file(repo, file)
+fn disk_entry(repo: &Path, path: &str) -> Result<Option<std::fs::FileType>, Error> {
+    match std::fs::symlink_metadata(repo.join(path)) {
+        Ok(meta) => Ok(Some(meta.file_type())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::Read { path: path.into(), source }),
     }
 }
 
-/// Restore tracked paths from `HEAD`, drop index-only additions, and delete the rest.
-/// One `ls-files` and one `cat-file` cover the whole list. Git itself is called per chunk.
-fn discard_paths(repo: &Path, files: &[String]) -> Result<(), Error> {
+fn discard_paths(repo: &Path, files: &[String], staged_only: bool) -> Result<(), Error> {
+    use crate::ChangeKind;
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for file in files {
-        let path = check_path(file)?.to_string();
+        let path = check_path(file)?;
+        let path = if cfg!(windows) { slash(path) } else { path.to_owned() };
         if seen.insert(path.clone()) {
             paths.push(path);
         }
@@ -2431,33 +2425,68 @@ fn discard_paths(repo: &Path, files: &[String]) -> Result<(), Error> {
     if paths.is_empty() {
         return Ok(());
     }
-    let indexed = paths_in_index(repo, &paths)?;
-    let headed = paths_in_head(repo, &paths)?;
+    // Read both sides before writing. Git must report rename endpoints separately.
+    let mut cached = vec!["--literal-pathspecs", "diff", "--cached", "--name-status", "-z", "--no-relative", "--no-renames", "--ignore-submodules=none", "--"];
+    let mut working = vec!["--literal-pathspecs", "diff", "--name-only", "-z", "--no-relative", "--no-renames", "--ignore-submodules=none", "--"];
+    if small_path_selection(&paths) {
+        cached.extend(paths.iter().map(String::as_str));
+        working.extend(paths.iter().map(String::as_str));
+    }
+    let staged: HashMap<_, _> = crate::model::parse_name_status(&run(repo, &cached)?.stdout)
+        .into_iter().filter(|row| seen.contains(&row.path)).map(|row| (row.path, row.kind)).collect();
+    if staged_only && staged.len() != paths.len() {
+        return Err(Error::Git("Staged files changed. Refresh and try again. / 暂存区已变化，请刷新后重试。".into()));
+    }
+    let dirty = if staged.is_empty() { Vec::new() } else { run(repo, &working)?.stdout };
+    let dirty: HashSet<_> = dirty.split(|byte| *byte == 0).collect();
+    let listing = list_index_paths(repo, &paths, true)?;
+    let mut indexed = HashSet::new();
+    let mut gitlinks = HashSet::new();
+    for row in listing.stdout.split(|byte| *byte == 0) {
+        let Some(tab) = row.iter().position(|byte| *byte == b'\t') else { continue };
+        let name = &row[tab + 1..];
+        indexed.insert(name);
+        if row.starts_with(b"160000 ") { gitlinks.insert(name); }
+    }
     let mut restore = Vec::new();
+    let mut reset = Vec::new();
     let mut remove_index = Vec::new();
     let mut remove_disk = Vec::new();
+    let mut checkouts = Vec::new();
     for path in &paths {
-        if headed.contains(path) {
+        let kind = staged.get(path);
+        if matches!(kind, Some(ChangeKind::Conflict)) {
+            return Err(Error::Git(format!("Unmerged path / 文件仍有冲突: {path}")));
+        }
+        let link = gitlinks.contains(path.as_bytes());
+        if kind.is_some() && (dirty.contains(path.as_bytes())
+            || (matches!(kind, Some(ChangeKind::Deleted)) && disk_entry(repo, path)?.is_some()))
+        {
+            // A staged deletion can have a new, untracked file at the same path.
+            reset.push(path.clone());
+        } else if matches!(kind, Some(ChangeKind::Added)) {
+            if link { reset.push(path.clone()); } else { remove_index.push(path.clone()); }
+        } else if link {
+            if let Some(target) = gitlink_target(repo, path)? {
+                checkouts.push((path, target));
+            }
+            if kind.is_some() { reset.push(path.clone()); }
+        } else if kind.is_some() || indexed.contains(path.as_bytes()) {
             restore.push(path.clone());
-        } else if indexed.contains(&slash(path)) {
-            remove_index.push(path.clone());
-        } else {
-            remove_disk.push(path.clone());
+        } else if let Some(entry) = disk_entry(repo, path)? {
+            if entry.is_dir() { return Err(Error::Path(path.clone())); }
+            remove_disk.push(path.as_str());
         }
     }
-    let gitlinks = gitlink_paths(repo, &restore)?;
-    let plain: Vec<String> = restore
-        .into_iter()
-        .filter(|path| !gitlinks.iter().any(|link| *link == slash(path)))
-        .collect();
-    git_arg_paths(repo, &["restore", "--worktree", "--source=HEAD", "--"], &plain)?;
-    for path in gitlinks {
-        if let Some(recorded) = gitlink_target(repo, &path)? {
-            discard_gitlink(repo, &path, &recorded)?;
-        }
+    git_arg_paths(repo, &["restore", "--source=HEAD", "--staged", "--worktree", "--no-recurse-submodules"], &restore)?;
+    crate::unstage_paths(repo, &reset)?;
+    for (path, target) in checkouts {
+        discard_gitlink(repo, path, &target)?;
     }
-    git_arg_paths(repo, &["rm", "-f", "--"], &remove_index)?;
-    remove_untracked_paths(repo, remove_disk.iter().map(String::as_str))
+    // Git refuses to remove staged additions without -f. Only additions with
+    // matching index/worktree content reached this list, never recreated paths.
+    git_arg_paths(repo, &["rm", "-f"], &remove_index)?;
+    remove_untracked_paths(repo, remove_disk)
 }
 
 fn discard_unstaged(repo: &Path, files: &[String]) -> Result<(), Error> {
@@ -2531,32 +2560,6 @@ fn gitlink_target(repo: &Path, path: &str) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
-/// Gitlinks among the selected paths. A selected directory contributes the submodules below it.
-fn gitlink_paths(repo: &Path, paths: &[String]) -> Result<Vec<String>, Error> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let output = list_index_paths(repo, paths, true)?;
-    let selected: Vec<String> = paths.iter().map(|path| slash(path)).collect();
-    let mut found = Vec::new();
-    for record in output.stdout.split(|byte| *byte == 0) {
-        if !record.starts_with(b"160000 ") {
-            continue;
-        }
-        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
-        let path = slash(&String::from_utf8_lossy(&record[tab + 1..]));
-        let covered = selected.iter().any(|item| {
-            path == *item || (path.starts_with(item.as_str()) && path.as_bytes().get(item.len()) == Some(&b'/'))
-        });
-        if covered {
-            found.push(path);
-        }
-    }
-    found.sort();
-    found.dedup();
-    Ok(found)
-}
-
 /// Discard one submodule checkout without dropping an already checked-out branch unnecessarily.
 fn discard_gitlink(repo: &Path, path: &str, recorded: &str) -> Result<(), Error> {
     let checkout = repo.join(path);
@@ -2581,13 +2584,17 @@ fn slash(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-fn list_index_paths(repo: &Path, paths: &[String], staged: bool) -> Result<std::process::Output, Error> {
+fn small_path_selection(paths: &[String]) -> bool {
+    paths.len() <= 200 && paths.iter().map(|path| path.len() + 3).sum::<usize>() <= 8_000
+}
+
+pub(crate) fn list_index_paths(repo: &Path, paths: &[String], staged: bool) -> Result<std::process::Output, Error> {
     let mut args = vec!["--literal-pathspecs", "ls-files", "-z"];
     if staged {
         args.push("--stage");
     }
     // A full index listing avoids passing large selections through the command line.
-    if paths.len() <= 200 && paths.iter().map(|path| path.len() + 3).sum::<usize>() <= 8_000 {
+    if small_path_selection(paths) {
         args.push("--");
         args.extend(paths.iter().map(String::as_str));
     }
@@ -2605,54 +2612,6 @@ fn paths_in_index(repo: &Path, paths: &[String]) -> Result<HashSet<String>, Erro
         let path = slash(&String::from_utf8_lossy(path));
         if wanted.contains(&path) {
             found.insert(path);
-        }
-    }
-    Ok(found)
-}
-
-fn paths_in_head(repo: &Path, paths: &[String]) -> Result<HashSet<String>, Error> {
-    // Paths cannot contain a newline here (check_path), so one batch process is safe.
-    let mut body = Vec::new();
-    for path in paths {
-        body.extend_from_slice(b"HEAD:");
-        body.extend_from_slice(path.as_bytes());
-        body.push(b'\n');
-    }
-    let output = match run_stdin(repo, &["cat-file", "--batch-check"], &body) {
-        Ok(output) => output,
-        Err(_) => return Ok(HashSet::new()),
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut found = HashSet::new();
-    let mut unresolved = Vec::new();
-    for (path, line) in paths.iter().zip(text.lines()) {
-        let kind = line.split_whitespace().nth(1);
-        if kind == Some("blob") || kind == Some("commit") {
-            found.insert(path.clone());
-        } else {
-            unresolved.push(path.clone());
-        }
-    }
-    // A gitlink names a commit stored in the submodule, not the superproject.
-    // cat-file reports it missing even though the HEAD tree tracks the path.
-    for chunk in unresolved.chunks(40) {
-        let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"];
-        args.extend(chunk.iter().map(String::as_str));
-        let output = match run(repo, &args) {
-            Ok(output) => output,
-            Err(_) if run(repo, &["rev-parse", "--verify", "HEAD"]).is_err() => return Ok(found),
-            Err(error) => return Err(error),
-        };
-        for record in output.stdout.split(|byte| *byte == 0) {
-            let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
-            let (meta, path) = record.split_at(tab);
-            let path = &path[1..];
-            if meta.starts_with(b"160000 commit ") {
-                let path = String::from_utf8_lossy(path).to_string();
-                if chunk.iter().any(|candidate| slash(candidate) == path) {
-                    found.insert(path);
-                }
-            }
         }
     }
     Ok(found)
@@ -3102,9 +3061,10 @@ fn dropped(id: &str, drop: &[String]) -> bool {
         .any(|item| item == id || id.starts_with(item.as_str()) || item.starts_with(id))
 }
 
-fn clone_repo(url: &str, destination: &str) -> Result<(), Error> {
+fn clone_repo(url: &str, destination: &str, large_repo: bool) -> Result<(), Error> {
     let url = check_url(url)?;
     let destination = check_external(destination)?;
+    let reported = PathBuf::from(destination);
     let destination_path = resolve_clone_destination(url, destination)?;
     let parent = destination_path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(|source| Error::Read {
@@ -3118,10 +3078,8 @@ fn clone_repo(url: &str, destination: &str) -> Result<(), Error> {
     } else {
         parent.to_path_buf()
     };
-    let dest = destination_path.display().to_string();
-    let reported = PathBuf::from(destination);
     surface(with_operation_repo(&reported, || {
-        run(&cwd, &["clone", "--recurse-submodules", url, &dest]).map(|_| ())
+        clone::download(&cwd, url, &destination_path, large_repo)
     }))
 }
 
@@ -3145,7 +3103,7 @@ fn resolve_clone_destination(url: &str, destination: &str) -> Result<PathBuf, Er
         })?
         .next()
         .is_some();
-    if !nonempty {
+    if !nonempty || dest.join(clone::PENDING).is_file() {
         return Ok(dest);
     }
     let name = repo_folder_name(url);
@@ -3161,7 +3119,7 @@ fn resolve_clone_destination(url: &str, destination: &str) -> Result<PathBuf, Er
     }
     let nested = dest.join(&name);
     if nested.is_file()
-        || (nested.is_dir()
+        || (nested.is_dir() && !nested.join(clone::PENDING).is_file()
             && std::fs::read_dir(&nested)
                 .map_err(|source| Error::Read {
                     path: nested.display().to_string(),
@@ -3332,6 +3290,7 @@ fn custom(
         .env("AWEGIT_SHA", sha)
         .env("AWEGIT_BRANCH", branch)
         .env("AWEGIT_FILE", file);
+    crate::cli::add_git_fallback(&mut process);
     let output = crate::cli::run_external(repo, &mut process)?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -3641,11 +3600,6 @@ fn check_external(path: &str) -> Result<&str, Error> {
     }
 }
 
-fn in_index(repo: &Path, path: &str) -> Result<bool, Error> {
-    let output = run(repo, &["ls-files", "--", path])?;
-    Ok(!output.stdout.is_empty())
-}
-
 fn rev_parse(repo: &Path, rev: &str) -> Result<String, Error> {
     let output = run(repo, &["rev-parse", check_rev(rev)?])?;
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -3736,25 +3690,13 @@ pub struct RepoFacts {
     pub bisect_log: String,
     pub template: String,
     pub head_message: String,
-    pub weekday: Vec<u32>,
-    pub hour: Vec<u32>,
     pub lfs: String,
-    pub hot: Vec<HotPath>,
-}
-
-/// A path that shows up often in recent history. Used by the statistics treemap.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HotPath {
-    pub path: String,
-    pub count: u32,
 }
 
 pub fn repo_facts(repo: &Path) -> Result<RepoFacts, Error> {
     std::thread::scope(|scope| {
         let ignored =
             scope.spawn(|| lines_of(repo, &["ls-files", "-o", "-i", "--exclude-standard"], 500));
-        let activity = scope.spawn(|| activity(repo));
         let lfs = scope.spawn(|| {
             if crate::lfs_available(repo) {
                 text_of(repo, &["lfs", "ls-files"])
@@ -3762,21 +3704,16 @@ pub fn repo_facts(repo: &Path) -> Result<RepoFacts, Error> {
                 String::new()
             }
         });
-        let hot = scope.spawn(|| hot_paths(repo));
         let brief = repo_facts_brief(repo)?;
-        let (weekday, hour) = activity.join().unwrap_or_default();
         Ok(RepoFacts {
             ignored: ignored.join().unwrap_or_default(),
-            weekday,
-            hour,
             lfs: lfs.join().unwrap_or_default(),
-            hot: hot.join().unwrap_or_default(),
             ..brief
         })
     })
 }
 
-/// Bisect state, the commit template, and the `HEAD` message. The lists and statistics stay empty.
+/// Bisect state, the commit template, and the `HEAD` message.
 pub fn repo_facts_brief(repo: &Path) -> Result<RepoFacts, Error> {
     let bisect_log = if crate::flow::git_dir(repo)
         .is_ok_and(|dir| matches!(dir.join("BISECT_LOG").try_exists(), Ok(false)))
@@ -3791,34 +3728,8 @@ pub fn repo_facts_brief(repo: &Path) -> Result<RepoFacts, Error> {
         bisect_log,
         template: commit_template(repo),
         head_message: text_of(repo, &["log", "-1", "--format=%B"]),
-        weekday: Vec::new(),
-        hour: Vec::new(),
         lfs: String::new(),
-        hot: Vec::new(),
     })
-}
-
-fn hot_paths(repo: &Path) -> Vec<HotPath> {
-    let mut counts = std::collections::BTreeMap::<String, u32>::new();
-    for line in text_of(
-        repo,
-        &["log", "-n", "400", "--name-only", "--pretty=format:"],
-    )
-    .lines()
-    {
-        let path = line.trim();
-        if path.is_empty() {
-            continue;
-        }
-        *counts.entry(path.to_string()).or_default() += 1;
-    }
-    let mut hot: Vec<HotPath> = counts
-        .into_iter()
-        .map(|(path, count)| HotPath { path, count })
-        .collect();
-    hot.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.path.cmp(&b.path)));
-    hot.truncate(24);
-    hot
 }
 
 /// `-S` or `-G` search. The needle is one argv token, not a shell string.
@@ -3977,26 +3888,6 @@ fn commit_template(repo: &Path) -> String {
         }
     }
     BUILTIN_COMMIT_TEMPLATE.to_string()
-}
-
-fn activity(repo: &Path) -> (Vec<u32>, Vec<u32>) {
-    let mut weekday = vec![0; 7];
-    let mut hour = vec![0; 24];
-    for line in text_of(repo, &["log", "-n", "4000", "--format=%at"]).lines() {
-        let Ok(unix) = line.trim().parse::<i64>() else {
-            continue;
-        };
-        let days = unix.div_euclid(86_400);
-        let hour_index = (unix.rem_euclid(86_400) / 3_600) as usize;
-        let day_index = ((days + 4).rem_euclid(7)) as usize;
-        if day_index < 7 {
-            weekday[day_index] += 1;
-        }
-        if hour_index < 24 {
-            hour[hour_index] += 1;
-        }
-    }
-    (weekday, hour)
 }
 
 /// Parent directories of tracked files, plus the work tree root. Stops at `limit`.

@@ -137,6 +137,7 @@ fn clone_recursively_initializes_submodules() {
         Mutation::Clone {
             url: file_url(&source.path),
             destination: destination.display().to_string(),
+            large_repo: false,
         },
     );
     match previous {
@@ -151,6 +152,56 @@ fn clone_recursively_initializes_submodules() {
             .trim(),
         "module"
     );
+}
+
+#[test]
+fn large_clone_resumes_missing_blobs_without_losing_history_or_overwriting_files() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    let source = repo();
+    source.git(&["config", "uploadpack.allowFilter", "true"]);
+    source.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    commit_file(&source, "version.txt", "old", "first");
+    source.git(&["branch", "previous"]);
+    for i in 0..800 {
+        fs::write(source.path.join(format!("file-{i}")), format!("data {i}")).unwrap();
+    }
+    source.git(&["add", "."]);
+    commit_file(&source, "version.txt", "current", "second");
+    let url = file_url(&source.path);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("custom folder");
+    let clone = |url: &str| perform(root.path(), Mutation::Clone {
+        url: url.to_string(), destination: path.display().to_string(), large_repo: true,
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    let token = cancel.clone();
+    let result = awegit_git::with_cancellation(cancel, || {
+        awegit_git::with_transfer_details(move |_, meter| {
+            if meter.total == 801 && meter.current == 768 && meter.stage == "receiving" {
+                token.store(true, Ordering::Release);
+            }
+        }, || clone(&url))
+    });
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    let missing = |tree| git_at(&path, &["rev-list", "--objects", "--no-object-names", "--missing=print", tree])
+        .lines().filter(|line| line.starts_with('?')).count();
+    assert_eq!(missing("HEAD^{tree}"), 33);
+    assert!(clone(&format!("{url}-wrong")).is_err());
+    fs::write(path.join("version.txt"), "my file").unwrap();
+    assert!(clone(&url).is_err());
+    assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap(), "my file");
+    fs::remove_file(path.join("version.txt")).unwrap();
+    let (result, log) = awegit_git::capture_output(|| clone(&url));
+    result.unwrap();
+    assert!(!log.contains("git clone"), "{log}");
+    assert_eq!(missing("HEAD^{tree}"), 0);
+    assert_eq!(missing("HEAD"), 1);
+    assert_eq!(git_at(&path, &["rev-list", "--count", "HEAD"]).trim(), "2");
+    assert_eq!(git_at(&path, &["rev-parse", "origin/previous"]), git_at(&path, &["rev-parse", "HEAD^"]));
+    assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap().trim(), "current");
+    assert_eq!(git_at(&path, &["status", "--porcelain"]), "");
+    assert!(!path.join(".git/awegit-clone-pending").exists());
 }
 
 fn commit_file(repo: &common::TempRepo, name: &str, body: &str, message: &str) {

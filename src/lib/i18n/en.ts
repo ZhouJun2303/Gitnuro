@@ -45,6 +45,53 @@ export const en: Messages = {
     distance: "{ahead} ahead · {behind} behind", lost: "This worktree was removed from the repository.", noHead: "This worktree has no commits yet.",
     copyPath: "Copy Worktree Path", editor: "Open Worktree in Editor", moreChanges: "{count} more",
   },
+  statistics: {
+    clock: "Analysis clock", authorClock: "Author local time", localCalendar: "Calendar by offset",
+    zoneNote: "Filter by the original author offset. Local time uses the offset recorded with each commit. A fixed clock shifts dates and hours without daylight saving adjustments.",
+    jobScore: "Job fit · schedule", nightsRatio: "Active nights", restRatio: "Active days off", scoreHelp: "For reference only · How is this scored?",
+    resultS: "Dream hours. Keep it up.", tipS: "If pay and growth fit too, this may be a keeper.",
+    resultA: "Steady pace. Stay the course.", tipA: "Remember to commit that time off, too.",
+    resultB: "Getting busy. Watch the trend.", tipB: "Check peak months and ask about recovery time after releases.",
+    resultC: "Low battery. Power saver on.", tipC: "Make room for breaks between coffee refills.",
+    resultD: "Powered by passion. Time to recharge.", tipD: "Tomorrow can have the next commit. Take tonight off.",
+    minSample: "Needs 20 human commits over at least 5 active dates.", bot: "Bot · no score", fatigue: "Fatigue signal",
+    riskS: "Very low", riskA: "Low", riskB: "Moderate", riskC: "High", riskD: "Very high", personDays: "{a} days · 1h+ {l} · 2.5h+ {v} · {n} nights · {r} days off",
+    lateRatio: "1h+ past shift", veryLateRatio: "2.5h+ past shift", activeWorkdays: "{n} active workdays",
+    eveningActivity: "Late commits", lateOn: "{n} days from {time}", viewPeriod: "View period",
+    weights: "Shares of active person-days with workday commits 1h and 2.5h past shift deduct up to 30 and 15 points at 50% and 25% respectively. Nights (23:00–06:00) and days off deduct up to 20 points each at 20%. Bands scale linearly, stack and count once per person per date. Off-hours commit share accounts for 15 points. Workday totals count distinct dates separately. Ratings exclude known bots and require 20 commits across 5 dates. The 90-day view estimates its own hours.",
+    grades: "Job fit is 100 minus the team fatigue signal. S ≥ 90, A ≥ 80, B ≥ 65, C ≥ 50, D < 50. Only commit timing is considered. Pay, career growth and actual hours are unknown.",
+    scopes: "Top 12 modules with explicit commit scopes", scopeName: "Module", earlyPattern: "Mostly before shifts",
+    overview: "Overview", rhythm: "Work patterns", trend: "Monthly trends", team: "Contributors", files: "Files",
+    compare: "Compare repository…", remove: "Remove comparison", same: "Choose a different repository", filters: "Filters", reset: "Reset",
+    period: "Date range", all: "All history", daysAgo: "Last {n} days", custom: "Custom dates", from: "From", to: "Through",
+    author: "Author or email", noBots: "Hide common bots", allZones: "All author offsets", start: "Start time", end: "End time",
+    auto: "Estimate hours", manual: "Set hours", calendar: "Calendar", detect: "Auto calendar", china: "China holidays", weekends: "Sat & Sun off",
+    rangeError: "Check the dates and hours. The shift must end after it starts.", empty: "No matching commits", unborn: "No commits yet",
+    scope: "Current HEAD · Non-merge commits", note: "For reference only · Commit times show activity patterns. They cannot measure actual hours, fatigue or job quality.",
+    loading: "Analyzing local commits…", loadingFiles: "Counting file changes…", truncated: "Partial sample of {n} commits", shallow: "Shallow clone, local history only",
+    commits: "Commits", contributors: "Contributors", days: "Active days", perDay: "Per active day", streak: "Longest streak", off: "Off-hours", index: "996 index",
+    delta: "A − B", points: "pp", mismatch: "Hours or calendars differ. Set a common schedule in Filters.",
+    hourly: "Commit times", half: "30 min", hour: "1 hour", peak: "Peak", heat: "Weekly activity", kinds: "Commit types", other: "Other",
+    work: "Commit breakdown", early: "Before shift", late: "After shift", rest: "Days off", night: "Late night", nightDays: "Active nights", restDays: "Active days off",
+    afterShift: "After-shift commits by day", nightSlots: "Night activity · share of active days", changed: "Repository changed. Refresh statistics.",
+    dayPattern: "Mostly during working hours", latePattern: "Mostly after shifts", restPattern: "Mostly on days off", mixedPattern: "Activity across time slots", limited: "Too little data for a pattern",
+    patternNote: "Patterns require at least 5 active days and 20 commits. A time slot is dominant when it accounts for at least half the commits.",
+    sustained: "Days off active in 3+ hourly slots", window: "Work hours", sample: "Morning samples {n} · {p}% confidence", first: "Estimated start",
+    last: "Median last commit", span: "Median daily span", spanNote: "Spans use workdays with multiple distinct commit times. Late night runs from 23:00 to 06:00 and overlaps other categories.",
+    fallback: "No valid morning samples. Using 09:00–18:00.", uncertainty: "Limited sample. Nine-hour shifts starting at 09:00, 09:30 and 10:00 yield an index of {range}.",
+    formula: "How it works", method: "Auto uses the 10th–20th percentiles of first commits between 05:00 and noon on workdays. The lower bound starts a nine-hour shift. Off-hours counts each commit on days off or outside the shift once.",
+    indexNote: "Based on code996. Add out-of-shift commits to in-shift commits weighted by the share on days off. Round to the nearest commit, divide by total, round the percentage up and multiply by 3. Sparse samples have a floor of 0. China holidays cover 2024–2026, with weekends elsewhere.",
+    zones: "Author offsets", multiple: "Multiple UTC offsets detected. Filter by offset for details.", month: "Month",
+    severeMonths: "High overtime risk", peakMonth: "Peak index", activeMonths: "{n} active months", longest: "Longest run", monthsUnit: "{n} mo",
+    threshold: "High-risk index threshold", severeRule: "High risk requires a 996 index ≥ {n}, 20+ commits and 5+ active days. Red dots mark high risk, hollow dots mean limited data and gaps mean no commits.",
+    few: "Limited data", noSevere: "No high-risk months", offDays: "Off-hours days", inactive: "No commits this month", mom: "Index change",
+    previous: "Slide back", next: "Slide forward", slide: "Drag the chart or slider to browse months", latest: "Latest", earliest: "Earliest",
+    allMonths: "All months", severeOnly: "High-risk ranking", order: "Sort by", previousPage: "Previous page", nextPage: "Next page",
+    monthNote: "Ranking uses the higher qualifying value across repositories, highest first. Index changes compare consecutive calendar months only. Late night (23:00–06:00) overlaps other categories.",
+    top: "Grouped by email. Select an author to filter. Times show the range of original UTC offsets.", share: "Share", name: "Author", fileScope: "All {n} matching commits · Renames counted as delete/add · Line counts exclude binaries",
+    touched: "Files changed", added: "Lines added", deleted: "Lines deleted", binary: "Binary edits", paths: "Most edited files · touches", folders: "Top folders · file changes",
+    mixed: "Off-hours commits", inHours: "In-hours commits", noFiles: "No files changed in these commits", calendarAuto: "Auto applies China holidays at UTC+08:00 and weekends elsewhere.",
+  },
   repoInfo: {
     title: "Repository info", path: "Path", kind: "Project type", generic: "Git repository", unity: "Unity", android: "Android",
     files: "Worktree files", directories: "Directories", worktreeSize: "Worktree size", gitSize: "Git data size",
@@ -76,6 +123,10 @@ export const en: Messages = {
     overview: "Complete pipeline", pipelineHint: "Runs from left to right · Select a phase to view its steps", progress: "Completed {done} / {total} steps", executionDetails: "Commands and observations",
     "phase-saved": "Save local changes", "phase-fetch": "Fetch remote commits", "phase-integration": "Integrate commits", "phase-restore": "Restore local changes", "phase-finished": "Finish",
     "phase-preparing": "Prepare operation", "phase-operation": "Execute command",
+    "phase-cloneRetry": "Connection interrupted, retrying",
+    "phase-counting": "Counting objects", "phase-compressing": "Compressing objects", "phase-receiving": "Receiving objects", "phase-writing": "Writing objects",
+    "phase-resolving": "Resolving deltas", "phase-updating": "Updating files", "phase-filtering": "Filtering content", "phase-transfer": "Transferring",
+    "phase-lfsDownload": "Downloading LFS objects", "phase-lfsUpload": "Uploading LFS objects",
     "fetch-inferred": "Commit integration has started; no separate fetch command was recorded.",
     "not-run": "Not run (workflow ended)",
     leftLane: "Current branch / accumulated result", rightLane: "Incoming commit / local changes", timeAxis: "Timeline", observing: "Observing",
@@ -309,7 +360,7 @@ export const en: Messages = {
     gitSummary: "Git {version} · {program}",
     gitMissing: "Git was not found. Install Git 2.39 or newer.",
     gitOld: "Git {version} is older than 2.39. Some merge and worktree actions may fail.",
-    gitNoLfs: "Git LFS is not available.",
+    gitNoLfs: "Git LFS is unavailable. Install Git LFS, check that git lfs version works, then restart AweGit.",
     largeFileHint: "This is a large text file. Loading its diff may take a moment.",
     loadDiff: "Load diff",
     openRepo: "Open a repository",
@@ -698,6 +749,7 @@ export const en: Messages = {
     copyChangeDetails: "Copy change details",
     importPatch: "Import patch…",
     exportPatch: "Export patch…",
+    exportSelectedPatch: "Export {count} files as patch…",
     editRefspecs: "Edit refspecs…",
     pushSelectedBranches: "Push selected branches…",
     pushSelectedTags: "Push selected tags…",
@@ -813,6 +865,7 @@ export const en: Messages = {
     deleteWorkspaceBody: "The tabs in this workspace close. Repositories on disk stay.",
     restoreFileBody: "Uncommitted work in the working copy is replaced by this revision.",
     discardBody: "These changes cannot be recovered.",
+    discardStagedBody: "Discard the selected staged changes? Added files will be removed and renames reversed. Files edited or recreated after staging will only be unstaged, keeping the current contents on disk.",
     discardFilesBody: "Discard changes in the files below?",
     discardSubmoduleBody: "Discard changes in the files below? Tracked local changes inside selected submodules will also be overwritten. Untracked files inside them are kept.",
     fileCount: "{count} files",
@@ -892,29 +945,29 @@ export const en: Messages = {
     aiMergeDirty: "The target directory has uncommitted changes. The prompt tells the agent to stash and not discard them.",
     aiMergeTargetLocal: "The target must be a local branch.",
     aiMergeSituationWorktree: "Source worktree: {path}. Merge committed history only. Do not take uncommitted edits from that worktree and do not delete it.",
-    aiMergeSituationCheckedOut: "The target branch is already checked out in the working directory. Merge there.",
-    aiMergeSituationCheckout: "The target branch is not checked out in any worktree. Check the worktree is clean, check out the target, then merge.",
+    aiMergeSituationCheckedOut: "The target branch is already checked out here.",
+    aiMergeSituationCheckout: "No worktree has the target checked out. Switch to it only after checking that the worktree is clean.",
     aiMergeRemoteSource: "The source is a remote-tracking branch. Merge that ref. Do not create a local branch just to merge.",
     aiMergePromptBody: `Merge {source} into {target}.
-Working directory: {directory}
+Target worktree at {directory}
+If git is missing from PATH, try the Git executable detected by AweGit at {git}.
 {situation}
 {remoteNote}
-Do the merge in that working directory. Follow these rules:
-- Stop if a merge, rebase, cherry-pick, or revert is already in progress. Report that and do not start another operation.
-- Do not run git reset --hard. Do not push. Do not force. Do not discard uncommitted work. Stash only to make room for the merge, and restore that stash afterwards.
-- If the target is checked out in another worktree, work there. Do not check the target out over that worktree.
-- git merge {source}. Fast-forward when possible.
-- Content conflicts: read base, ours, and theirs. Keep both intents. Do not silently drop either side.
-- Whitespace-only changes: follow the surrounding style.
-- Modify/delete: keep the file when the edit still applies. Otherwise accept the deletion and say so.
-- Add/add: combine both additions.
-- Rename conflicts: follow the rename and replay the other side. Do not leave duplicate copies.
-- Directory/file: do not delete a directory that still has unique work.
-- Binary or generated files: do not invent bytes. Regenerate lockfiles. Stop and report any other binary.
-- Submodules: do not recurse. Update the gitlink only when both sides' commits exist. Otherwise stop.
-- Uncertain conflicts: leave the conflict markers and explain.
-- After resolving, git add the paths and finish the merge commit with exactly one subject line: chore: Merge {source} into {target}
-- The final git status must show no unmerged paths. Do not push.`,
+Before merging
+- Verify the worktree, branches and source commit with git status and git worktree list. Stop and report any ongoing merge, rebase, cherry-pick, revert or unresolved conflict. Pass paths and refs as literal arguments.
+- Work only in the target worktree. Protect staged, unstaged and untracked files. Stash only if necessary, record its ID and restore the original index state on the original branch after success. Keep the stash and report if restoration is unsafe. Never force checkout, reset --hard, clean or push.
+
+Distribution compatibility
+- Identify supported platforms and release requirements from the target branch's docs, build and packaging configuration. Review all incoming changes, including automatic merges. Adapt incompatible features within this scope while preserving both sides' intent and existing user settings.
+- Check fresh installs and upgrades. Locate bundled resources at runtime and write user data to writable directories. Remove dependencies on developer paths, source trees, debug servers and private settings. Supply required dependencies per project conventions. Offer a fallback or a clear message for missing optional tools. Exclude secrets, test data and development tools from packages.
+
+Merge and verify
+- If the source is already integrated, report it without committing. Use git merge --ff-only when possible and no adaptation is needed. Otherwise use git merge --no-ff --no-commit to allow fixes and checks before committing.
+- Content conflicts require comparing base, ours and theirs. Combine additions, preserve edits across renames and check references before accepting deletions. Keep unique files. Use project tools for lockfiles. Never guess binary data or submodule commits.
+- Stage only resolved paths and necessary adaptations individually. Check git ls-files -u and git diff --cached --check, run relevant tests and a local release build, and inspect packaged resources. Do not publish or upload.
+- Stop and explain unresolved conflicts, distribution risks or failed critical checks. Never mark uncertain paths resolved. Commit only with MERGE_HEAD present and checks passing, using the subject chore: Merge {source} into {target}
+- Verify git status and summarize adaptations, check results, untested items and remaining risks.
+{fakeignore}`,
     fastForward: "Fast-forward",
     noFastForward: "No fast-forward",
     squash: "Squash",
@@ -940,13 +993,15 @@ Do the merge in that working directory. Follow these rules:
     dark: "VS Code Dark",
     apple: "Apple Liquid Glass",
     themeStyles: "Interface style",
-    themeCodeHint: "Neutral graphite · Compact · Flat panels",
+    themeCodeHint: "Charcoal · Muted lilac · Compact layout",
     themeAppleHint: "Translucent glass · Floating controls · Soft highlights",
-    themeLightHint: "Original white · Solid panels · Classic layout",
+    themeLightHint: "Soft white · Graphite text · Lilac selection",
     resetLayout: "Reset layout",
     url: "URL",
     folderName: "Folder name",
     cloneInto: "Will clone into {path}",
+    cloneLargeRepo: "Large repository mode",
+    cloneLargeHint: "Keep all commits and download current files in batches. Older files load on demand online. Pull LFS files separately. To resume, select this mode with the same URL and folder.",
     cloneClipboard: "Repository address detected on the clipboard.",
     cloneMissing: "Enter a repository URL and choose a source folder. The repository name becomes the new folder.",
     cloneBusy: "A clone is already running in the background.",
@@ -1168,9 +1223,9 @@ Do the merge in that working directory. Follow these rules:
     prefSecAgentPrompts: "Agent prompts",
     agentPromptHint: "These prompts drive AI merge and AI conflict resolution. Changes apply to dialogs opened afterwards; leave a box empty or choose Reset to use the built-in template.",
     agentPromptMerge: "AI merge prompt",
-    agentPromptMergePlaceholders: "Placeholders: {source} {target} {directory} {situation} {remoteNote} {fakeignore}. When the template has no {fakeignore}, the .fakeignore rules are appended.",
+    agentPromptMergePlaceholders: "Use {source} {target} {directory} {git} {situation} {remoteNote} {fakeignore}. When the template has no {fakeignore}, the .fakeignore rules are appended.",
     agentPromptConflict: "Conflict prompt",
-    agentPromptConflictPlaceholders: "Placeholders: {operation} {branch} {rebaseNote} {tasks} {fakeignore}. {tasks} is the generated conflict list; it is appended when missing.",
+    agentPromptConflictPlaceholders: "Use {operation} {branch} {directory} {git} {rebaseNote} {tasks} {fakeignore}. The generated conflict list is appended when {tasks} is missing.",
     agentPromptReset: "Reset to default",
     prefSecGitFetch: "Fetch & pull",
     prefSecSync: "Sync buttons",
@@ -1412,6 +1467,8 @@ Do the merge in that working directory. Follow these rules:
     rewordAction: "Reword",
     applyPatch: "Apply patch",
     patchBody: "Patch text",
+    patchDropHint: "Paste a patch or drop a .patch, .diff, .mbox or .eml file",
+    patchDropSingle: "Drop one patch file at a time.",
     patchFile: "Choose patch file…",
     usePatchText: "Use patch text",
     patchCreateCommits: "Create commits",
@@ -1511,7 +1568,6 @@ Do the merge in that working directory. Follow these rules:
     aboutProfileRelease: "release",
     aboutPlatform: "Platform: {platform} {arch} · Tauri {tauri}",
     weekdays: "Su Mo Tu We Th Fr Sa",
-    byHour: "Hour (UTC)",
     flowName: "Feature name",
     flowMaster: "master branch",
     flowDevelop: "develop branch",

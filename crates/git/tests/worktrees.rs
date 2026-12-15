@@ -181,9 +181,14 @@ fn worktree_merge_rejects_dirty_missing_and_changed_checkouts() {
     repo.git(&["-C", path, "commit", "--allow-empty", "-m", "new tip"]);
     assert!(perform(&repo.path, merge).unwrap_err().to_string().contains("源工作树的 HEAD 已变化"));
 
+    // An alias of the checkout's parent must still resolve after the checkout moves.
+    let aliased = merge_worktree(&repo, "ignored/../ignored/task");
     let merge = merge_worktree(&repo, path);
     fs::rename(repo.path.join(path), repo.path.join("ignored/relocated")).unwrap();
-    assert!(perform(&repo.path, merge).unwrap_err().to_string().contains("源工作树不可用"));
+    for request in [merge, aliased] {
+        let error = perform(&repo.path, request).unwrap_err().to_string();
+        assert!(error.contains("源工作树不可用"), "{error}");
+    }
     assert_eq!(repo.output(&["rev-parse", "HEAD"]), main_head);
     assert!(repo.output(&["status", "--porcelain"]).is_empty());
 }

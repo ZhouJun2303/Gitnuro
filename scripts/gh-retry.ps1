@@ -21,7 +21,8 @@ function Invoke-PublishProcess {
         [switch]$ShowOutput
     )
     $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = (Get-Command $Command -CommandType Application -ErrorAction Stop).Source
+    # Multiple Git installations can match. ProcessStartInfo needs a single path.
+    $start.FileName = (Get-Command $Command -CommandType Application -TotalCount 1 -ErrorAction Stop).Path
     $start.Arguments = ($Arguments | ForEach-Object { ConvertTo-PublishArgument $_ }) -join ' '
     $start.WorkingDirectory = (Get-Location).ProviderPath
     $start.UseShellExecute = $false

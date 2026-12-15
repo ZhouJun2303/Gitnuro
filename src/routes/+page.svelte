@@ -3,7 +3,7 @@
   import Shell from "$lib/Shell.svelte";
 
   const desktop = browser && "__TAURI_INTERNALS__" in window;
-  const showShell = desktop || (browser && new URLSearchParams(window.location.search).has("scene"));
+  const showShell = desktop || (import.meta.env.DEV && browser && new URLSearchParams(window.location.search).has("scene"));
   const flow = browser && new URLSearchParams(window.location.search).get("view") === "flow";
 </script>
 
@@ -13,7 +13,7 @@
   {/await}
 {:else if showShell}
   <Shell />
-{:else}
+{:else if import.meta.env.DEV}
   {#await import("$lib/lab/LabHome.svelte") then { default: LabHome }}
     <LabHome />
   {/await}

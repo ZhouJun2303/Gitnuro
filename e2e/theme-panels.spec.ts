@@ -160,14 +160,21 @@ for (const theme of themes) {
           await expectComposerTypeMenu(page);
         }
         if (item.history) await expectHistoryWeights(page, theme.name);
-        if (item.remote) await expectRemoteSubject(page);
+        if (item.remote) await expectRemoteSubject(page, theme.name);
         if (item.merge) await expectMergeFrame(page, theme.name);
         if (item.scene === "launch-files") {
           await expectLauncherFiles(page);
           await page.setViewportSize({ width: 320, height: 480 });
           await expectLauncherFiles(page);
         }
-        if (item.scene === "conflict") await expect(page.locator(".conflict-preview")).toHaveCount(0);
+        if (item.scene === "conflict") {
+          await expect(page.locator(".conflict-preview")).toHaveCount(0);
+          if (theme.name !== "apple") {
+            const resolve = page.locator(".conflict-agent-btn");
+            await expect(resolve).toHaveCSS("background-color", theme.name === "light" ? "rgb(112, 86, 136)" : "rgb(195, 175, 217)");
+            await expect(resolve).toHaveCSS("background-image", "none");
+          }
+        }
         if (item.scene === "prefs-diff") await expect(page.locator("[data-pref=\"show-conflict-preview\"]")).not.toBeChecked();
         if (item.scene === "prefs-accounts") await expectAccountActions(page, theme.locale);
       });
@@ -243,14 +250,14 @@ async function weight(node: ReturnType<Page["locator"]>) {
 
 const commitMetaColor: Record<ThemeName, string> = {
   apple: "rgb(95, 88, 97)",
-  light: "rgb(90, 90, 98)",
-  dark: "rgb(176, 176, 176)",
+  light: "rgb(75, 73, 83)",
+  dark: "rgb(188, 186, 198)",
 };
 
 const commitShaColor: Record<ThemeName, number[]> = {
   apple: [89, 83, 90],
-  light: [90, 90, 115],
-  dark: [183, 183, 183],
+  light: [81, 75, 91],
+  dark: [189, 184, 201],
 };
 
 async function expectCommitMetaColor(page: Page, theme: ThemeName) {
@@ -290,11 +297,11 @@ async function expectHistoryWeights(page: Page, theme: ThemeName) {
   expect(await local.locator(".subject").evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
 }
 
-async function expectRemoteSubject(page: Page) {
+async function expectRemoteSubject(page: Page, theme: ThemeName) {
   const subject = page.locator(".history .commit-row.remote-only:not(.selected) .subject").first();
   await expect(subject).toBeVisible();
   expect(await weight(subject)).toBe("400");
-  expect(await subject.evaluate((node) => getComputedStyle(node).opacity)).toBe("0.55");
+  await expect(subject).toHaveCSS("opacity", theme === "apple" ? "0.55" : "0.84");
 }
 
 async function expectMergeFrame(page: Page, theme: ThemeName) {

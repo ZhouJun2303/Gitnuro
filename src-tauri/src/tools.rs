@@ -297,9 +297,22 @@ pub fn detected_terminal_clis(clis: &[TerminalCli]) -> BTreeMap<String, String> 
         .collect()
 }
 
+/// Git Bash is part of a full Git for Windows install, not MinGit or WSL.
+#[cfg(windows)]
+pub fn git_bash_path() -> Option<String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let from_path = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute() && dir.join("git.exe").is_file())
+        .filter_map(|dir| dir.parent().map(Path::to_path_buf));
+    let installs = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .into_iter().filter_map(std::env::var_os).map(PathBuf::from)
+        .flat_map(|root| [root.join("Git"), root.join("Programs/Git")]);
+    from_path.chain(installs).find_map(|root| existing_file(root.join("bin").join("bash.exe")))
+}
+
 /// Told to the agent as an argument. ASCII, with no cmd metacharacters, so it never needs quoting tricks.
 /// The caller prompt stays in the brief file and is not part of this text.
-pub const CONFLICT_AGENT_INSTRUCTION: &str = "Read the markdown file named by the environment variable AWEGIT_CONFLICT_BRIEF and carry out every conflict task in it. Stage each resolution. Do not commit, push, reset, or abort.";
+const CONFLICT_AGENT_RULES: &str = "Stage only verified resolutions. Leave uncertain paths unmerged. Do not commit, push, reset, abort, skip or continue the operation.";
 
 const TERMINAL_START: &str = r#"start "" "%AWEGIT_TERMINAL_SHELL%" /D /E:ON /V:OFF /S /K "%AWEGIT_TERMINAL_COMMAND%""#;
 const TERMINAL_SHELL: &str = r#"pushd "%AWEGIT_TERMINAL_PROJECT%" && "%AWEGIT_TERMINAL_CLI%""#;
@@ -322,11 +335,12 @@ fn terminal_launch_plan(cli_id: &str, brief: Option<&Path>) -> TerminalLaunchPla
             shell.push_str(flags);
         }
         shell.push_str(CONFLICT_SHELL_SUFFIX);
-        let ask = if cfg!(windows) && !cmd_safe_prompt_path(brief) {
-            CONFLICT_AGENT_INSTRUCTION.to_string()
+        let location = if cfg!(windows) && !cmd_safe_prompt_path(brief) {
+            "named by the environment variable AWEGIT_CONFLICT_BRIEF".to_string()
         } else {
-            format!("Read the complete conflict tasks in the Markdown file at {}. Stage each resolution. Do not commit, push, reset, or abort.", brief.display())
+            format!("at {}", brief.display())
         };
+        let ask = format!("Read and follow the complete conflict tasks in the Markdown file {location}. {CONFLICT_AGENT_RULES}");
         (flags, ask)
     } else {
         ("", String::new())
@@ -387,6 +401,7 @@ fn windows_terminal_at(tool: &Path, repo: &Path, brief: Option<&Path>, plan: &Te
         .stderr(Stdio::null())
         .current_dir(shell.parent().unwrap());
     awegit_git::hide_console(&mut command);
+    awegit_git::add_git_fallback(&mut command);
     let status = command.status()?;
     if !status.success() {
         return Err(std::io::Error::other(format!("cmd.exe {status}")));
@@ -451,6 +466,7 @@ fn windows_grok_terminal_command(
         .env("AWEGIT_TERMINAL_CLI", tool)
         .current_dir(shell.parent().unwrap())
         .creation_flags(CREATE_NEW_CONSOLE);
+    awegit_git::add_git_fallback(&mut command);
     if let Some((name, file)) = prompt_file {
         command.env(name, file);
     }
@@ -501,6 +517,7 @@ fn windows_configured_terminal(
         .args(args)
         .envs(launch.resolved_environment()?)
         .creation_flags(CREATE_NEW_CONSOLE);
+    awegit_git::add_git_fallback(&mut command);
     if let Some((name, file)) = prompt_file {
         command.env(name, file);
     }
@@ -688,10 +705,11 @@ fn launch_terminal_cli_prompt(cli: &TerminalCli, tool: &Path, repo: &Path, promp
     }
 }
 
-fn launch_terminal_cli_file(cli: &TerminalCli, tool: &Path, repo: &Path, file: &Path, flag: &str, yes: bool) -> Result<(), String> {
+fn launch_terminal_cli_file(cli: &TerminalCli, tool: &Path, repo: &Path, file: &Path, flag: &str, conflict: bool) -> Result<(), String> {
     let mut args = Vec::<OsString>::new();
-    if yes {
-        args.push("--yes".into());
+    if conflict {
+        // Aider commits edits by default even when the task asks for staging only.
+        args.extend(["--yes", "--no-auto-commits", "--no-dirty-commits"].map(OsString::from));
     }
     if is_batch_launcher(tool) && !cmd_safe_prompt_path(file) {
         if flag == "--message-file" {
@@ -1240,8 +1258,9 @@ fn open_desktop_url(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Process -FilePath $env:AWEGIT_AGENT_URL"])
+        let mut command = Command::new("powershell.exe");
+        awegit_git::add_git_fallback(&mut command);
+        let output = command.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Process -FilePath $env:AWEGIT_AGENT_URL"])
             .env("AWEGIT_AGENT_URL", url)
             .creation_flags(0x08000000)
             .output()
@@ -1317,6 +1336,7 @@ fn is_codex_desktop_executable(exe: &Path) -> bool {
 fn agent_executable_command(exe: &Path, folder: &Path, prompt: Option<(&str, &Path)>, launch: &AgentLaunch) -> Result<(Command, bool), String> {
     let mut command = Command::new(exe);
     command.envs(launch.resolved_environment()?);
+    awegit_git::add_git_fallback(&mut command);
     let cursor = is_cursor_executable(exe);
     if cursor {
         command.arg("--classic");
@@ -1926,6 +1946,10 @@ fn editor_presets() -> Vec<EditorTool> {
             args: "\"{file}:{line}\"".into(),
         },
     ];
+    #[cfg(not(windows))]
+    rows.extend(common_presets_with(&[]).into_iter()
+        .filter(|tool| tool.diff_args == CODE_DIFF_ARGS)
+        .map(|tool| EditorTool { name: tool.name, path: tool.path, args: goto.into() }));
     rows.extend(rider_paths().into_iter().map(|path| EditorTool {
         name: "Rider".into(),
         path,
@@ -2242,7 +2266,7 @@ mod tests {
 
     #[test]
     fn conflict_launch_keeps_the_prompt_out_of_the_shell() {
-        use super::{conflict_cli_flags, process_args_from_plan, terminal_launch_plan, CONFLICT_AGENT_INSTRUCTION};
+        use super::{conflict_cli_flags, process_args_from_plan, terminal_launch_plan, CONFLICT_AGENT_RULES};
 
         let prompt = "hostile prompt % & | < > ^ \" must not reach cmd";
         let brief = std::path::Path::new(r"D:\My Git\awegit\conflict-agent.md");
@@ -2276,9 +2300,10 @@ mod tests {
         assert_eq!(terminal_launch_plan("grok", Some(brief)).flags, "");
         assert!(!terminal_launch_plan("grok", Some(brief)).shell.contains(prompt));
 
-        assert!(CONFLICT_AGENT_INSTRUCTION.is_ascii());
+        assert!(claude.ask.ends_with(CONFLICT_AGENT_RULES));
+        assert!(CONFLICT_AGENT_RULES.is_ascii());
         for ch in ['%', '&', '|', '<', '>', '^', '"'] {
-            assert!(!CONFLICT_AGENT_INSTRUCTION.contains(ch), "{ch} in conflict instruction");
+            assert!(!CONFLICT_AGENT_RULES.contains(ch), "{ch} in conflict instruction");
         }
 
         let claude_args = process_args_from_plan(&claude);
@@ -2289,7 +2314,11 @@ mod tests {
         assert!(claude_args.iter().all(|arg| !arg.contains("hostile") && !arg.contains(prompt)));
         assert_eq!(process_args_from_plan(&terminal_launch_plan("grok", Some(brief))), vec![claude.ask]);
         #[cfg(windows)]
-        assert_eq!(terminal_launch_plan("grok", Some(std::path::Path::new(r"D:\a%b!\brief.md"))).ask, CONFLICT_AGENT_INSTRUCTION);
+        {
+            let ask = terminal_launch_plan("grok", Some(std::path::Path::new(r"D:\a%b!\brief.md"))).ask;
+            assert!(ask.contains("AWEGIT_CONFLICT_BRIEF") && ask.ends_with(CONFLICT_AGENT_RULES));
+            assert!(!ask.contains(['%', '!']));
+        }
     }
 
     #[cfg(windows)]
@@ -2562,7 +2591,7 @@ Move-Item -LiteralPath 'capture.tmp' -Destination 'capture.json'
         super::launch_terminal_cli(&aider, &repo, Some(std::path::Path::new(file))).unwrap();
         let result = capture();
         let args = result["argv"].as_array().unwrap();
-        assert_eq!(&args[args.len() - 3..], ["--yes", "--message-file", file]);
+        assert_eq!(&args[args.len() - 5..], ["--yes", "--no-auto-commits", "--no-dirty-commits", "--message-file", file]);
         fs::remove_file(file).unwrap();
 
         let shim = repo.join("fixture batch.cmd");

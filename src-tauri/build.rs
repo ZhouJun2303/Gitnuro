@@ -42,6 +42,8 @@ fn app_code() -> i64 {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=AWE_APP_CODE");
+    println!("cargo:rerun-if-changed=../latest.json");
     println!("cargo:rerun-if-changed=../src/lib/font-catalog.json");
     println!("cargo:rustc-env=AWE_BUILD_STAMP={}", build_stamp());
     println!("cargo:rustc-env=AWE_APP_CODE={}", app_code());
@@ -153,6 +155,7 @@ fn main() {
             "reflog",
             "commit_tree",
             "repository_summary",
+            "repository_statistics",
             "repository_inspection",
             "rebase_conflicts",
             "lfs_locks",
@@ -198,10 +201,22 @@ fn main() {
             "request_history_action",
             "save_revision",
             "export_patch",
+            "export_file_patch",
             "open_file",
             "reveal_path",
             "git_runtime",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
+    // Tauri links the Common Controls v6 manifest to binaries only. The lab
+    // example also imports TaskDialogIndirect and needs the same resource.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let resource = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            "resource.lib"
+        } else {
+            "libresource.a"
+        };
+        println!("cargo:rustc-link-arg-examples={}", out.join(resource).display());
+    }
 }

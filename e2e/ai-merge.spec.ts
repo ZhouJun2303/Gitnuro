@@ -59,6 +59,12 @@ for (const theme of themes) {
     await expect.poll(async () => prompt.inputValue()).toContain("topic");
     await expect.poll(async () => prompt.inputValue()).toContain(initialTarget);
     await expect.poll(async () => prompt.inputValue()).toContain(phrase);
+    const generated = await prompt.inputValue();
+    expect(generated).toContain(theme.locale === "zh" ? "分发兼容性" : "Distribution compatibility");
+    expect(generated).toContain("git merge --ff-only");
+    expect(generated).toContain("git merge --no-ff --no-commit");
+    expect(generated).toContain("MERGE_HEAD");
+    expect(generated).not.toMatch(/\{(directory|git|source|target|fakeignore)\}/);
 
     const nextTarget = (await optionValues(target)).find((value) => value !== initialTarget);
     expect(nextTarget, "target select needs another branch").toBeTruthy();
@@ -216,16 +222,23 @@ for (const theme of themes) {
 
 test("apple: AI merge can switch between the configured template and both built-in languages", async ({ page }) => {
   test.setTimeout(60_000);
-  await pinLabSettings(page, { aiMergePrompt: "Review {source} before merging into {target}." });
+  const git = "D:\\应用 程序\\AweGit\\git\\cmd\\git.exe";
+  await page.route("**/__lab/invoke", (route) => route.request().postDataJSON().cmd === "git_runtime"
+    ? route.fulfill({ json: { ok: true, value: { program: git, version: "2.56.0", lfs: false, minimum: true } } })
+    : route.fallback());
+  await pinLabSettings(page, { aiMergePrompt: "Review {source} before merging into {target}. Use {git}." });
   await openLabScene(page, "dialog-aiMerge", '[data-dialog="aiMerge"]', { theme: "apple", locale: "zh" });
   const dialog = page.locator('[data-dialog="aiMerge"]');
   const language = dialog.getByRole("combobox", { name: "提示词语言" });
   const prompt = dialog.locator("[data-agent-prompt]");
   await expect(language).toHaveValue("custom");
   await expect(prompt).toHaveValue(/^Review topic before merging into /);
+  expect(await prompt.inputValue()).toContain(git);
+  expect(await prompt.inputValue()).not.toContain("分发兼容性");
   for (const locale of ["en", "zh"] as const) {
     await language.selectOption(locale);
     await expect(prompt).toHaveValue(new RegExp(phraseFor(locale)));
+    expect(await prompt.inputValue()).toContain(git);
   }
   await language.selectOption("custom");
   await expect(prompt).toHaveValue(/^Review topic before merging into /);

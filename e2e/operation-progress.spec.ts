@@ -5,11 +5,11 @@ import { pinLabSettings } from "./helpers";
 const fixtures = [
   ["fetch-progress", 33, "获取远程提交"],
   ["pull-progress", 50, "整合提交"],
-  ["push-progress", 42, "执行命令"],
+  ["push-progress", 42, "写入对象 · 12.50 MiB | 1.25 MiB/s"],
   ["fetch-background-progress", 33, "获取远程提交"],
   ["checkout-progress", 20, "整合提交"],
   ["clone-waiting", 33, "执行命令"],
-  ["clone-progress", 42, ""],
+  ["clone-progress", 42, "接收对象 · 12.50 MiB | 1.25 MiB/s"],
 ] as const;
 
 /** Hold the command response while delivering real-shaped task phase snapshots. */
@@ -49,6 +49,19 @@ async function pendingCommand(page: Page) {
 }
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`background clone keeps the transfer rate visible in a narrow window (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 640 });
+    await pinLabSettings(page, { theme, locale: "en", fetchAutomatically: false, statusInterval: 0 });
+    await page.goto(`/?scene=clone-progress&theme=${theme}&locale=en`);
+    const detail = page.locator('.identity-branch[data-layer="clone"]');
+    await expect(detail).toHaveText("Receiving objects · 12.50 MiB | 1.25 MiB/s");
+    await expect(detail).toHaveAttribute("title", /lab-clone.*420\/1000/);
+    await expect(page.locator(".identity-copy strong")).toContainText("Cloning lab-clone");
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    await expect(page.locator(".identity-cancel")).toBeInViewport();
+    expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+
   for (const [scene, percent, phase] of fixtures) {
     test(`command progress scene ${scene} shows a percentage (${theme})`, async ({ page }) => {
       await pinLabSettings(page, { theme, locale: "zh", fetchAutomatically: false, statusInterval: 0 });
@@ -58,7 +71,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
       await expect(bar).toBeVisible();
       await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
       await expect(page.locator(".identity-pct")).toHaveText(`${percent}%`);
-      if (phase) await expect(page.locator(".identity-branch")).toContainText(phase);
+      await expect(page.locator(".identity-branch")).toContainText(phase);
       expect(await bar.evaluate((node) => {
         const track = node.getBoundingClientRect(), fill = node.firstElementChild!.getBoundingClientRect();
         return Math.round(fill.width / track.width * 100);
@@ -70,6 +83,30 @@ for (const theme of ["apple", "light", "dark"] as const) {
       }
       await expect(page.locator('.chrome-left [title="获取"]')).toBeEnabled();
       await page.screenshot({ path: `.lab/${scene}-${theme}.png` });
+      if (scene === "clone-progress" || scene === "push-progress") {
+        const update = (transfer: OperationTask["transfer"]) => page.evaluate(async ({ id, transfer }) => {
+          const modulePath = "/src/lib/tasks.ts";
+          const { acceptTask, taskRecord } = await import(/* @vite-ignore */ modulePath);
+          const task = taskRecord(id);
+          acceptTask({ ...task, transfer, sequence: (task.sequence ?? 0) + 1 });
+        }, { id: `lab-${scene}`, transfer });
+        if (scene === "clone-progress") {
+          await update({ stage: "cloneRetry", percent: 42, current: 2, total: 4, throughput: "" });
+          await expect(bar).toHaveAttribute("aria-valuetext", "连接中断，正在重试 · 2/4 · 42%");
+        }
+        await update({ stage: "compressing", percent: 100, current: 10, total: 10, throughput: "" });
+        await expect(bar).toHaveAttribute("aria-valuetext", "压缩对象 · 10/10 · 100%");
+        const stage = scene === "clone-progress" ? "receiving" : "writing";
+        for (const [percent, bytes] of [[3, 2], [3, 5], [79, 120]]) {
+          await update({ stage, percent, current: percent, total: 100, throughput: `${bytes} MiB | 2 MiB/s` });
+          await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+          await expect(page.locator(".identity-pct")).toHaveText(`${percent}%`);
+          await expect(page.locator(".identity-branch")).toContainText(`${bytes} MiB | 2 MiB/s`);
+        }
+        await update(null);
+        await expect(bar).toHaveAttribute("aria-valuenow", "66");
+        await expect(page.locator(".identity-branch")).toContainText("执行命令");
+      }
     });
   }
 

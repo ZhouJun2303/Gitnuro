@@ -464,6 +464,7 @@
             class:selected={shell.selectedPath === entry.file.path && shell.selectedSide === entry.side}
             class:picked={pickedPaths.has(entry.file.path) && !(shell.selectedPath === entry.file.path && shell.selectedSide === entry.side)}
             onclick={(event) => shell.selectFile(entry.file.path, entry.side, event)}
+            oncontextmenu={(event) => shell.openMenu(event, shell.fileMenu(entry.file, entry.side))}
             ondblclick={(event) => flipFile(event, entry.file.path, entry.side)}
           >
             {#if entry.file.letter === "C"}{@render conflictMark()}{/if}

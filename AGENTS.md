@@ -43,6 +43,12 @@
 - macOS 打包：`pnpm package:mac`
 - 不提交 `target/`、`node_modules/`、`src-tauri/target/`，也不提交打包进来的 MinGit
 
+## 分发兼容
+
+- 每项新功能都要考虑用户安装正式包后的运行环境。Windows 验证随包 MinGit，macOS 考虑系统 Git 和 WebView 差异。运行时不依赖开发机路径、开发服务器、试验台、Node、Python 或未随包提供的工具。可选依赖缺失时给出明确提示或降级方式。
+- 新增命令、资源或依赖时核对正式构建入口、Tauri 权限与打包清单、资源定位和再分发许可。兼顾离线使用、中英文、跨时区和不同系统区域设置，时间统计要说明采用的时区及日历。
+- 涉及分发的改动按影响面验证生产构建、`node scripts/check-distribution.mjs` 和相关运行路径，记录未能验证的平台。打包和发布流程见 [开发文档](dev-docs/development.md#打包)。
+
 ## 文档
 
 `docs/` 只放发布到 GitHub Pages 的功能介绍页和截图，不放 Markdown。开发、性能、审计等内部文档一律放 `dev-docs/`。根目录只放 `README.md`、`AGENTS.md`、`TODO.md`。

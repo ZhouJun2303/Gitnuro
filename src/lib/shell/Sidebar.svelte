@@ -196,7 +196,7 @@
 
 <aside class="sidebar" style:width={shell.maximizedPane === "sidebar" ? "100%" : `${shell.sidebarWidth}px`} style:--sidebar-w="{shell.sidebarWidth}px">
       {#snippet glyph(kind: string)}
-        <svg class="line-icon side-glyph" class:check={kind === "check"} viewBox="0 0 24 24" aria-hidden="true">
+        <svg class="line-icon side-glyph" class:check={kind === "check"} class:folder={kind === "folder"} viewBox="0 0 24 24" aria-hidden="true">
           {#if kind === "changes"}
             <path d="M6 3.5h8l4 4V20.5H6z"/><path d="M14 3.5v4h4"/><path d="M9 13h6M9 17h4"/>
           {:else if kind === "commits"}

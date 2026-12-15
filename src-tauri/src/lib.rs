@@ -417,9 +417,16 @@ fn staged_sizes(path: Option<String>, files: Vec<String>) -> Result<Vec<awegit_g
 
 #[tauri::command]
 fn stage_all(path: Option<String>) -> Result<awegit_git::StatusSnapshot, String> {
+    stage_all_selection(path, None)
+}
+
+fn stage_all_selection(path: Option<String>, files: Option<Vec<String>>) -> Result<awegit_git::StatusSnapshot, String> {
     let peel = use_fakeignore();
     write_then_status(path, |repo| {
-        awegit_git::stage_all(repo)?;
+        match files {
+            Some(files) => awegit_git::stage_paths(repo, &files)?,
+            None => awegit_git::stage_all(repo)?,
+        }
         if peel {
             awegit_git::unstage_fakeignored(repo)?;
         }
@@ -937,9 +944,11 @@ fn mutate(path: Option<String>, request: awegit_git::Mutation, retry_stash: Opti
         });
         let flow = flow.map(|flow| { let _phase = perf::phase("flow-finish"); flow.finish(result.as_ref().map(|_| ()).map_err(ToString::to_string), action_name) });
         let status_paths = if result.is_ok() { stage_paths } else { None };
-        // A failed write keeps its own error: a failed clone leaves no repository
-        // to read, and the status error would hide the Git error that caused it.
-        let status = if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
+        // A paused clone has HEAD but no index. Reading it as a worktree
+        // would report every file in the repository as a staged deletion.
+        let status = if action_name == "clone" && result.is_err() {
+            None
+        } else if result.is_err() || refresh_areas.iter().any(|area| matches!(*area, "worktree" | "index" | "flow")) {
             match awegit_git::without_cancellation(|| read_status_paths(&next, status_paths.as_deref())) {
                 Ok(status) => Some(status),
                 Err(_) if result.is_err() => None,
@@ -1065,7 +1074,7 @@ fn action_label(request: &awegit_git::Mutation) -> &'static str {
         awegit_git::Mutation::PushRef { .. } => "pushRef",
         awegit_git::Mutation::PushRefs { .. } => "pushRefs",
         awegit_git::Mutation::PullRef { .. } => "pullRef",
-        awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } => "discard",
+        awegit_git::Mutation::Discard { .. } | awegit_git::Mutation::DiscardPaths { .. } | awegit_git::Mutation::DiscardStaged { .. } => "discard",
         awegit_git::Mutation::DiscardUnstaged { .. } => "discardUnstaged",
         awegit_git::Mutation::Delete { .. } => "delete",
         awegit_git::Mutation::DeletePaths { .. } => "deletePaths",
@@ -1162,7 +1171,7 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
         Mutation::DiscardHunk { file, index, .. } => join([scrub(file), format!("hunk={index}")]),
         Mutation::DiscardLine { file, .. } | Mutation::Discard { file } | Mutation::Delete { file } => scrub(file),
         Mutation::DiscardLines { file, lines } => join([scrub(file), format!("lines={}", lines.len())]),
-        Mutation::DiscardPaths { files } | Mutation::DiscardUnstaged { files } => format!("files={}", files.len()),
+        Mutation::DiscardPaths { files } | Mutation::DiscardStaged { files } | Mutation::DiscardUnstaged { files } => format!("files={}", files.len()),
         Mutation::DeletePaths { files } => format!("files={}", files.len()),
         Mutation::Resolve { file, side, text } => join([scrub(file), scrub(side), format!("bytes={}", text.len())]),
         Mutation::ResolvePaths { files, side } => join([format!("files={}", files.len()), scrub(side)]),
@@ -1194,7 +1203,7 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
             join([scrub(master), scrub(develop), scrub(feature), scrub(release), scrub(hotfix), scrub(support)])
         }
         Mutation::Squash { from, to, summary } => join([scrub(from), scrub(to), bytes("summary", summary)]),
-        Mutation::Clone { url, destination } => join([public_url(url), scrub(destination)]),
+        Mutation::Clone { url, destination, .. } => join([public_url(url), scrub(destination)]),
         Mutation::Init { destination } => scrub(destination),
         Mutation::SetHidden { names } | Mutation::SetExpanded { names } => names.iter().cloned().map(|name| scrub(&name)).collect::<Vec<_>>().join(","),
         Mutation::SetSignOff { enabled, .. } => flag("enabled", *enabled),
@@ -1357,8 +1366,8 @@ fn agent_desktop_presets() -> Vec<tools::AgentDesktop> {
 }
 
 #[tauri::command]
-fn editor_tools() -> Vec<tools::EditorTool> {
-    tools::editor_tools()
+async fn editor_tools() -> Result<Vec<tools::EditorTool>, String> {
+    tauri::async_runtime::spawn_blocking(tools::editor_tools).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2083,20 +2092,50 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, pr
             if !values.shell_args.trim().is_empty() {
                 command.args(split_command_args(&values.shell_args));
             }
+            awegit_git::add_git_fallback(&mut command);
             command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
             return Ok(());
         }
     }
-    let configured = loaded.map(|settings| settings.terminal).unwrap_or_default();
-    let mut command = std::process::Command::new("cmd");
-    awegit_git::hide_console(&mut command);
-    if configured.trim().is_empty() {
-        command.args(["/C", "start", "cmd"]);
-    } else {
-        command.arg("/C").arg(configured);
-    }
+    // Older settings used a single command line. Ignore a stale copy after
+    // switching a configured shell back to the platform default.
+    let configured = loaded.as_ref().filter(|s| s.shell_path.is_empty())
+        .map(|s| s.terminal.trim()).unwrap_or_default();
+    let mut command = terminal_command(&repo, configured);
+    awegit_git::add_git_fallback(&mut command);
     command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+fn terminal_command(_repo: &Path, configured: &str) -> std::process::Command {
+    use std::process::Command;
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("cmd");
+        awegit_git::hide_console(&mut command);
+        if configured.is_empty() {
+            command.args(["/C", "start", "cmd"]);
+        } else {
+            command.arg("/C").arg(configured);
+        }
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some((program, args)) = split_command_args(configured).split_first() {
+            let mut command = Command::new(program);
+            command.args(args);
+            return command;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = Command::new("/usr/bin/open");
+            command.args(["-a", "Terminal"]).arg(_repo);
+            command
+        }
+        #[cfg(not(target_os = "macos"))]
+        Command::new("x-terminal-emulator")
+    }
 }
 
 #[cfg(all(test, debug_assertions, windows))]
@@ -2692,10 +2731,16 @@ struct AppInfo {
     arch: &'static str,
     tauri: &'static str,
     debug: bool,
+    #[cfg(windows)]
+    git_bash: Option<String>,
 }
 
 #[tauri::command]
-fn app_info() -> AppInfo {
+async fn app_info() -> Result<AppInfo, String> {
+    tauri::async_runtime::spawn_blocking(build_info).await.map_err(|error| error.to_string())
+}
+
+fn build_info() -> AppInfo {
     AppInfo {
         version: updates::current_version().to_string(),
         app_code: env!("AWE_APP_CODE").parse().unwrap_or(0),
@@ -2704,6 +2749,8 @@ fn app_info() -> AppInfo {
         arch: std::env::consts::ARCH,
         tauri: tauri::VERSION,
         debug: cfg!(debug_assertions),
+        #[cfg(windows)]
+        git_bash: tools::git_bash_path(),
     }
 }
 
@@ -2883,6 +2930,18 @@ fn repository_summary(path: String) -> Result<awegit_git::RepoSummary, String> {
 }
 
 #[tauri::command]
+async fn repository_statistics(path: String, query: awegit_git::statistics::Query) -> Result<awegit_git::statistics::Report, String> {
+    tauri::async_runtime::spawn_blocking(move || read_statistics(path, query))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn read_statistics(path: String, query: awegit_git::statistics::Query) -> Result<awegit_git::statistics::Report, String> {
+    let repo = Path::new(&path);
+    lab::ensure_lab_path(repo)?;
+    awegit_git::statistics::report(repo, &query).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn rebase_conflicts(path: Option<String>, onto: String) -> Result<Vec<String>, String> {
     let repo = repo_from(path)?;
     tasks::wait_for_writes(&repo);
@@ -2965,7 +3024,7 @@ fn facts_reusable(stored_stamp: &str, stored_full: bool, stamp: &str, full: bool
     stored_stamp == stamp && (stored_full || !full)
 }
 
-/// `full: false` skips the ignored-file list, statistics, and LFS files.
+/// `full: false` skips the ignored-file list and LFS files.
 /// A full result can answer a later brief request when HEAD and the index are unchanged.
 #[tauri::command]
 fn repo_facts(path: Option<String>, full: Option<bool>) -> Result<awegit_git::RepoFacts, String> {
@@ -3061,8 +3120,9 @@ fn generate_ssh_key() -> Result<String, String> {
     let dir = std::path::PathBuf::from(home).join(".ssh");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let key = dir.join("id_ed25519");
-    if key.exists() {
-        return Err("id_ed25519 already exists".into());
+    let public = dir.join("id_ed25519.pub");
+    if key.exists() || public.exists() {
+        return Err("id_ed25519 or id_ed25519.pub already exists / 密钥或公钥文件已存在".into());
     }
     let mut command = std::process::Command::new("ssh-keygen");
     awegit_git::hide_console(&mut command);
@@ -3071,11 +3131,14 @@ fn generate_ssh_key() -> Result<String, String> {
         .arg(&key)
         .args(["-N", "", "-C", "awegit"])
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "ssh-keygen not found. Install OpenSSH Client and restart AweGit. / 未找到 ssh-keygen，请安装 OpenSSH 客户端并重启 AweGit。".to_string(),
+            _ => error.to_string(),
+        })?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    std::fs::read_to_string(dir.join("id_ed25519.pub")).map_err(|error| error.to_string())
+    std::fs::read_to_string(public).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3319,7 +3382,17 @@ fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<Strin
             return Ok(());
         }
     }
-    std::process::Command::new("notepad").arg(&full).spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let mut editor = std::process::Command::new("notepad");
+    #[cfg(target_os = "macos")]
+    let mut editor = {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.arg("-t");
+        command
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut editor = std::process::Command::new("gedit");
+    editor.arg(&full).spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -3408,6 +3481,26 @@ fn export_patch(path: Option<String>, first: String, last: String) -> Result<boo
     };
     export_patch_to(&repo, &first, &last, Path::new(&dest))?;
     Ok(true)
+}
+
+fn export_file_patch_to(repo: &Path, source: awegit_git::patch::FileSource, files: &[String], dest: &Path) -> Result<(), String> {
+    lab::ensure_lab_path(dest)?;
+    let _turn = repo_read_turn(repo);
+    awegit_git::patch::export_files(repo, source, files, dest).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn export_file_patch(path: String, source: awegit_git::patch::FileSource, files: Vec<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(Some(path))?;
+        let name = match files.as_slice() {
+            [file] => format!("{}.patch", file.rsplit(['/', '\\']).next().unwrap_or("file")),
+            _ => "changes.patch".into(),
+        };
+        let Some(dest) = pick_save(&name)? else { return Ok(false) };
+        export_file_patch_to(&repo, source, &files, Path::new(&dest))?;
+        Ok(true)
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn pick_save(name: &str) -> Result<Option<String>, String> {
@@ -3617,8 +3710,8 @@ fn diagnostics() -> String {
 }
 
 #[tauri::command]
-fn git_runtime() -> awegit_git::GitRuntime {
-    awegit_git::git_runtime()
+async fn git_runtime() -> Result<awegit_git::GitRuntime, String> {
+    tauri::async_runtime::spawn_blocking(awegit_git::git_runtime).await.map_err(|error| error.to_string())
 }
 
 /// Resolve a real work-tree file before handing it to the OS default application.
@@ -3861,6 +3954,7 @@ pub fn run() {
             forge_notifications,
             forge_pulls,
             repo_facts,
+            repository_statistics,
             scan_repositories,
             scan_repositories_page,
             mark_notification,
@@ -3895,6 +3989,7 @@ pub fn run() {
             request_history_action,
             save_revision,
             export_patch,
+            export_file_patch,
             log_client,
             perf_snapshot,
             diagnostics,
@@ -3976,8 +4071,23 @@ pub fn run() {
 #[cfg(test)]
 mod build_stamp_tests {
     #[test]
+    fn default_terminal_uses_platform_launcher() {
+        let repo = std::path::Path::new("Test repo/中文");
+        let command = super::terminal_command(repo, "");
+        #[cfg(windows)]
+        assert_eq!(command.get_program(), "cmd");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(command.get_program(), "/usr/bin/open");
+            assert_eq!(command.get_args().last().unwrap(), repo.as_os_str());
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert_eq!(command.get_program(), "x-terminal-emulator");
+    }
+
+    #[test]
     fn app_info_reports_the_compiled_build() {
-        let info = super::app_info();
+        let info = super::build_info();
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.app_code, env!("AWE_APP_CODE").parse().unwrap_or(0));
         assert_eq!(info.build, super::BUILD_MARKER);
@@ -4387,10 +4497,7 @@ mod watch_plan_tests {
             bisect_log: marker.into(),
             template: String::new(),
             head_message: String::new(),
-            weekday: Vec::new(),
-            hour: Vec::new(),
             lfs: String::new(),
-            hot: Vec::new(),
         };
         super::facts_cache().lock().unwrap().insert(key.clone(), super::CachedFacts { stamp: stamp.clone(), full: true, facts: facts.clone() });
         let brief = super::repo_facts(Some(path.clone()), Some(false)).unwrap();
@@ -4560,6 +4667,7 @@ mod clone_failure_tests {
         let request = awegit_git::Mutation::Clone {
             url: format!("file:///{source}"),
             destination: destination.display().to_string(),
+            large_repo: false,
         };
         let report = super::mutate(Some(root.display().to_string()), request, None)
             .expect("a failed clone reports instead of erroring out");
