@@ -999,7 +999,12 @@ function seedSubmoduleHealthRepo() {
 }
 
 function seedStatistics() {
-  const repo = join(repos, "statistics");
+  seedStatisticsHistory(false);
+  seedStatisticsHistory(true);
+}
+
+function seedStatisticsHistory(compare) {
+  const repo = join(repos, compare ? "statistics-compare" : "statistics");
   wipe(repo);
   initWork(repo);
   // A spread across months, contributors, shifts and offsets with one fast import.
@@ -1007,7 +1012,21 @@ function seedStatistics() {
   const authors = ["Lin", "Alex", "Morgan", "Build[bot]"];
   const today = new Date();
   const midnight = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-  for (let i = 0; i < 360; i++) {
+  // Five years, with a gap, a one-commit night and a sustained peak in A.
+  for (let month = 0; month < (compare ? 60 : 53); month++) {
+    if (!compare && month === 2) continue;
+    const count = compare ? 22 + month % 7 * 3 : month === 3 ? 1 : 24;
+    const nights = compare ? month % 6 * 2 : month === 3 || month === 6 ? count : (month * 7) % 18;
+    for (let n = 0; n < count; n++) {
+      const hour = n < nights ? 23 : 9 + n % 8;
+      const timestamp = Date.UTC(today.getFullYear() - 5, today.getMonth() + month, 1 + Math.floor(n * 24 / count), hour - 8, n) / 1000;
+      const body = `archive ${month}-${n}`;
+      const name = compare ? "Pat" : authors[n % 3];
+      stream.push("commit refs/heads/main", `committer ${name} <${name.toLowerCase()}@example.com> ${timestamp} +0800`,
+        "data 13", "feat: archive", "M 100644 inline src/view.ts", `data ${body.length}`, body, "");
+    }
+  }
+  for (let i = 0; !compare && i < 360; i++) {
     const author = authors[i % 19 === 0 ? 3 : i % 3];
     const zone = i % 7 === 1 ? "-0700" : "+0800";
     const hour = [9, 10, 16, 11, 13, 14, 15, 17, 19, 22, 23, 1, 10, 11, 16, 15, 17][i % 17];

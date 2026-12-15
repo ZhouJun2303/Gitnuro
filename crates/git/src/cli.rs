@@ -799,7 +799,7 @@ fn run_prepared(
     author: AuthorMode,
     allow_failure: bool,
 ) -> Result<std::process::Output, Error> {
-    run_prepared_capped(repo, args, env, stdin_bytes, author, allow_failure, None)
+    run_prepared_output(repo, args, env, stdin_bytes, author, allow_failure, OutputMode::Buffered)
         .map(|(output, _)| output)
 }
 
@@ -815,13 +815,25 @@ pub fn run_capped(
     if CANCELLATION.with(|slot| slot.borrow().as_ref().is_some_and(|token| token.load(Ordering::Acquire))) {
         return Err(Error::Git("awegit:cancelled:".into()));
     }
-    run_prepared_capped(repo, args, &[], None, AuthorMode::Both, false, Some(limit))
+    run_prepared_output(repo, args, &[], None, AuthorMode::Both, false, OutputMode::Capped(limit))
 }
 
-pub(crate) fn run_stdin_capped(
-    repo: &Path, args: &[&str], stdin: &[u8], limit: usize,
-) -> Result<(std::process::Output, bool), Error> {
-    run_prepared_capped(repo, args, &[], Some(stdin), AuthorMode::Both, false, Some(limit))
+enum OutputMode<'a> {
+    Buffered,
+    Capped(usize),
+    Stream(&'a mut dyn FnMut(&mut dyn Read) -> std::io::Result<()>),
+}
+
+/// Process arbitrarily long output on the calling worker, retaining normal
+/// process tracking, concurrent stdin/stderr and Git error handling.
+pub(crate) fn run_stream(
+    repo: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    mut consume: impl FnMut(&mut dyn Read) -> std::io::Result<()>,
+) -> Result<(), Error> {
+    run_prepared_output(repo, args, &[], stdin, AuthorMode::Both, false, OutputMode::Stream(&mut consume))?;
+    Ok(())
 }
 
 /// Run a command with many pathspecs. Short lists stay on the command line; long
@@ -863,18 +875,18 @@ pub(crate) fn run_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_prepared_capped(
+fn run_prepared_output(
     repo: &Path,
     args: &[&str],
     env: &[(&str, &str)],
     stdin_bytes: Option<&[u8]>,
     author: AuthorMode,
     allow_failure: bool,
-    cap: Option<usize>,
+    mode: OutputMode<'_>,
 ) -> Result<(std::process::Output, bool), Error> {
     check_cancelled()?;
     let mut flow_command = crate::flow::CommandSpan::start(args);
-    let progress = if cap.is_none() && command_verb(args).is_some_and(|verb| matches!(verb,
+    let progress = if matches!(mode, OutputMode::Buffered) && command_verb(args).is_some_and(|verb| matches!(verb,
         "fetch" | "pull" | "push" | "clone" | "checkout" | "switch" | "restore" | "submodule" |
         "worktree" | "lfs" | "merge" | "rebase" | "cherry-pick" | "revert" | "reset" | "stash" | "add" | "apply")) {
         progress_hook()
@@ -971,9 +983,9 @@ fn run_prepared_capped(
                 })
             })
         });
-        let (output, truncated) = if let Some(limit) = cap {
-            let (output, truncated) = stream_output_capped(&mut child, limit);
-            (output, truncated)
+        let (output, truncated) = if !matches!(mode, OutputMode::Buffered) {
+            drop(child.stdin.take());
+            read_piped_output(&mut child, mode)
         } else if let Some(progress) = progress {
             (
                 stream_output(&mut child, progress, owned.display().to_string()),
@@ -1055,10 +1067,10 @@ fn run_prepared_capped(
     }))
 }
 
-/// Read stdout until `limit` bytes, then stop the child. Stderr is drained in parallel.
-fn stream_output_capped(
+/// Drain stderr in parallel with a bounded or streaming stdout reader.
+fn read_piped_output(
     child: &mut Child,
-    limit: usize,
+    mode: OutputMode<'_>,
 ) -> (Result<std::process::Output, Error>, bool) {
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -1067,22 +1079,30 @@ fn stream_output_capped(
         .spawn(move || drain(stderr_pipe));
     let mut stdout = Vec::new();
     let mut truncated = false;
+    let mut read_error = None;
     if let Some(mut pipe) = stdout_pipe {
-        let mut chunk = [0u8; 16 * 1024];
-        loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let room = limit.saturating_sub(stdout.len());
-                    if read > room {
-                        stdout.extend_from_slice(&chunk[..room]);
-                        truncated = true;
-                        stop_process_tree(child.id());
-                        break;
+        if let OutputMode::Stream(consume) = mode {
+            if let Err(source) = consume(&mut pipe) {
+                read_error = Some(Error::Read { path: "git stdout".into(), source });
+                stop_process_tree(child.id());
+            }
+        } else if let OutputMode::Capped(limit) = mode {
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        let room = limit.saturating_sub(stdout.len());
+                        if read > room {
+                            stdout.extend_from_slice(&chunk[..room]);
+                            truncated = true;
+                            stop_process_tree(child.id());
+                            break;
+                        }
+                        stdout.extend_from_slice(&chunk[..read]);
                     }
-                    stdout.extend_from_slice(&chunk[..read]);
+                    Err(_) => break,
                 }
-                Err(_) => break,
             }
         }
     }
@@ -1094,6 +1114,9 @@ fn stream_output_capped(
         .ok()
         .and_then(|task| task.join().ok())
         .unwrap_or_default();
+    if let Some(error) = read_error {
+        return (Err(error), false);
+    }
     (
         Ok(std::process::Output {
             status,

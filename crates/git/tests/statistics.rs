@@ -73,7 +73,17 @@ fn author_local_time_half_hours_filters_and_index() {
     assert_eq!(a.kinds[0], ("fix".into(), 2));
     assert_eq!(a.scopes[0].0, "ui");
     assert_eq!(a.scopes[0].1.feat, 1);
-    assert_eq!(a.months[0].1.index, a.totals.index);
+    assert_eq!(a.months[0].1.counts.index, a.totals.index);
+    let month = &a.months[0].1;
+    assert_eq!(
+        (
+            month.days,
+            month.off_days,
+            month.rest_days,
+            month.night_days
+        ),
+        (2, 2, 1, 1)
+    );
     assert_eq!(a.authors[0].2.total, 6);
     save(
         &repo,
@@ -140,6 +150,75 @@ fn author_local_time_half_hours_filters_and_index() {
         }
     )
     .is_err());
+}
+
+#[test]
+fn all_months_and_file_totals_include_the_first_commit() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let repo = repo();
+    let mut import = Command::new("git")
+        .current_dir(&repo.path)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    // Forty-eight active months, including an early peak with two commits per night.
+    for month in 0..48 {
+        for n in 0..24 {
+            let date = chrono::NaiveDate::from_ymd_opt(
+                2020 + month / 12,
+                (month % 12 + 1) as u32,
+                1 + n / 2,
+            )
+            .unwrap();
+            let hour = if month == 0 { 23 } else { 11 };
+            let stamp = date
+                .and_hms_opt(hour, n % 2, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp();
+            let body = stamp.to_string();
+            writeln!(input, "commit refs/heads/main\ncommitter Dev <dev@example.com> {stamp} +0000\ndata 4\ntest\nM 100644 inline data.txt\ndata {}\n{body}\n", body.len()).unwrap();
+        }
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    let a = activity(&repo, Query::default());
+    assert!(!a.truncated);
+    assert_eq!(a.months.len(), 48);
+    let (key, first) = a.months.last().unwrap();
+    assert_eq!(key, "2020-01");
+    assert_eq!(
+        (
+            first.days,
+            first.off_days,
+            first.night_days,
+            first.rest_days
+        ),
+        (12, 12, 12, 4)
+    );
+    assert_eq!((first.counts.index, first.counts.night), (300, 24));
+    assert_eq!(a.months[0].1.night_days, 0);
+    assert_eq!(a.totals.total, 1152);
+    let Report::Files(files) = report(
+        &repo.path,
+        &Query {
+            files: true,
+            ..Default::default()
+        },
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (files.sampled, files.added, files.deleted),
+        (1152, 1152, 1151)
+    );
+    assert_eq!(files.hot, vec![("data.txt".into(), 1152)]);
 }
 
 #[test]

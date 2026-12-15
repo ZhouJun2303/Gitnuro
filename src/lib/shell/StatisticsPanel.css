@@ -1,6 +1,6 @@
 .dialog.lg[data-dialog="stats"] {
-  width: min(870px, calc(100vw - 32px));
-  height: min(760px, calc(100vh - 36px));
+  width: min(920px, calc(100vw - 32px));
+  height: min(835px, calc(100vh - 36px));
   max-height: calc(100vh - 36px);
   padding: 18px 22px 14px;
 }
@@ -12,6 +12,9 @@
   flex: 1;
   gap: 10px;
   font-size: 12px;
+  --primary-series: color-mix(in srgb, #327fe3 85%, var(--text));
+  --secondary-series: color-mix(in srgb, #0da78c 85%, var(--text));
+  --hot: color-mix(in srgb, #e05739 78%, var(--text));
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
@@ -65,7 +68,7 @@
 .stat-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
 .comparing .stat-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .stat-column {
-  --series: color-mix(in srgb, #327fe3 85%, var(--text));
+  --series: var(--primary-series);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -73,7 +76,7 @@
   padding-block: 4px 12px;
   container-type: inline-size;
 }
-.stat-column.second { --series: color-mix(in srgb, #0da78c 85%, var(--text)); }
+.stat-column.second { --series: var(--secondary-series); }
 .stat-column header strong, .stat-rank-row span, .stat-table button {
   overflow: hidden;
   white-space: nowrap;
@@ -140,16 +143,48 @@
 .stat-table :is(th, td):first-child { text-align: left; }
 .stat-table button { max-width: min(180px, 23cqw); display: block; }
 .stat-scope { display: block; max-width: 38cqw; overflow: hidden; text-overflow: ellipsis; }
-.stat-volume { display: flex; gap: 6px; align-items: center; }
-.stat-volume .stat-track { min-width: 32px; }
-.stat-trend { display: flex; height: 76px; gap: 4px; border-bottom: 1px solid var(--line); align-items: end; }
-.stat-trend div { display: flex; flex: 1; align-items: end; height: 100%; justify-content: center; }
-.stat-trend div:hover { background: var(--hover); }
-.stat-trend i { width: 100%; max-width: 48px; border-radius: 3px 3px 0 0; background: var(--series); }
-.stat-trend-key { display: flex; justify-content: space-between; margin-top: -5px; }
-.stat-trend-key small:only-child { margin: auto; }
+.stat-insight {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 10px 13px;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--hot) 7%, transparent), var(--field));
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
+}
+.stat-insight:hover { border-color: var(--series); }
+.stat-insight span:not(.stat-ring) { display: grid; gap: 2px; flex: 1; }
+.stat-insight strong { font-size: 13px; font-weight: 600; }
+.stat-insight span.stat-more { flex: none; color: var(--series); }
+.stat-ring {
+  display: grid;
+  place-items: center;
+  position: relative;
+  height: 40px;
+  width: 40px;
+  flex: none;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--hot);
+}
+.stat-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--hot) var(--share), var(--line) 0);
+  mask: radial-gradient(closest-side, transparent 76%, black 79%);
+}
+@container (max-width: 500px) {
+  .stat-insight span.stat-more { display: none; }
+  .stat-insight { flex-wrap: wrap; padding: 8px; }
+}
 .stat-split { display: flex; align-items: center; gap: 3px; }
-.stat-split button { border: 0; font-size: 11px; padding: 3px 7px; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); }
+.stat-split button { cursor: pointer; white-space: nowrap; border: 0; font-size: 11px; padding: 3px 7px; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); }
 .stat-split button[aria-pressed="true"] { color: var(--text); background: var(--selection); font-weight: 600; }
 .stat-empty, .stat-column > [role="status"] { padding: 36px 0; text-align: center; }
 @container (max-width: 680px) {
@@ -164,7 +199,7 @@
 @media (max-width: 590px), (max-height: 540px) {
   .dialog.lg[data-dialog="stats"] { padding: 12px; overflow: auto; }
   .stat-title span { display: none; }
-  .stat-panel { min-height: min-content; gap: 6px; }
-  .stat-scroll { min-height: 180px; }
+  .stat-panel { gap: 6px; }
+  .stat-scroll { min-height: 120px; }
   .stat-panel .stat-tabs { gap: 14px; }
 }

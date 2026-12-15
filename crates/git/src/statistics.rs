@@ -1,16 +1,19 @@
-//! Bounded, local analysis of non-merge commits reachable from a pinned HEAD.
-//! Only aggregates cross IPC. The commit sample is shared by filters and the lazy file view.
+//! Streaming, local analysis of non-merge commits reachable from a pinned HEAD.
+//! Only aggregates cross IPC. The parsed history is shared by filters and the lazy file view.
 use crate::{cli, open_repo, Error};
 use chrono::{DateTime, Datelike, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
+    io::{BufRead, BufReader, Write},
     path::Path,
     sync::{Arc, Mutex},
 };
 
-const LIMIT: usize = 50_000;
-const FILE_LIMIT: usize = 400;
+const KINDS: [&str; 13] = [
+    "feat", "fix", "perf", "refactor", "docs", "test", "style", "chore", "build", "ci", "revert",
+    "art", "other",
+];
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -51,7 +54,7 @@ pub struct Activity {
     pub zones: Vec<(i16, u32)>,
     pub kinds: Vec<(String, u32)>,
     pub scopes: Vec<(String, Scope)>,
-    pub months: Vec<(String, Counts)>,
+    pub months: Vec<(String, Month)>,
     pub authors: Vec<(String, String, Counts)>,
     pub china: bool,
     pub hours: [u16; 2],
@@ -83,9 +86,19 @@ pub struct Counts {
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Month {
+    #[serde(flatten)]
+    pub counts: Counts,
+    pub days: u32,
+    pub off_days: u32,
+    pub night_days: u32,
+    pub rest_days: u32,
+}
+
+#[derive(Default, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct Changes {
     pub sampled: usize,
-    pub truncated: bool,
     pub files: usize,
     pub added: u64,
     pub deleted: u64,
@@ -95,13 +108,13 @@ pub struct Changes {
 }
 
 struct Commit {
-    id: Box<str>,
+    id: gix::ObjectId,
     date: NaiveDate,
     minute: u16,
     zone: i16,
     author: usize,
-    kind: &'static str,
-    scope: Option<Box<str>>,
+    kind: u8,
+    scope: u32,
 }
 
 #[derive(Default, Serialize)]
@@ -122,7 +135,18 @@ struct Author {
 struct History {
     commits: Vec<Commit>,
     authors: Vec<Author>,
+    scopes: Vec<String>,
+    changes: Mutex<Option<(FileFilter, Changes)>>,
     truncated: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileFilter {
+    since: NaiveDate,
+    until: NaiveDate,
+    zone: Option<i16>,
+    author: String,
+    hide_bots: bool,
 }
 
 // Hold the cache lock only while selecting a slot. Concurrent requests for one
@@ -161,7 +185,10 @@ fn history(path: &Path, head: &str, shallow: bool) -> Result<Arc<History>, Error
 }
 
 fn read_log(path: &Path, head: &str) -> Result<History, Error> {
-    let (output, clipped) = cli::run_capped(
+    let mut history = History::default();
+    let mut authors = HashMap::new();
+    let mut scopes = HashMap::new();
+    cli::run_stream(
         path,
         &[
             "log",
@@ -170,100 +197,106 @@ fn read_log(path: &Path, head: &str) -> Result<History, Error> {
             "--no-notes",
             "--no-show-signature",
             "-z",
-            &format!("--max-count={}", LIMIT + 1),
             "--format=%aI%x00%an%x00%ae%x00%s%x00%H",
             head,
             "--",
         ],
-        12 * 1024 * 1024,
-    )?;
-    let mut history = History {
-        truncated: clipped,
-        ..Default::default()
-    };
-    let mut authors = HashMap::new();
-    let mut fields = output.stdout.split(|&b| b == 0);
-    while let (Some(time), Some(name), Some(email), Some(title), Some(hash)) = (
-        fields.next(),
-        fields.next(),
-        fields.next(),
-        fields.next(),
-        fields.next(),
-    ) {
-        if history.commits.len() == LIMIT {
-            history.truncated = true;
-            break;
-        }
-        if hash.len() != head.len() || !hash.iter().all(u8::is_ascii_hexdigit) {
-            history.truncated = true;
-            continue;
-        }
-        let Ok(time) = DateTime::parse_from_rfc3339(&String::from_utf8_lossy(time)) else {
-            history.truncated = true;
-            continue;
-        };
-        let identity = if email.is_empty() { name } else { email };
-        let author = *authors
-            .entry(identity.to_ascii_lowercase())
-            .or_insert_with(|| {
-                let name = String::from_utf8_lossy(name)
-                    .chars()
-                    .take(128)
-                    .collect::<String>();
-                let email = String::from_utf8_lossy(email)
-                    .chars()
-                    .take(254)
-                    .collect::<String>();
-                let searchable = format!("{name} {email}").to_lowercase();
-                let bot = [
-                    "[bot]",
-                    "dependabot",
-                    "renovate-bot",
-                    "github-actions",
-                    "-bot@",
-                    "jenkins@",
-                ]
-                .iter()
-                .any(|s| searchable.contains(s));
-                history.authors.push(Author {
-                    name,
-                    email,
-                    searchable,
-                    bot,
+        None,
+        |pipe| {
+            let mut reader = BufReader::with_capacity(64 * 1024, pipe);
+            let mut fields: [Vec<u8>; 5] = Default::default();
+            loop {
+                for (i, field) in fields.iter_mut().enumerate() {
+                    field.clear();
+                    if reader.read_until(0, field)? == 0 && i == 0 {
+                        return Ok(());
+                    }
+                    if field.pop() != Some(0) {
+                        return Err(std::io::ErrorKind::UnexpectedEof.into());
+                    }
+                }
+                let [time, name, email, title, hash] = &fields;
+                let Ok(id) = gix::ObjectId::from_hex(hash) else {
+                    history.truncated = true;
+                    continue;
+                };
+                let Ok(time) = DateTime::parse_from_rfc3339(&String::from_utf8_lossy(time)) else {
+                    history.truncated = true;
+                    continue;
+                };
+                let identity = if email.is_empty() { name } else { email };
+                let author = *authors
+                    .entry(identity.to_ascii_lowercase())
+                    .or_insert_with(|| {
+                        let name = String::from_utf8_lossy(name)
+                            .chars()
+                            .take(128)
+                            .collect::<String>();
+                        let email = String::from_utf8_lossy(email)
+                            .chars()
+                            .take(254)
+                            .collect::<String>();
+                        let searchable = format!("{name} {email}").to_lowercase();
+                        let bot = [
+                            "[bot]",
+                            "dependabot",
+                            "renovate-bot",
+                            "github-actions",
+                            "-bot@",
+                            "jenkins@",
+                        ]
+                        .iter()
+                        .any(|s| searchable.contains(s));
+                        history.authors.push(Author {
+                            name,
+                            email,
+                            searchable,
+                            bot,
+                        });
+                        history.authors.len() - 1
+                    });
+                let title = String::from_utf8_lossy(&title[..title.len().min(96)]);
+                let prefix = title
+                    .split_once([':', '：'])
+                    .map_or("", |(p, _)| p.trim().trim_end_matches('!'));
+                let (verb, scope) =
+                    prefix
+                        .split_once('(')
+                        .map_or((prefix, None), |(verb, rest)| {
+                            (
+                                verb,
+                                rest.strip_suffix(')')
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty()),
+                            )
+                        });
+                let kind = KINDS
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(verb))
+                    .unwrap_or(KINDS.len() - 1);
+                let scope = scope
+                    .filter(|_| kind != KINDS.len() - 1)
+                    .map_or(0, |scope| {
+                        if let Some(&index) = scopes.get(scope) {
+                            return index;
+                        }
+                        history.scopes.push(scope.to_owned());
+                        let index = history.scopes.len() as u32;
+                        scopes.insert(scope.to_owned(), index);
+                        index
+                    });
+                history.commits.push(Commit {
+                    id,
+                    date: time.date_naive(),
+                    minute: (time.hour() * 60 + time.minute()) as u16,
+                    zone: (time.offset().local_minus_utc() / 60) as i16,
+                    author,
+                    kind: kind as u8,
+                    scope,
                 });
-                history.authors.len() - 1
-            });
-        let title = String::from_utf8_lossy(&title[..title.len().min(96)]);
-        let prefix = title
-            .split_once([':', '：'])
-            .map_or("", |(p, _)| p.trim().trim_end_matches('!'));
-        let (verb, scope) = prefix
-            .split_once('(')
-            .map_or((prefix, None), |(verb, rest)| {
-                (
-                    verb,
-                    rest.strip_suffix(')')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty()),
-                )
-            });
-        let kind = [
-            "feat", "fix", "perf", "refactor", "docs", "test", "style", "chore", "build", "ci",
-            "revert", "art",
-        ]
-        .into_iter()
-        .find(|s| s.eq_ignore_ascii_case(verb))
-        .unwrap_or("other");
-        history.commits.push(Commit {
-            id: String::from_utf8_lossy(hash).into(),
-            date: time.date_naive(),
-            minute: (time.hour() * 60 + time.minute()) as u16,
-            zone: (time.offset().local_minus_utc() / 60) as i16,
-            author,
-            kind,
-            scope: scope.filter(|_| kind != "other").map(Into::into),
-        });
-    }
+            }
+        },
+    )?;
     Ok(history)
 }
 
@@ -325,7 +358,20 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
         })
         .collect();
     if query.files {
-        return cli::with_shared_read(|| files(path, &commits)).map(Report::Files);
+        let filter = FileFilter {
+            since,
+            until,
+            zone: query.zone,
+            author: needle,
+            hide_bots: query.hide_bots,
+        };
+        let mut cache = history.changes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, hit)) = cache.as_ref().filter(|(key, _)| key == &filter) {
+            return Ok(Report::Files(hit.clone()));
+        }
+        let result = cli::with_shared_read(|| files(path, &commits))?;
+        *cache = Some((filter, result.clone()));
+        return Ok(Report::Files(result));
     }
     let china = query
         .china
@@ -337,10 +383,14 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
     Ok(Report::Activity(Box::new(result)))
 }
 
-fn ranked<K: Ord>(items: BTreeMap<K, u32>, limit: usize) -> Vec<(K, u32)> {
+fn ranked<K: Ord>(items: impl IntoIterator<Item = (K, u32)>, limit: usize) -> Vec<(K, u32)> {
     let mut list: Vec<_> = items.into_iter().collect();
-    list.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then(a.cmp(b)));
+    let order = |(a, x): &(K, u32), (b, y): &(K, u32)| y.cmp(x).then(a.cmp(b));
+    if list.len() > limit {
+        list.select_nth_unstable_by(limit, order);
+    }
     list.truncate(limit);
+    list.sort_unstable_by(order);
     list
 }
 
@@ -429,7 +479,7 @@ fn analyze(
     let mut days = BTreeMap::new();
     let mut half_hours = vec![0; 48];
     let mut heat = [[0; 24]; 7];
-    let mut kinds = BTreeMap::new();
+    let mut kinds = [0; KINDS.len()];
     let mut scopes = HashMap::<&str, Scope>::new();
     for c in commits {
         let day = days.entry(c.date).or_insert_with(|| Day {
@@ -443,12 +493,15 @@ fn analyze(
         day.hours |= 1 << (c.minute / 60);
         half_hours[c.minute as usize / 30] += 1;
         heat[c.date.weekday().num_days_from_sunday() as usize][c.minute as usize / 60] += 1;
-        *kinds.entry(c.kind.to_owned()).or_default() += 1;
-        if let Some(scope) = c.scope.as_deref() {
-            let counts = scopes.entry(scope).or_default();
+        let kind = c.kind as usize;
+        kinds[kind] += 1;
+        if c.scope != 0 {
+            let counts = scopes
+                .entry(&history.scopes[c.scope as usize - 1])
+                .or_default();
             counts.total += 1;
-            counts.feat += u32::from(c.kind == "feat");
-            counts.fix += u32::from(c.kind == "fix");
+            counts.feat += u32::from(KINDS[kind] == "feat");
+            counts.fix += u32::from(KINDS[kind] == "fix");
         }
     }
     let mut scopes: Vec<_> = scopes.into_iter().collect();
@@ -504,7 +557,14 @@ fn analyze(
         }
     }
     let mut authors = HashMap::<usize, Counts>::new();
-    let mut months = BTreeMap::<(i32, u32), Counts>::new();
+    let mut months = BTreeMap::<(i32, u32), Month>::new();
+    for (date, day) in &days {
+        let month = months.entry((date.year(), date.month())).or_default();
+        month.days += 1;
+        month.rest_days += u32::from(day.rest);
+        month.night_days += u32::from(day.first < 360 || day.last >= 1380);
+        month.off_days += u32::from(day.rest || day.first < hours[0] || day.last >= hours[1]);
+    }
     let mut totals = Counts::default();
     let mut scenarios: [Counts; 3] = Default::default();
     for c in commits {
@@ -516,6 +576,7 @@ fn analyze(
         months
             .entry((c.date.year(), c.date.month()))
             .or_default()
+            .counts
             .record(c.minute, rest, hours);
         authors
             .entry(c.author)
@@ -547,9 +608,8 @@ fn analyze(
     let months = months
         .into_iter()
         .rev()
-        .take(36)
         .map(|((y, m), mut counts)| {
-            counts.finish();
+            counts.counts.finish();
             (format!("{y:04}-{m:02}"), counts)
         })
         .collect();
@@ -567,7 +627,14 @@ fn analyze(
         half_hours,
         heat,
         zones: Vec::new(),
-        kinds: ranked(kinds, 16),
+        kinds: ranked(
+            KINDS
+                .into_iter()
+                .zip(kinds)
+                .filter(|(_, n)| *n > 0)
+                .map(|(s, n)| (s.to_owned(), n)),
+            KINDS.len(),
+        ),
         scopes,
         months,
         authors,
@@ -589,7 +656,7 @@ fn analyze(
 
 fn files(path: &Path, commits: &[&Commit]) -> Result<Changes, Error> {
     let mut result = Changes {
-        sampled: commits.len().min(FILE_LIMIT),
+        sampled: commits.len(),
         ..Default::default()
     };
     if commits.is_empty() {
@@ -597,12 +664,13 @@ fn files(path: &Path, commits: &[&Commit]) -> Result<Changes, Error> {
     }
     // Send only IDs parsed from our own log. Avoid path quoting, external diffs,
     // rename matching and one process per commit.
-    let mut ids = String::new();
-    for commit in commits.iter().take(FILE_LIMIT) {
-        ids.push_str(&commit.id);
-        ids.push('\n');
+    let mut ids = Vec::with_capacity(commits.len() * 41);
+    for commit in commits {
+        writeln!(ids, "{}", commit.id).expect("writing a Vec cannot fail");
     }
-    let (out, clipped) = cli::run_stdin_capped(
+    let mut paths = HashMap::<String, u32>::new();
+    let mut folders = HashMap::<String, u32>::new();
+    cli::run_stream(
         path,
         &[
             "diff-tree",
@@ -616,38 +684,42 @@ fn files(path: &Path, commits: &[&Commit]) -> Result<Changes, Error> {
             "--no-textconv",
             "--no-commit-id",
         ],
-        ids.as_bytes(),
-        4 * 1024 * 1024,
+        Some(&ids),
+        |pipe| {
+            let mut reader = BufReader::with_capacity(64 * 1024, pipe);
+            let mut row = Vec::new();
+            loop {
+                row.clear();
+                if reader.read_until(0, &mut row)? == 0 {
+                    break;
+                }
+                if row.pop() != Some(0) {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                let mut fields = row.splitn(3, |&b| b == b'\t');
+                let (Some(added), Some(deleted), Some(file)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    continue;
+                };
+                if added == b"-" {
+                    result.binary += 1;
+                } else {
+                    result.added += String::from_utf8_lossy(added)
+                        .parse::<u64>()
+                        .unwrap_or_default();
+                    result.deleted += String::from_utf8_lossy(deleted)
+                        .parse::<u64>()
+                        .unwrap_or_default();
+                }
+                let file = String::from_utf8_lossy(file);
+                let folder = file.split_once('/').map_or("./", |(dir, _)| dir);
+                *folders.entry(folder.to_string()).or_default() += 1;
+                *paths.entry(file.into_owned()).or_default() += 1;
+            }
+            Ok(())
+        },
     )?;
-    result.truncated = clipped;
-    let mut paths = BTreeMap::new();
-    let mut folders = BTreeMap::new();
-    // Ignore a partial trailing path if capped.
-    for row in out.stdout.split_inclusive(|&b| b == 0) {
-        let Some(row) = row.strip_suffix(&[0]) else {
-            break;
-        };
-        let mut fields = row.splitn(3, |&b| b == b'\t');
-        let (Some(added), Some(deleted), Some(file)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        if added == b"-" {
-            result.binary += 1;
-        } else {
-            result.added += String::from_utf8_lossy(added)
-                .parse::<u64>()
-                .unwrap_or_default();
-            result.deleted += String::from_utf8_lossy(deleted)
-                .parse::<u64>()
-                .unwrap_or_default();
-        }
-        let file = String::from_utf8_lossy(file);
-        let folder = file.split_once('/').map_or("./", |(dir, _)| dir);
-        *folders.entry(folder.to_string()).or_default() += 1;
-        *paths.entry(file.into_owned()).or_default() += 1;
-    }
     result.files = paths.len();
     result.hot = ranked(paths, 24);
     result.folders = ranked(folders, 12);

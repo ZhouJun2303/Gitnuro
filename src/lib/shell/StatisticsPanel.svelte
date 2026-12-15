@@ -1,7 +1,8 @@
 <script lang="ts">
   import { invoke } from "../perf";
   import { getShell } from "./context";
-  import { bucket, dateAgo, histogram, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type Ranked } from "./statistics";
+  import { bucket, dateAgo, defaultThreshold, histogram, monthLabel, monthSeries, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type MonthSeries, type Ranked } from "./statistics";
+  import StatisticsTimeline from "./StatisticsTimeline.svelte";
   import "./StatisticsPanel.css";
 
   let { path }: { path: string } = $props();
@@ -14,12 +15,13 @@
   let compare = $state("");
   let same = $state(false);
   let half = $state(false);
-  let trendIndex = $state(true);
+  let threshold = $state(defaultThreshold);
+  let focusMonth = $state<number>();
   let filters = $state(false);
   let refresh = $state(0);
   let scroller: HTMLDivElement;
   const defaults = () => ({
-    period: "365", from: dateAgo(364), to: dateAgo(0), start: 540, end: 1080,
+    period: "all", from: dateAgo(364), to: dateAgo(0), start: 540, end: 1080,
     manual: false, calendar: "auto", zone: "", author: "", hideBots: false,
   });
   let options = $state(defaults());
@@ -90,9 +92,13 @@
   const secondary = source(() => compare);
   const columns = $derived(compare ? [primary, secondary] : [primary]);
   const zones = $derived([...new Set([...columns.flatMap((s) => s.data?.zones.map(([zone]) => String(zone)) ?? []), options.zone].filter(Boolean))]);
-  const months = $derived([...new Set(columns.flatMap((s) => s.data?.months.map(([m]) => m) ?? []))].sort().reverse());
-  const maxMonth = $derived(Math.max(1, ...columns.flatMap((s) => s.data?.months.map(([, c]) => c.total) ?? [])));
-  const maxIndex = $derived(Math.max(1, ...columns.flatMap((s) => s.data?.months.map(([, c]) => c.index) ?? [])));
+  const series = $derived(columns.flatMap((s, i) => s.data?.months.length
+    ? [monthSeries(s.data, shell.folderName(s.path), i === 0 ? "A" : "B", threshold)] : []));
+  function navigate(id: string, month?: number) {
+    focusMonth = month;
+    tab = id;
+    scroller.scrollTop = 0;
+  }
   const maxHeat = $derived(Math.max(1, ...columns.flatMap((s) => s.data?.heat.flat() ?? [])));
   const maxHour = $derived(Math.max(1, ...columns.flatMap((s) => s.data ? histogram(s.data, half) : [])));
   const format = $derived(new Intl.NumberFormat(shell.activeLocale, { maximumFractionDigits: 1 }));
@@ -126,7 +132,7 @@
   </section>
 {/snippet}
 
-{#snippet overview(a: Activity)}
+{#snippet overview(a: Activity, summary: MonthSeries)}
   {@const counts = histogram(a, half)}
   {@const peak = Math.max(...counts)}
   <div class="stat-metrics">
@@ -137,6 +143,15 @@
     {@render metric("off", offRate(a.totals), tr("mixed") + " · " + off(a.totals))}
     {@render metric("index", a.totals.index, tr("indexNote"))}
   </div>
+  <button class="stat-insight" type="button" onclick={() => navigate("trend", summary.peak)} title={tr("severeRule", { n: String(threshold) })}>
+    <span class="stat-ring" style:--share={percent(summary.count, summary.rows.size)}>{summary.count}</span>
+    <span><strong>{tr("severeMonths")}</strong><small>{tr("activeMonths", { n: num(summary.rows.size) })}</small></span>
+    {#if summary.peak !== undefined}
+      <span><strong>{monthLabel(summary.peak)}</strong><small>{tr("peakMonth")} · {summary.rows.get(summary.peak)?.index}</small></span>
+      <span><strong>{tr("monthsUnit", { n: num(summary.longest) })}</strong><small>{tr("longest")}</small></span>
+    {:else}<small>{tr(summary.rows.size === summary.limited ? "limited" : "noSevere")}</small>{/if}
+    <span class="stat-more">{tr("trend")} →</span>
+  </button>
   <div class="stat-chart-head">
     <h3>{tr("hourly")}</h3>
     <small>{tr("peak")} {bucket(counts.indexOf(peak), half)} · {num(peak)}</small>
@@ -221,45 +236,6 @@
   <details open><summary>{tr("formula")}</summary><p>{tr("method")}</p><p>{tr("indexNote")}</p><p>{tr("patternNote")}</p></details>
 {/snippet}
 
-{#snippet trend(a: Activity)}
-  {@const rows = new Map(a.months)}
-  <div class="stat-split">
-    <button type="button" aria-pressed={trendIndex} onclick={() => trendIndex = true}>{tr("index")}</button>
-    <button type="button" aria-pressed={!trendIndex} onclick={() => trendIndex = false}>{tr("commits")}</button>
-  </div>
-  <div class="stat-trend">
-    {#each months.toReversed() as month}
-      {@const c = rows.get(month)}
-      {@const amount = trendIndex ? c?.index : c?.total}
-      {@const label = month + " · " + (amount ?? "—")}
-      <div title={label} role="img" aria-label={label}>
-        {#if amount !== undefined}
-          <i style:height={"max(2px, " + (amount / (trendIndex ? maxIndex : maxMonth) * 100) + "%)"}></i>
-        {/if}
-      </div>
-    {/each}
-  </div>
-  <div class="stat-trend-key"><small>{months.at(-1)}</small>{#if months.length > 1}<small>{months[0]}</small>{/if}</div>
-  <div class="stat-table">
-    <table>
-      <thead><tr><th>{tr("month")}</th><th>{tr("commits")}</th><th>{tr("rest")}</th><th>{tr("off")}</th><th>{tr("index")}</th></tr></thead>
-      <tbody>
-        {#each months as month}
-          {@const c = rows.get(month)}
-          <tr>
-            <td>{month}</td>
-            {#if c}
-              <td><div class="stat-volume"><div class="stat-track"><i style:width={100 * c.total / maxMonth + "%"}></i></div>{num(c.total)}</div></td>
-              <td>{percent(c.rest, c.total)}</td><td>{offRate(c)}</td><td>{num(c.index)}</td>
-            {:else}<td colspan="4">—</td>{/if}
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-  <p>{tr("trends")}</p>
-{/snippet}
-
 {#snippet team(a: Activity)}
   <div class="stat-table">
     <table>
@@ -279,7 +255,6 @@
 
 {#snippet fileView(f: FileStats)}
   <p>{tr("fileScope", { n: num(f.sampled) })}</p>
-  {#if f.truncated}<p class="stat-warning">{tr("clipped")}</p>{/if}
   <div class="stat-metrics stat-files">
     {@render metric("touched", f.files)}
     {@render metric("added", "+" + num(f.added))}
@@ -299,8 +274,8 @@
   </div>
   <div class="stat-controls">
     <select aria-label={tr("period")} bind:value={options.period}>
-      {#each ["30","90","365"] as n}<option value={n}>{tr("daysAgo", { n })}</option>{/each}
       <option value="all">{tr("all")}</option>
+      {#each ["30","90","365"] as n}<option value={n}>{tr("daysAgo", { n })}</option>{/each}
       <option value="custom">{tr("custom")}</option>
     </select>
     <button type="button" class="text-button" class:on={filters || !!filterCount} aria-expanded={filters} onclick={() => filters = !filters}>{tr("filters")}{filterCount ? " · " + filterCount : ""}</button>
@@ -339,13 +314,13 @@
           </select>
         {/if}
       {/if}
-      <button class="text-button" type="button" onclick={() => options = defaults()}>{tr("reset")}</button>
+      <button class="text-button" type="button" onclick={() => { options = defaults(); threshold = defaultThreshold; }}>{tr("reset")}</button>
     </div>
   {/if}
   {#if same}<p class="stat-warning">{tr("same")}</p>{/if}
   <div class="stat-tabs">
     {#each tabs as id}
-      <button type="button" data-stat-tab={id} aria-pressed={tab === id} onclick={() => { tab = id; scroller.scrollTop = 0; }}>{tr(id)}</button>
+      <button type="button" data-stat-tab={id} aria-pressed={tab === id} onclick={() => navigate(id)}>{tr(id)}</button>
     {/each}
   </div>
   <div class="stat-scroll" bind:this={scroller} data-statistics-ready={primary.data ? "" : undefined}>
@@ -389,18 +364,22 @@
                   <span>{a.hours.map(time).join("–")} · {tr(a.china ? "china" : "weekends")}</span>
                   {#if !options.manual}<span class:stat-warning={a.confidence < 60}>{tr("sample", { n: num(a.samples), p: num(a.confidence) })}</span>{/if}
                 </div>
-                {#if tab === "overview"}{@render overview(a)}
+                {#if tab === "overview"}{@render overview(a, series.find(s => s.id === (i === 0 ? "A" : "B"))!)}
                 {:else if tab === "rhythm"}{@render rhythm(a)}
-                {:else if tab === "trend"}{@render trend(a)}
                 {:else if tab === "team"}{@render team(a)}
-                {:else if source.fileError}<p class="dialog-error" role="alert">{source.fileError}</p>
-                {:else if source.files}{@render fileView(source.files)}
-                {:else}<p role="status">{tr("loadingFiles")}</p>{/if}
+                {:else if tab === "files"}
+                  {#if source.fileError}<p class="dialog-error" role="alert">{source.fileError}</p>
+                  {:else if source.files}{@render fileView(source.files)}
+                  {:else}<p role="status">{tr("loadingFiles")}</p>{/if}
+                {/if}
               {/if}
             {:else}<p role="status">{tr("loading")}</p>{/if}
           </article>
         {/each}
       </div>
+      {#if tab === "trend" && series.length}
+        <StatisticsTimeline bind:threshold {series} {focusMonth} {tr} {num} {delta} />
+      {/if}
     {/if}
   </div>
   <div class="stat-foot">
