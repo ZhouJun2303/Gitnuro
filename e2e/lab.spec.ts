@@ -189,6 +189,7 @@ test("tab repository info inspects the clicked repo once and lists every remote"
   const other = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
   await other.click({ button: "right" });
   await page.locator('[data-layer="menu"] button', { hasText: /仓库信息|Repository info/ }).click();
+  await page.locator('[data-layer="submenu"] button', { hasText: /总览|Overview/ }).click();
   const dialog = page.locator('[data-dialog="repoInfo"]');
   await expect(dialog.getByRole("status")).toBeVisible();
   await expect(dialog.locator(".repo-info-path strong")).toHaveText(layout.even);

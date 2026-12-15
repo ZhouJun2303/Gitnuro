@@ -1208,6 +1208,7 @@ async function fillDialog(shell: ShellState, dialog: LabDialog, sceneId = "") {
       shell.draft = ["secret.tmp", "ignored/", ...Array.from({ length: FILL }, (_, index) => `pattern-${pad(index + 1)}.tmp`)].join("\n") + "\n";
       break;
     case "stats":
+      shell.repoInfoPath = shell.repoPath() ?? "";
       shell.settings = { ...shell.settings, recent: ["statistics-compare", "full", "unborn", "missing-statistics"].map((name) => `${parent}/${name}`) };
       break;
     case "lfs":

@@ -1,11 +1,21 @@
 export type Counts = { total: number; early: number; late: number; rest: number; night: number; index: number };
 export type Month = Counts & { days: number; offDays: number; nightDays: number; restDays: number };
 export type Ranked = [string, number][];
+export type Workload = {
+  total: number; off: number; days: number; nightDays: number; restDays: number; fatigue: number | null;
+};
+export type Person = {
+  name: string; email: string; bot: boolean; minZone: number; maxZone: number; counts: Counts; workload: Workload;
+};
+export function grade(fatigue: number) {
+  return fatigue <= 10 ? "S" : fatigue <= 20 ? "A" : fatigue <= 35 ? "B" : fatigue <= 50 ? "C" : "D";
+}
 export type Activity = {
   head: string; sampled: number; truncated: boolean; shallow: boolean;
   first: string | null; last: string | null; days: number; streak: number;
   contributors: number; totals: Counts; halfHours: number[]; heat: number[][];
-  zones: [number, number][]; kinds: Ranked; months: [string, Month][]; authors: [string, string, Counts][];
+  zones: [number, number][]; kinds: Ranked; months: [string, Month][]; authors: Person[];
+  workload: Workload; mixedCalendar: boolean;
   scopes: [string, { total: number; feat: number; fix: number }][];
   china: boolean; hours: [number, number]; firstWindow: [number, number]; samples: number;
   confidence: number; alternative: [number, number]; medianLast: number | null; medianSpan: number | null;
@@ -70,7 +80,8 @@ export function histogram(data: Activity, half: boolean) {
   return half ? data.halfHours : Array.from({ length: 24 }, (_, i) => data.halfHours[i * 2] + data.halfHours[i * 2 + 1]);
 }
 
-export function dateAgo(days: number) {
+export function dateAgo(days: number, clock = "") {
+  if (clock) return new Date(Date.now() + (Number(clock) - days * 1440) * 60000).toISOString().slice(0, 10);
   const date = new Date();
   date.setDate(date.getDate() - days);
   return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");

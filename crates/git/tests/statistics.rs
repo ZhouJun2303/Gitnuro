@@ -84,7 +84,7 @@ fn author_local_time_half_hours_filters_and_index() {
         ),
         (2, 2, 1, 1)
     );
-    assert_eq!(a.authors[0].2.total, 6);
+    assert_eq!(a.authors[0].counts.total, 6);
     save(
         &repo,
         "2025-04-01T23:59:00-07:00",
@@ -152,13 +152,8 @@ fn author_local_time_half_hours_filters_and_index() {
     .is_err());
 }
 
-#[test]
-fn all_months_and_file_totals_include_the_first_commit() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let repo = repo();
+fn import_history(repo: &TempRepo, write: impl FnOnce(&mut std::process::ChildStdin)) {
+    use std::process::{Command, Stdio};
     let mut import = Command::new("git")
         .current_dir(&repo.path)
         .args(["fast-import", "--quiet"])
@@ -166,27 +161,36 @@ fn all_months_and_file_totals_include_the_first_commit() {
         .spawn()
         .unwrap();
     let mut input = import.stdin.take().unwrap();
-    // Forty-eight active months, including an early peak with two commits per night.
-    for month in 0..48 {
-        for n in 0..24 {
-            let date = chrono::NaiveDate::from_ymd_opt(
-                2020 + month / 12,
-                (month % 12 + 1) as u32,
-                1 + n / 2,
-            )
-            .unwrap();
-            let hour = if month == 0 { 23 } else { 11 };
-            let stamp = date
-                .and_hms_opt(hour, n % 2, 0)
-                .unwrap()
-                .and_utc()
-                .timestamp();
-            let body = stamp.to_string();
-            writeln!(input, "commit refs/heads/main\ncommitter Dev <dev@example.com> {stamp} +0000\ndata 4\ntest\nM 100644 inline data.txt\ndata {}\n{body}\n", body.len()).unwrap();
-        }
-    }
+    write(&mut input);
     drop(input);
     assert!(import.wait().unwrap().success());
+}
+
+#[test]
+fn all_months_and_file_totals_include_the_first_commit() {
+    use std::io::Write;
+    let repo = repo();
+    import_history(&repo, |input| {
+        // Forty-eight active months, including an early peak with two commits per night.
+        for month in 0..48 {
+            for n in 0..24 {
+                let date = chrono::NaiveDate::from_ymd_opt(
+                    2020 + month / 12,
+                    (month % 12 + 1) as u32,
+                    1 + n / 2,
+                )
+                .unwrap();
+                let hour = if month == 0 { 23 } else { 11 };
+                let stamp = date
+                    .and_hms_opt(hour, n % 2, 0)
+                    .unwrap()
+                    .and_utc()
+                    .timestamp();
+                let body = stamp.to_string();
+                writeln!(input, "commit refs/heads/main\ncommitter Dev <dev@example.com> {stamp} +0000\ndata 4\ntest\nM 100644 inline data.txt\ndata {}\n{body}\n", body.len()).unwrap();
+            }
+        }
+    });
     let a = activity(&repo, Query::default());
     assert!(!a.truncated);
     assert_eq!(a.months.len(), 48);
@@ -304,4 +308,116 @@ fn files_follow_filtered_commit_ids_and_preserve_names() {
         (1, 1, 1, 0, 0)
     );
     assert_eq!(changes("unknown").files, 0);
+}
+
+#[test]
+fn offset_filter_and_analysis_clock_are_independent_and_files_follow_projected_dates() {
+    let repo = repo();
+    save(&repo, "2026-01-01T10:00:00+08:00", "A <a@test>", "holiday");
+    save(&repo, "2026-01-01T10:00:00+05:30", "B <b@test>", "weekday");
+    save(&repo, "2026-01-01T00:15:00+05:45", "B <b@test>", "midnight");
+    let a = activity(&repo, Query::default());
+    assert!(a.mixed_calendar);
+    assert_eq!(
+        (a.days, a.rest_days, a.totals.rest, a.totals.early),
+        (1, 1, 1, 1)
+    );
+    assert_eq!((a.authors[0].min_zone, a.authors[0].max_zone), (330, 345));
+    let mut query = Query {
+        since: Some("2025-12-31".into()),
+        until: Some("2025-12-31".into()),
+        zone: Some(345),
+        ..Default::default()
+    };
+    let files = |q: &Query| {
+        let Report::Files(f) = report(
+            &repo.path,
+            &Query {
+                files: true,
+                ..q.clone()
+            },
+        )
+        .unwrap() else {
+            panic!()
+        };
+        f.sampled
+    };
+    assert_eq!(files(&query), 0);
+    query.clock = Some(0);
+    let utc = activity(&repo, query.clone());
+    assert_eq!(utc.months[0].0, "2025-12");
+    assert_eq!(utc.half_hours[37], 1);
+    assert_eq!(utc.totals.night, 0);
+    assert_eq!(files(&query), 1);
+    query.clock = Some(841);
+    assert!(report(&repo.path, &query).is_err());
+}
+
+#[test]
+fn person_days_are_deduplicated_scored_without_bots_and_paged() {
+    use std::io::Write;
+    let repo = repo();
+    import_history(&repo, |input| {
+        for i in 0..33 {
+            let name = if i == 0 {
+                "ci[bot]".to_string()
+            } else {
+                format!("dev{i}")
+            };
+            // Five weekdays, four commits per day. The last author has too little data.
+            for n in 0..if i == 32 { 1 } else { 20 } {
+                let hour = if i == 1 { 23 } else { 10 };
+                let timestamp = chrono::NaiveDate::from_ymd_opt(2025, 3, 3 + n / 4)
+                    .unwrap()
+                    .and_hms_opt(hour, n % 4, 0)
+                    .unwrap()
+                    .and_utc()
+                    .timestamp();
+                writeln!(input, "commit refs/heads/main\ncommitter {name} <{name}@example.com> {timestamp} +0000\ndata 4\ntest\n").unwrap();
+            }
+        }
+    });
+    let a = activity(&repo, Query::default());
+    assert_eq!((a.contributors, a.authors.len()), (33, 30));
+    assert_eq!(
+        (a.workload.days, a.workload.total, a.workload.night_days),
+        (156, 621, 5)
+    );
+    assert_eq!(a.workload.fatigue, Some(3));
+    let query = Query {
+        author_page: Some(1),
+        expected_head: Some(a.head.clone()),
+        ..Default::default()
+    };
+    let Report::Authors(page) = report(&repo.path, &query).unwrap() else {
+        panic!()
+    };
+    assert_eq!(page.len(), 3);
+    assert!(page
+        .iter()
+        .all(|p| !a.authors.iter().any(|other| p.email == other.email)));
+    assert_eq!(page[2].name, "dev32");
+    assert_eq!(page[2].workload.fatigue, None);
+    let by_name = |name: &str| {
+        &a.authors
+            .iter()
+            .chain(&page)
+            .find(|p| p.name == name)
+            .unwrap()
+            .workload
+    };
+    assert_eq!(by_name("ci[bot]").fatigue, None);
+    assert_eq!(by_name("dev1").fatigue, Some(80));
+    assert_eq!(by_name("dev2").fatigue, Some(0));
+    let Report::Authors(filtered) = report(
+        &repo.path,
+        &Query {
+            hide_bots: true,
+            ..query
+        },
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(filtered.len(), 2);
 }

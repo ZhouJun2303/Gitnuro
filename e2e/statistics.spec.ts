@@ -2,6 +2,27 @@ import { expect, test } from "@playwright/test";
 import { openLabScene } from "./helpers";
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`tab repository statistics targets the clicked tab · ${theme}`, async ({ page }) => {
+    const locale = theme === "light" ? "en" : "zh";
+    await openLabScene(page, "tab-repo-info", ".chrome-tabs .tab", { theme, locale });
+    const other = page.locator(".chrome-tabs .tab", { hasText: "MyTest" });
+    await other.click({ button: "right" });
+    await page.locator('[data-layer="menu"] button', { hasText: /仓库信息|Repository info/ }).click();
+    const children = page.locator('[data-layer="submenu"] button');
+    await expect(children).toHaveCount(2);
+    await children.filter({ hasText: /统计|Statistics/ }).click();
+    const dialog = page.locator('[data-dialog="stats"]');
+    await expect(dialog.locator(".stat-column header strong")).toHaveAttribute("title", (await other.getAttribute("data-repo"))!);
+    await expect(dialog.locator(".stat-metrics")).toBeVisible();
+    await expect(other).not.toHaveClass(/active/);
+    await page.mouse.click(4, 4);
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await dialog.locator(".dialog-close").click();
+    await expect(dialog).toHaveCount(0);
+  });
+
   test(`statistics with shared filters and comparison · ${theme}`, async ({ page }) => {
     test.setTimeout(60_000);
     const locale = theme === "light" ? "en" : "zh";
@@ -24,6 +45,9 @@ for (const theme of ["apple", "light", "dark"] as const) {
     };
     const count = primary.locator(".stat-metric strong").first();
     await expect(count).toHaveText("1,585");
+    await expect(primary.locator(".stat-grade")).toHaveText(/^[SABCD]$/);
+    await expect(primary.locator(".stat-reasons .stat-track")).toHaveCount(3);
+    await expect(dialog.locator(".stat-foot")).toContainText(/仅供参考|For reference only/);
     await expect(primary.locator(".stat-heat i")).toHaveCount(168);
     await expect(primary.locator(".stat-chart > div")).toHaveCount(24);
     await expect(primary.locator(".stat-scope")).toHaveText(["store", "view"]);
@@ -100,10 +124,23 @@ for (const theme of ["apple", "light", "dark"] as const) {
     expect(await timeline.locator("tbody button").first().textContent()).not.toEqual(newest);
     await timeline.locator("tbody button").first().click();
     await expect(timeline.locator("tbody tr.chosen")).toHaveCount(1);
+    await tab("team");
+    const otherTeam = columns.last();
+    await expect(otherTeam.locator("tbody tr")).toHaveCount(30);
+    await otherTeam.locator(".stat-chart-head button").last().click();
+    await expect(otherTeam.locator("tbody tr")).toHaveCount(2);
+    await expect(otherTeam.locator(".stat-people")).toContainText(/样本不足|Limited data/);
+    await otherTeam.locator(".stat-chart-head button").first().click();
+    await expect(otherTeam.locator("tbody tr")).toHaveCount(30);
     await choose("full");
     await expect(dialog.locator(".stat-delta")).toBeVisible();
     await tab("team");
     await expect(primary.locator("tbody tr")).toHaveCount(4);
+    await expect(primary.locator(".stat-fatigue")).toHaveCount(3);
+    await expect(primary.locator(".stat-people")).toContainText(/机器人|Bot/);
+    await expect(primary.locator(".stat-people")).toContainText("UTC−07:00");
+    await expect(primary.locator(".stat-people")).toContainText("UTC+08:00");
+    await dialog.screenshot({ path: `.lab/statistics-people-${theme}.png` });
     expect(fileQueries).toBe(0);
     await tab("files");
     await expect(dialog.locator(".stat-files")).toHaveCount(2);
@@ -125,6 +162,10 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await expect(count).toHaveText("1,585");
     await dialog.locator(".stat-options select").first().selectOption({ label: "UTC−07:00" });
     await expect(count).toHaveText("52");
+    await dialog.locator(".stat-clock select").selectOption("345");
+    await expect(dialog.locator(".stat-title")).toContainText("UTC+05:45");
+    await expect(count).toHaveText("52");
+    await dialog.locator(".stat-clock select").selectOption("");
     await dialog.locator(".stat-options select").first().selectOption({ index: 0 });
     await dialog.locator(".stat-options select").nth(2).selectOption({ index: 1 });
     await expect(primary.locator(".stat-meta")).toContainText("09:00–18:00");

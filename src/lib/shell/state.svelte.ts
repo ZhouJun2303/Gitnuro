@@ -8846,7 +8846,7 @@ export class ShellState {
     if (!root) return;
     if (action === "exit") {
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat || (this.dialog === "stats" && !this.confirmAsk)) return;
       const search = event.target;
       if (search instanceof HTMLInputElement && search.hasAttribute("data-dialog-search") && search.value) {
         search.value = "";

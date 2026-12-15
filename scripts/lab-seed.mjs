@@ -1021,7 +1021,7 @@ function seedStatisticsHistory(compare) {
       const hour = n < nights ? 23 : 9 + n % 8;
       const timestamp = Date.UTC(today.getFullYear() - 5, today.getMonth() + month, 1 + Math.floor(n * 24 / count), hour - 8, n) / 1000;
       const body = `archive ${month}-${n}`;
-      const name = compare ? "Pat" : authors[n % 3];
+      const name = compare ? (month < 31 && n === 0 ? "Guest" + month : "Pat") : authors[n % 3];
       stream.push("commit refs/heads/main", `committer ${name} <${name.toLowerCase()}@example.com> ${timestamp} +0800`,
         "data 13", "feat: archive", "M 100644 inline src/view.ts", `data ${body.length}`, body, "");
     }

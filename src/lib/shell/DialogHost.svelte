@@ -292,9 +292,9 @@
 {/snippet}
 
 {#if shell.dialog}
-    <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs") return; closeDialog(); }}>
+    <div class="scrim" class:slider-preview={shell.dialog === "prefs" && shell.prefSliderDragging} role="presentation" onclick={() => { if (shell.writeBlocked || shell.dialog === "prefs" || shell.dialog === "stats") return; closeDialog(); }}>
       <div class="dialog {dialogSize(shell.dialog ?? "")}" class:prefs={shell.dialog === "prefs"} class:slider-dragging={shell.dialog === "prefs" && shell.prefSliderDragging} class:path-dialog={shell.dialog === "clone"} class:workspace={shell.dialog === "workspace"} data-dialog={shell.dialog} role="dialog" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={trapTab}>
-      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.shortcutTitle(shell.tr("chrome.close"), "exit")} onclick={closeDialog}>×</button>
+      <button class="dialog-close" type="button" aria-label={shell.tr("chrome.close")} title={shell.dialog === "stats" ? shell.tr("chrome.close") : shell.shortcutTitle(shell.tr("chrome.close"), "exit")} onclick={closeDialog}>×</button>
       {#if shell.dialog === "worktree"}
         {#key shell.worktreeDialog}
           <WorktreeDialog view={shell.worktreeDialog} />
@@ -302,8 +302,8 @@
       {:else if shell.dialog === "conflictAgent"}
         <ConflictAgentDialog />
       {:else if shell.dialog === "stats"}
-        {#key shell.repoPath()}
-          <StatisticsPanel path={shell.repoPath() ?? ""} />
+        {#key shell.repoInfoPath}
+          <StatisticsPanel path={shell.repoInfoPath} />
         {/key}
       {:else}
       <form

@@ -15,14 +15,16 @@ const KINDS: [&str; 13] = [
     "art", "other",
 ];
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Query {
     pub expected_head: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
     pub hours: Option<[u16; 2]>,
-    pub zone: Option<i16>,
+    pub zone: Option<i16>,  // Filter on the original author offset.
+    pub clock: Option<i16>, // Optional common offset used for date and time analysis.
+    pub author_page: Option<usize>,
     pub china: Option<bool>,
     pub author: String,
     pub hide_bots: bool,
@@ -34,6 +36,7 @@ pub struct Query {
 pub enum Report {
     Activity(Box<Activity>),
     Files(Changes),
+    Authors(Vec<Person>),
 }
 
 #[derive(Serialize)]
@@ -55,7 +58,9 @@ pub struct Activity {
     pub kinds: Vec<(String, u32)>,
     pub scopes: Vec<(String, Scope)>,
     pub months: Vec<(String, Month)>,
-    pub authors: Vec<(String, String, Counts)>,
+    pub authors: Vec<Person>,
+    pub workload: Workload,
+    pub mixed_calendar: bool,
     pub china: bool,
     pub hours: [u16; 2],
     pub first_window: [u16; 2],
@@ -71,7 +76,7 @@ pub struct Activity {
     pub night_slots: [u32; 4],
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Counts {
     pub total: u32,
@@ -107,6 +112,58 @@ pub struct Changes {
     pub folders: Vec<(String, u32)>,
 }
 
+// Risk describes the timing of commits only. Days in this aggregate are
+// person-days so a large distributed team isn't penalised for having more people.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workload {
+    pub total: u32,
+    pub off: u32,
+    pub days: u32,
+    pub night_days: u32,
+    pub rest_days: u32,
+    pub fatigue: Option<u32>,
+}
+
+impl Workload {
+    fn finish(&mut self, dates: usize) {
+        if self.total >= 20 && dates >= 5 {
+            let risk = 50.0 * self.off as f64 / self.total as f64
+                + (30.0 * self.night_days as f64 + 20.0 * self.rest_days as f64) / self.days as f64;
+            self.fatigue = Some(risk.round() as u32);
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+    pub bot: bool,
+    pub min_zone: i16,
+    pub max_zone: i16,
+    pub counts: Counts,
+    pub workload: Workload,
+}
+
+const PAGE_SIZE: usize = 30;
+fn author_page(rows: &[Person], page: usize) -> Vec<Person> {
+    rows.iter()
+        .skip(page.saturating_mul(PAGE_SIZE))
+        .take(PAGE_SIZE)
+        .cloned()
+        .collect()
+}
+
+struct Sample<'a> {
+    commit: &'a Commit,
+    date: NaiveDate,
+    minute: u16,
+    china: bool,
+    rest: bool,
+}
+
 struct Commit {
     id: gix::ObjectId,
     date: NaiveDate,
@@ -137,6 +194,7 @@ struct History {
     authors: Vec<Author>,
     scopes: Vec<String>,
     changes: Mutex<Option<(FileFilter, Changes)>>,
+    team: Mutex<Option<(Query, Vec<Person>)>>,
     truncated: bool,
 }
 
@@ -145,6 +203,7 @@ struct FileFilter {
     since: NaiveDate,
     until: NaiveDate,
     zone: Option<i16>,
+    clock: Option<i16>,
     author: String,
     hide_bots: bool,
 }
@@ -319,6 +378,9 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
         .unwrap_or(NaiveDate::MAX);
     if since > until
         || query
+            .clock
+            .is_some_and(|offset| !(-720..=840).contains(&offset))
+        || query
             .hours
             .is_some_and(|[a, b]| a >= b || b > 1440 || a % 30 != 0 || b % 30 != 0)
     {
@@ -339,6 +401,17 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
     }
     let shallow = repo.is_shallow();
     let history = cli::with_shared_read(|| history(path, &head, shallow))?;
+    let key = Query {
+        expected_head: None,
+        author_page: None,
+        ..query.clone()
+    };
+    if let Some(page) = query.author_page {
+        let cache = history.team.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, rows)) = cache.as_ref().filter(|(q, _)| q == &key) {
+            return Ok(Report::Authors(author_page(rows, page)));
+        }
+    }
     let needle = query.author.trim().to_lowercase();
     let include: Vec<_> = history
         .authors
@@ -349,12 +422,35 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
     let commits: Vec<_> = history
         .commits
         .iter()
-        .filter(|c| {
-            if !include[c.author] || !(since..=until).contains(&c.date) {
-                return false;
+        .filter_map(|c| {
+            if !include[c.author] {
+                return None;
+            }
+            // Git records the offset at the time of each commit, including DST.
+            // Apply a fixed clock before testing the inclusive calendar dates.
+            let zone = query.clock.unwrap_or(c.zone);
+            let minute = i32::from(c.minute) + i32::from(zone) - i32::from(c.zone);
+            let date = match minute.div_euclid(1440) {
+                0 => c.date,
+                days => c
+                    .date
+                    .checked_add_signed(chrono::TimeDelta::days(days.into()))?,
+            };
+            if !(since..=until).contains(&date) {
+                return None;
             }
             *zones.entry(c.zone).or_default() += 1;
-            query.zone.is_none_or(|z| z == c.zone)
+            if query.zone.is_some_and(|z| z != c.zone) {
+                return None;
+            }
+            let china = query.china.unwrap_or(zone == 480);
+            Some(Sample {
+                commit: c,
+                date,
+                minute: minute.rem_euclid(1440) as u16,
+                china,
+                rest: rest_day(date, china),
+            })
         })
         .collect();
     if query.files {
@@ -362,6 +458,7 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
             since,
             until,
             zone: query.zone,
+            clock: query.clock,
             author: needle,
             hide_bots: query.hide_bots,
         };
@@ -373,10 +470,17 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
         *cache = Some((filter, result.clone()));
         return Ok(Report::Files(result));
     }
-    let china = query
-        .china
-        .unwrap_or_else(|| commits.iter().filter(|c| c.zone == 480).count() * 2 > commits.len());
-    let mut result = analyze(&commits, &history, query.hours, china);
+    let mut result = analyze(&commits, &history, query.hours);
+    if result.authors.len() > PAGE_SIZE {
+        let rows = std::mem::take(&mut result.authors);
+        result.authors = author_page(&rows, query.author_page.unwrap_or(0));
+        *history.team.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, rows));
+    } else if query.author_page.is_some_and(|page| page != 0) {
+        result.authors.clear();
+    }
+    if query.author_page.is_some() {
+        return Ok(Report::Authors(result.authors));
+    }
     result.head = head;
     result.shallow = shallow;
     result.zones = ranked(zones, 64);
@@ -458,7 +562,8 @@ struct Day {
     first: u16,
     last: u16,
     hours: u32,
-    rest: bool,
+    rest_hours: u32,
+    human: bool,
 }
 
 fn median(values: &mut [u16]) -> Option<u16> {
@@ -470,34 +575,41 @@ fn median(values: &mut [u16]) -> Option<u16> {
     Some((values[mid] + values[(values.len() - 1) / 2]).div_ceil(2))
 }
 
-fn analyze(
-    commits: &[&Commit],
-    history: &History,
-    manual: Option<[u16; 2]>,
-    china: bool,
-) -> Activity {
+fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) -> Activity {
     let mut days = BTreeMap::new();
     let mut half_hours = vec![0; 48];
     let mut heat = [[0; 24]; 7];
     let mut kinds = [0; KINDS.len()];
     let mut scopes = HashMap::<&str, Scope>::new();
+    let mut china = false;
+    let mut weekends = false;
     for c in commits {
+        china |= c.china;
+        weekends |= !c.china;
         let day = days.entry(c.date).or_insert_with(|| Day {
-            first: c.minute,
-            last: c.minute,
+            first: 1440,
+            last: 0,
             hours: 0,
-            rest: rest_day(c.date, china),
+            rest_hours: 0,
+            human: false,
         });
-        day.first = day.first.min(c.minute);
-        day.last = day.last.max(c.minute);
-        day.hours |= 1 << (c.minute / 60);
+        let bit = 1 << (c.minute / 60);
+        day.hours |= bit;
+        let human = !history.authors[c.commit.author].bot;
+        day.human |= human;
+        if c.rest {
+            day.rest_hours |= bit;
+        } else if human {
+            day.first = day.first.min(c.minute);
+            day.last = day.last.max(c.minute);
+        }
         half_hours[c.minute as usize / 30] += 1;
         heat[c.date.weekday().num_days_from_sunday() as usize][c.minute as usize / 60] += 1;
-        let kind = c.kind as usize;
+        let kind = c.commit.kind as usize;
         kinds[kind] += 1;
-        if c.scope != 0 {
+        if c.commit.scope != 0 {
             let counts = scopes
-                .entry(&history.scopes[c.scope as usize - 1])
+                .entry(&history.scopes[c.commit.scope as usize - 1])
                 .or_default();
             counts.total += 1;
             counts.feat += u32::from(KINDS[kind] == "feat");
@@ -525,11 +637,12 @@ fn analyze(
         };
         previous = Some(date);
         streak = streak.max(run);
-        night_days += usize::from(day.first < 360 || day.last >= 1380);
-        if day.rest {
+        night_days += usize::from(day.hours & (0b111111 | (1 << 23)) != 0);
+        if day.rest_hours != 0 {
             rest_days += 1;
-            sustained_days += usize::from(day.hours.count_ones() >= 3);
-        } else {
+            sustained_days += usize::from(day.rest_hours.count_ones() >= 3);
+        }
+        if day.first < 1440 {
             if (300..=720).contains(&day.first) {
                 firsts.push(day.first);
             }
@@ -556,32 +669,51 @@ fn analyze(
             *slot += u32::from(day.hours & mask != 0);
         }
     }
-    let mut authors = HashMap::<usize, Counts>::new();
+    let mut authors = HashMap::<usize, Person>::new();
+    let mut active = HashMap::<(usize, NaiveDate), (bool, bool)>::new();
     let mut months = BTreeMap::<(i32, u32), Month>::new();
     for (date, day) in &days {
         let month = months.entry((date.year(), date.month())).or_default();
         month.days += 1;
-        month.rest_days += u32::from(day.rest);
-        month.night_days += u32::from(day.first < 360 || day.last >= 1380);
-        month.off_days += u32::from(day.rest || day.first < hours[0] || day.last >= hours[1]);
+        month.rest_days += u32::from(day.rest_hours != 0);
+        month.night_days += u32::from(day.hours & (0b111111 | (1 << 23)) != 0);
     }
+    let mut off_dates = std::collections::HashSet::new();
     let mut totals = Counts::default();
     let mut scenarios: [Counts; 3] = Default::default();
     for c in commits {
-        let rest = days[&c.date].rest;
+        let rest = c.rest;
+        let outside = rest || c.minute < hours[0] || c.minute >= hours[1];
         if !rest && c.minute >= hours[1] {
             after_shift[c.date.weekday().num_days_from_sunday() as usize] += 1;
         }
         totals.record(c.minute, rest, hours);
-        months
-            .entry((c.date.year(), c.date.month()))
-            .or_default()
-            .counts
-            .record(c.minute, rest, hours);
-        authors
-            .entry(c.author)
-            .or_default()
-            .record(c.minute, rest, hours);
+        let month = months.entry((c.date.year(), c.date.month())).or_default();
+        month.counts.record(c.minute, rest, hours);
+        if outside && off_dates.insert(c.date) {
+            month.off_days += 1;
+        }
+        let author = c.commit.author;
+        let zone = c.commit.zone;
+        let person = authors.entry(author).or_insert_with(|| {
+            let info = &history.authors[author];
+            Person {
+                name: info.name.clone(),
+                email: info.email.clone(),
+                bot: info.bot,
+                min_zone: zone,
+                max_zone: zone,
+                ..Person::default()
+            }
+        });
+        person.min_zone = person.min_zone.min(zone);
+        person.max_zone = person.max_zone.max(zone);
+        person.counts.record(c.minute, rest, hours);
+        if !person.bot {
+            let flags = active.entry((author, c.date)).or_default();
+            flags.0 |= !(360..1380).contains(&c.minute);
+            flags.1 |= rest;
+        }
         for (i, alt) in scenarios.iter_mut().enumerate() {
             let shift = 540 + i as u16 * 30;
             alt.record(c.minute, rest, [shift, shift + 540]);
@@ -593,18 +725,35 @@ fn analyze(
         s.index
     });
     alternative.sort_unstable();
-    let contributors = authors.len();
+    for ((author, _), (night, rest)) in active {
+        let w = &mut authors.get_mut(&author).unwrap().workload;
+        w.days += 1;
+        w.night_days += u32::from(night);
+        w.rest_days += u32::from(rest);
+    }
+    let mut workload = Workload::default();
     let mut authors: Vec<_> = authors.into_iter().collect();
-    authors.sort_unstable_by(|(a, x), (b, y)| y.total.cmp(&x.total).then(a.cmp(b)));
-    let authors = authors
+    authors.sort_unstable_by(|(a, x), (b, y)| y.counts.total.cmp(&x.counts.total).then(a.cmp(b)));
+    let authors: Vec<_> = authors
         .into_iter()
-        .take(30)
-        .map(|(id, mut counts)| {
-            let author = &history.authors[id];
-            counts.finish();
-            (author.name.clone(), author.email.clone(), counts)
+        .map(|(_, mut person)| {
+            let c = &mut person.counts;
+            c.finish();
+            if !person.bot {
+                let w = &mut person.workload;
+                w.total = c.total;
+                w.off = c.early + c.late + c.rest;
+                w.finish(w.days as usize);
+                workload.total += w.total;
+                workload.off += w.off;
+                workload.days += w.days;
+                workload.rest_days += w.rest_days;
+                workload.night_days += w.night_days;
+            }
+            person
         })
         .collect();
+    workload.finish(days.values().filter(|d| d.human).count());
     let months = months
         .into_iter()
         .rev()
@@ -622,7 +771,9 @@ fn analyze(
         last: days.keys().next_back().map(ToString::to_string),
         days: days.len(),
         streak,
-        contributors,
+        contributors: authors.len(),
+        workload,
+        mixed_calendar: china && weekends,
         totals,
         half_hours,
         heat,
@@ -654,7 +805,7 @@ fn analyze(
     }
 }
 
-fn files(path: &Path, commits: &[&Commit]) -> Result<Changes, Error> {
+fn files(path: &Path, commits: &[Sample<'_>]) -> Result<Changes, Error> {
     let mut result = Changes {
         sampled: commits.len(),
         ..Default::default()
@@ -665,8 +816,8 @@ fn files(path: &Path, commits: &[&Commit]) -> Result<Changes, Error> {
     // Send only IDs parsed from our own log. Avoid path quoting, external diffs,
     // rename matching and one process per commit.
     let mut ids = Vec::with_capacity(commits.len() * 41);
-    for commit in commits {
-        writeln!(ids, "{}", commit.id).expect("writing a Vec cannot fail");
+    for sample in commits {
+        writeln!(ids, "{}", sample.commit.id).expect("writing a Vec cannot fail");
     }
     let mut paths = HashMap::<String, u32>::new();
     let mut folders = HashMap::<String, u32>::new();

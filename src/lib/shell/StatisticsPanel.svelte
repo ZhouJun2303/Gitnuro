@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "../perf";
   import { getShell } from "./context";
-  import { bucket, dateAgo, defaultThreshold, histogram, monthLabel, monthSeries, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type MonthSeries, type Ranked } from "./statistics";
+  import { bucket, dateAgo, defaultThreshold, grade, histogram, monthLabel, monthSeries, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type MonthSeries, type Person, type Ranked } from "./statistics";
   import StatisticsTimeline from "./StatisticsTimeline.svelte";
   import "./StatisticsPanel.css";
 
@@ -22,16 +22,17 @@
   let scroller: HTMLDivElement;
   const defaults = () => ({
     period: "all", from: dateAgo(364), to: dateAgo(0), start: 540, end: 1080,
-    manual: false, calendar: "auto", zone: "", author: "", hideBots: false,
+    manual: false, calendar: "auto", zone: "", clock: "", author: "", hideBots: false,
   });
   let options = $state(defaults());
   const custom = $derived(options.period === "custom");
   const invalid = $derived((custom && (!options.from || !options.to || options.from > options.to))
     || (options.manual && options.start >= options.end));
-  const filterCount = $derived([options.author.trim(), options.hideBots, options.zone, options.manual, options.calendar !== "auto"].filter(Boolean).length);
+  const filterCount = $derived([options.author.trim(), options.hideBots, options.zone, options.clock, options.manual, options.calendar !== "auto"].filter(Boolean).length);
   const query = $derived({
-    since: custom ? options.from : options.period === "all" ? null : dateAgo(Number(options.period) - 1),
-    until: custom ? options.to : options.period === "all" ? null : dateAgo(0),
+    since: custom ? options.from : options.period === "all" ? null : dateAgo(Number(options.period) - 1, options.clock),
+    until: custom ? options.to : options.period === "all" ? null : dateAgo(0, options.clock),
+    clock: options.clock ? Number(options.clock) : null,
     hours: options.manual ? [options.start, options.end] : null,
     china: options.calendar === "auto" ? null : options.calendar === "china",
     author: options.author.trim(), hideBots: options.hideBots, zone: options.zone ? Number(options.zone) : null,
@@ -54,11 +55,15 @@
     let files = $state.raw<FileStats>();
     let fileError = $state("");
     let seen = $state(false);
+    let page = $state(0);
+    let people = $state.raw<Person[]>();
+    let pageError = $state("");
     $effect(() => {
       const repo = getPath();
       const params = query;
       void refresh;
       data = undefined;
+      page = 0;
       files = undefined;
       error = fileError = "";
       seen = false;
@@ -82,7 +87,21 @@
         .catch((e) => { if (live) fileError = String(e).includes("statistics-head-changed") ? tr("changed") : shell.message(e) || tr("changed"); });
       return () => { live = false; };
     });
+    $effect(() => {
+      people = undefined;
+      pageError = "";
+      if (!page || !data) return;
+      let live = true;
+      void invoke<Person[]>("repository_statistics", { path: getPath(), query: { ...query, authorPage: page, expectedHead: data.head } })
+        .then(rows => { if (live) people = rows; })
+        .catch(() => { if (live) pageError = tr("changed"); });
+      return () => { live = false; };
+    });
     return {
+      get people() { return page === 0 ? data?.authors : people; },
+      get page() { return page; },
+      get pageError() { return pageError; },
+      showPage(value: number) { page = value; scroller.scrollTop = 0; },
       get path() { return getPath(); }, get data() { return data; }, get error() { return error; },
       get files() { return files; }, get fileError() { return fileError; },
     };
@@ -92,6 +111,12 @@
   const secondary = source(() => compare);
   const columns = $derived(compare ? [primary, secondary] : [primary]);
   const zones = $derived([...new Set([...columns.flatMap((s) => s.data?.zones.map(([zone]) => String(zone)) ?? []), options.zone].filter(Boolean))]);
+  const clocks = $derived([...new Set([
+    ...Array.from({ length: 27 }, (_, i) => (i - 12) * 60),
+    -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
+    -new Date().getTimezoneOffset(), ...zones.map(Number), Number(options.clock),
+  ])].filter(z => z >= -720 && z <= 840).sort((a, b) => a - b));
+  const calendar = (a: Activity) => a.mixedCalendar ? "localCalendar" : a.china ? "china" : "weekends";
   const series = $derived(columns.flatMap((s, i) => s.data?.months.length
     ? [monthSeries(s.data, shell.folderName(s.path), i === 0 ? "A" : "B", threshold)] : []));
   function navigate(id: string, month?: number) {
@@ -132,6 +157,34 @@
   </section>
 {/snippet}
 
+{#snippet rating(a: Activity)}
+  {@const w = a.workload}
+  {@const level = w.fatigue === null ? "" : grade(w.fatigue)}
+  <section class="stat-rating" data-grade={level}>
+    <div class="stat-verdict">
+      <div class="stat-grade" style:--score={(w.fatigue === null ? 0 : 100 - w.fatigue) + "%"}>{level || "—"}</div>
+      <div class="stat-advice">
+        <div><b>{tr("jobScore")}</b> <strong>{w.fatigue === null ? "—" : 100 - w.fatigue + " / 100"}</strong></div>
+        <h3>{tr(level ? "result" + level : "limited")}</h3>
+        <span>{tr(level ? "tip" + level : "minSample")}</span>
+      </div>
+    </div>
+    {#if w.fatigue !== null}
+      {@const reasons = [["off", w.off, w.total], ["nightsRatio", w.nightDays, w.days], ["restRatio", w.restDays, w.days]] as const}
+      <div class="stat-reasons">
+        {#each reasons as [label, n, total]}
+          {@const share = percent(n, total)}
+          <div title={num(n) + " / " + num(total)}>
+            <span>{tr(label)}</span><b>{share}</b>
+            <div class="stat-track"><i style:width={share}></i></div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    <details><summary>{tr("scoreHelp")}</summary><p>{tr("weights")}</p><p>{tr("grades")}</p></details>
+  </section>
+{/snippet}
+
 {#snippet overview(a: Activity, summary: MonthSeries)}
   {@const counts = histogram(a, half)}
   {@const peak = Math.max(...counts)}
@@ -143,6 +196,7 @@
     {@render metric("off", offRate(a.totals), tr("mixed") + " · " + off(a.totals))}
     {@render metric("index", a.totals.index, tr("indexNote"))}
   </div>
+  {@render rating(a)}
   <button class="stat-insight" type="button" onclick={() => navigate("trend", summary.peak)} title={tr("severeRule", { n: String(threshold) })}>
     <span class="stat-ring" style:--share={percent(summary.count, summary.rows.size)}>{summary.count}</span>
     <span><strong>{tr("severeMonths")}</strong><small>{tr("activeMonths", { n: num(summary.rows.size) })}</small></span>
@@ -236,21 +290,50 @@
   <details open><summary>{tr("formula")}</summary><p>{tr("method")}</p><p>{tr("indexNote")}</p><p>{tr("patternNote")}</p></details>
 {/snippet}
 
-{#snippet team(a: Activity)}
-  <div class="stat-table">
-    <table>
-      <thead><tr><th>{tr("name")}</th><th>{tr("commits")}</th><th>{tr("share")}</th><th>{tr("off")}</th><th>{tr("night")}</th></tr></thead>
-      <tbody>
-        {#each a.authors as [name, email, c]}
-          <tr>
-            <td><button type="button" title={name + " · " + email} onclick={() => filterAuthor(email || name)}>{name || email}</button></td>
-            <td>{num(c.total)}</td><td>{percent(c.total, a.totals.total)}</td><td>{offRate(c)}</td><td>{num(c.night)}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+{#snippet team(a: Activity, repo: ReturnType<typeof source>)}
+  {@const pages = Math.ceil(a.contributors / a.authors.length)}
+  <div class="stat-chart-head">
+    <h3>{tr("fatigue")}</h3>
+    <small>{num(a.contributors)} {tr("contributors")}</small>
+    {#if pages > 1}
+      <button type="button" disabled={!repo.page} onclick={() => repo.showPage(repo.page - 1)}>{tr("previousPage")}</button>
+      {repo.page + 1} / {pages}
+      <button type="button" disabled={repo.page + 1 >= pages} onclick={() => repo.showPage(repo.page + 1)}>{tr("nextPage")}</button>
+    {/if}
   </div>
+  {#if repo.pageError}<p class="dialog-error" role="alert">{repo.pageError}</p>
+  {:else if repo.people}
+    <div class="stat-table stat-people">
+      <table>
+        <thead><tr><th>{tr("name")}</th><th>{tr("commits")}</th><th>{tr("share")}</th><th>{tr("off")}</th><th>{tr("night")}</th><th>{tr("fatigue")}</th></tr></thead>
+        <tbody>
+          {#each repo.people as person}
+            {@const c = person.counts}
+            {@const w = person.workload}
+            {@const level = w.fatigue === null ? "" : grade(w.fatigue)}
+            <tr>
+              <td>
+                <button type="button" title={person.name + " · " + person.email} onclick={() => filterAuthor(person.email || person.name)}>{person.name || person.email}</button>
+                <small>{offset(person.minZone)}{person.maxZone !== person.minZone ? " … " + offset(person.maxZone) : ""}</small>
+              </td>
+              <td>{num(c.total)}</td><td>{percent(c.total, a.totals.total)}</td><td>{offRate(c)}</td><td>{num(c.night)}</td>
+              <td>
+                {#if w.fatigue !== null}
+                  <div class="stat-fatigue" data-grade={level}>
+                    <b>{tr("risk" + level)} · {w.fatigue}</b>
+                    <div class="stat-track"><i style:width={w.fatigue + "%"}></i></div>
+                  </div>
+                {:else}<small>{tr(person.bot ? "bot" : "few")}</small>{/if}
+                {#if !person.bot}<small>{tr("personDays", { a: num(w.days), n: num(w.nightDays), r: num(w.restDays) })}</small>{/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else}<p role="status">{tr("loading")}</p>{/if}
   <p>{tr("top")}</p>
+  <p>{tr("weights")}</p>
 {/snippet}
 
 {#snippet fileView(f: FileStats)}
@@ -270,7 +353,7 @@
 <div class="stat-panel" class:comparing={!!compare}>
   <div class="stat-title">
     <h2>{shell.tr("chrome.stats")}</h2>
-    <span>{tr("scope")}</span>
+    <span>{tr("scope")} · {options.clock ? offset(Number(options.clock)) : tr("authorClock")}</span>
   </div>
   <div class="stat-controls">
     <select aria-label={tr("period")} bind:value={options.period}>
@@ -294,7 +377,7 @@
       {/if}
       {#if filters}
         <input type="search" aria-label={tr("author")} placeholder={tr("author")} bind:value={options.author} maxlength="256" />
-        <select aria-label={tr("allZones")} bind:value={options.zone}>
+        <select title={tr("allZones")} aria-label={tr("allZones")} bind:value={options.zone}>
           <option value="">{tr("allZones")}</option>
           {#each zones as zone}<option value={zone}>{offset(Number(zone))}</option>{/each}
         </select>
@@ -313,6 +396,13 @@
             {#each slots.slice(1) as value}<option {value}>{time(value)}</option>{/each}
           </select>
         {/if}
+        <label class="stat-clock">{tr("clock")}
+          <select aria-label={tr("clock")} bind:value={options.clock}>
+            <option value="">{tr("authorClock")}</option>
+            {#each clocks as zone}<option value={String(zone)}>{offset(zone)}</option>{/each}
+          </select>
+        </label>
+        <small>{tr("zoneNote")}</small>
       {/if}
       <button class="text-button" type="button" onclick={() => { options = defaults(); threshold = defaultThreshold; }}>{tr("reset")}</button>
     </div>
@@ -336,8 +426,11 @@
           <span>{tr("days")} <b>{delta(a.days - b.days)}</b></span>
           <span>{tr("off")} <b>{delta(100 * (off(a.totals)/a.totals.total - off(b.totals)/b.totals.total))} {tr("points")}</b></span>
           <span>{tr("index")} <b>{delta(a.totals.index - b.totals.index)}</b></span>
+          {#if a.workload.fatigue !== null && b.workload.fatigue !== null}
+            <span>{tr("jobScore")} <b>{delta(b.workload.fatigue - a.workload.fatigue)}</b></span>
+          {/if}
         </div>
-        {#if a.china !== b.china || a.hours[0] !== b.hours[0] || a.hours[1] !== b.hours[1]}
+        {#if calendar(a) !== calendar(b) || a.hours[0] !== b.hours[0] || a.hours[1] !== b.hours[1]}
           <p class="stat-warning">{tr("mismatch")}</p>
         {/if}
       {/if}
@@ -361,12 +454,12 @@
               {:else}
                 <div class="stat-meta">
                   <span title={a.head}>{a.head.slice(0, 8)}</span>
-                  <span>{a.hours.map(time).join("–")} · {tr(a.china ? "china" : "weekends")}</span>
+                  <span>{a.hours.map(time).join("–")} · {tr(calendar(a))}</span>
                   {#if !options.manual}<span class:stat-warning={a.confidence < 60}>{tr("sample", { n: num(a.samples), p: num(a.confidence) })}</span>{/if}
                 </div>
                 {#if tab === "overview"}{@render overview(a, series.find(s => s.id === (i === 0 ? "A" : "B"))!)}
                 {:else if tab === "rhythm"}{@render rhythm(a)}
-                {:else if tab === "team"}{@render team(a)}
+                {:else if tab === "team"}{@render team(a, source)}
                 {:else if tab === "files"}
                   {#if source.fileError}<p class="dialog-error" role="alert">{source.fileError}</p>
                   {:else if source.files}{@render fileView(source.files)}
