@@ -46,7 +46,7 @@ for (const theme of ["apple", "light", "dark"] as const) {
     const count = primary.locator(".stat-metric strong").first();
     await expect(count).toHaveText("1,585");
     await expect(primary.locator(".stat-grade")).toHaveText(/^[SABCD]$/);
-    await expect(primary.locator(".stat-reasons .stat-track")).toHaveCount(3);
+    await expect(primary.locator(".stat-reasons .stat-track")).toHaveCount(5);
     await expect(dialog.locator(".stat-foot")).toContainText(/仅供参考|For reference only/);
     await expect(primary.locator(".stat-heat i")).toHaveCount(168);
     await expect(primary.locator(".stat-chart > div")).toHaveCount(24);
@@ -54,6 +54,16 @@ for (const theme of ["apple", "light", "dark"] as const) {
     await dialog.screenshot({ path: `.lab/statistics-${theme}.png` });
     const period = dialog.locator(".stat-controls select").first();
     await expect(period).toHaveValue("all");
+    const recent = primary.locator(".stat-recent");
+    const recentGrade = await recent.getAttribute("data-grade");
+    const recentScore = await recent.locator("strong").textContent();
+    await recent.click();
+    await expect(period).toHaveValue("90");
+    await expect(primary.locator(".stat-rating")).toHaveAttribute("data-grade", recentGrade!);
+    await expect(primary.locator(".stat-advice strong")).toHaveText(recentScore!.split(" · ")[1]);
+    await expect(recent).toHaveCount(0);
+    await period.selectOption("all");
+    await expect(count).toHaveText("1,585");
     await choose("statistics-compare");
     await expect(columns).toHaveCount(2);
     await expect(dialog.locator(".stat-delta")).toBeVisible();

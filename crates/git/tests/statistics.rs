@@ -383,7 +383,7 @@ fn person_days_are_deduplicated_scored_without_bots_and_paged() {
         (a.workload.days, a.workload.total, a.workload.night_days),
         (156, 621, 5)
     );
-    assert_eq!(a.workload.fatigue, Some(3));
+    assert_eq!(a.workload.fatigue, Some(8));
     let query = Query {
         author_page: Some(1),
         expected_head: Some(a.head.clone()),
@@ -420,4 +420,93 @@ fn person_days_are_deduplicated_scored_without_bots_and_paged() {
         panic!()
     };
     assert_eq!(filtered.len(), 2);
+}
+
+#[test]
+fn repeated_late_finishes_survive_daytime_volume_and_match_the_90_day_filter() {
+    use std::io::Write;
+    let repo = repo();
+    import_history(&repo, |input| {
+        // Busy daytime history. In the recent window, one week of late finishes
+        // with only two evening pushes among twenty commits per day.
+        for (year, month, start) in [(2024, 6, 3), (2025, 3, 3)] {
+            for day in start..start + 5 {
+                for n in 0..20 {
+                    let hour = if year == 2024 {
+                        9
+                    } else if n >= 18 {
+                        22
+                    } else {
+                        10
+                    };
+                    let stamp = chrono::NaiveDate::from_ymd_opt(year, month, day)
+                        .unwrap()
+                        .and_hms_opt(hour, n, 0)
+                        .unwrap()
+                        .and_utc()
+                        .timestamp();
+                    writeln!(input, "commit refs/heads/main\ncommitter Dev <dev@example.com> {stamp} +0000\ndata 4\ntest\n").unwrap();
+                }
+            }
+        }
+    });
+    let all = activity(
+        &repo,
+        Query {
+            as_of: Some("2025-03-31".into()),
+            ..Default::default()
+        },
+    );
+    let recent = all.recent.unwrap();
+    assert_eq!(all.hours, [540, 1080]);
+    assert_eq!(recent.hours, [600, 1140]);
+    assert_eq!(
+        (
+            recent.overtime.workdays,
+            recent.overtime.late,
+            recent.overtime.very_late
+        ),
+        (5, 5, 5)
+    );
+    assert_eq!(
+        (
+            recent.workload.total,
+            recent.workload.off,
+            recent.workload.night_days
+        ),
+        (100, 10, 0)
+    );
+    assert_eq!(recent.workload.fatigue, Some(47));
+    let scoped = activity(
+        &repo,
+        Query {
+            since: Some("2025-01-01".into()),
+            until: Some("2025-03-31".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(scoped.workload.fatigue, recent.workload.fatigue);
+    assert_eq!(scoped.authors[0].workload.fatigue, scoped.workload.fatigue);
+    let shifted = activity(
+        &repo,
+        Query {
+            as_of: Some("2025-03-31".into()),
+            hours: Some([540, 1200]),
+            ..Default::default()
+        },
+    );
+    let shifted = shifted.recent.unwrap();
+    assert_eq!(
+        (shifted.workload.late_days, shifted.workload.very_late_days),
+        (5, 0)
+    );
+    assert!(shifted.workload.fatigue < recent.workload.fatigue);
+    let stale = activity(
+        &repo,
+        Query {
+            as_of: Some("2026-03-31".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(stale.recent.unwrap().workload.fatigue, None);
 }

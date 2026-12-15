@@ -21,6 +21,8 @@ pub struct Query {
     pub expected_head: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
+    /// End of the optional 90-day comparison, in the same clock as date filters.
+    pub as_of: Option<String>,
     pub hours: Option<[u16; 2]>,
     pub zone: Option<i16>,  // Filter on the original author offset.
     pub clock: Option<i16>, // Optional common offset used for date and time analysis.
@@ -60,6 +62,8 @@ pub struct Activity {
     pub months: Vec<(String, Month)>,
     pub authors: Vec<Person>,
     pub workload: Workload,
+    pub overtime: Overtime,
+    pub recent: Option<Recent>,
     pub mixed_calendar: bool,
     pub china: bool,
     pub hours: [u16; 2],
@@ -120,19 +124,67 @@ pub struct Workload {
     pub total: u32,
     pub off: u32,
     pub days: u32,
+    pub late_days: u32,
+    pub very_late_days: u32,
     pub night_days: u32,
     pub rest_days: u32,
     pub fatigue: Option<u32>,
 }
 
+#[derive(Default)]
+struct PersonDay {
+    last_work: u16,
+    night: bool,
+    rest: bool,
+}
+
 impl Workload {
+    fn record_day(&mut self, day: &PersonDay, end: u16) {
+        self.days += 1;
+        self.late_days += u32::from(day.last_work >= end + 60);
+        self.very_late_days += u32::from(day.last_work >= end + 150);
+        self.night_days += u32::from(day.night);
+        self.rest_days += u32::from(day.rest);
+    }
+
     fn finish(&mut self, dates: usize) {
         if self.total >= 20 && dates >= 5 {
-            let risk = 50.0 * self.off as f64 / self.total as f64
-                + (30.0 * self.night_days as f64 + 20.0 * self.rest_days as f64) / self.days as f64;
+            // Frequency matters even if a late push is surrounded by many daytime
+            // commits. Nested bands intentionally add weight to later finishes.
+            let band = |days: u32, cap: f64| (days as f64 / self.days as f64 / cap).min(1.0);
+            let risk = 15.0 * self.off as f64 / self.total as f64
+                + 30.0 * band(self.late_days, 0.50)
+                + 15.0 * band(self.very_late_days, 0.25)
+                + 20.0 * band(self.night_days, 0.20)
+                + 20.0 * band(self.rest_days, 0.20);
             self.fatigue = Some(risk.round() as u32);
         }
     }
+}
+
+// Count calendar dates separately for display. They must not inflate a large
+// team's risk just because one contributor committed late on a given day.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overtime {
+    pub workdays: usize,
+    pub late: usize,
+    pub very_late: usize,
+}
+
+impl Overtime {
+    fn record(&mut self, day: &Day, end: u16) {
+        self.workdays += usize::from(day.first < 1440);
+        self.late += usize::from(day.last >= end + 60);
+        self.very_late += usize::from(day.last >= end + 150);
+    }
+}
+
+#[derive(Default, Serialize)]
+pub struct Recent {
+    pub hours: [u16; 2],
+    pub workload: Workload,
+    pub overtime: Overtime,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -386,6 +438,10 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
     {
         return Err(Error::Git("Invalid statistics range".into()));
     }
+    let recent = query.as_of.as_deref().map(date).transpose()?.map(|last| {
+        last.checked_sub_days(chrono::Days::new(89))
+            .unwrap_or(NaiveDate::MIN)..=last
+    });
     let repo = open_repo(path)?;
     let head = repo
         .head()?
@@ -470,7 +526,7 @@ pub fn report(path: &Path, query: &Query) -> Result<Report, Error> {
         *cache = Some((filter, result.clone()));
         return Ok(Report::Files(result));
     }
-    let mut result = analyze(&commits, &history, query.hours);
+    let mut result = analyze(&commits, &history, query.hours, recent);
     if result.authors.len() > PAGE_SIZE {
         let rows = std::mem::take(&mut result.authors);
         result.authors = author_page(&rows, query.author_page.unwrap_or(0));
@@ -575,7 +631,22 @@ fn median(values: &mut [u16]) -> Option<u16> {
     Some((values[mid] + values[(values.len() - 1) / 2]).div_ceil(2))
 }
 
-fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) -> Activity {
+fn shift_start(firsts: &[u16], p: usize, fallback: u16) -> u16 {
+    firsts
+        .get(firsts.len().saturating_sub(1) * p / 100)
+        .copied()
+        .unwrap_or(fallback)
+        / 30
+        * 30
+}
+
+fn analyze(
+    commits: &[Sample<'_>],
+    history: &History,
+    manual: Option<[u16; 2]>,
+    window: Option<std::ops::RangeInclusive<NaiveDate>>,
+) -> Activity {
+    let recent_date = |date: &NaiveDate| window.as_ref().is_some_and(|range| range.contains(date));
     let mut days = BTreeMap::new();
     let mut half_hours = vec![0; 48];
     let mut heat = [[0; 24]; 7];
@@ -625,6 +696,7 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         .collect();
 
     let mut firsts = Vec::new();
+    let mut recent_firsts = Vec::new();
     let mut lasts = Vec::new();
     let mut spans = Vec::new();
     let (mut rest_days, mut sustained_days, mut night_days) = (0, 0, 0);
@@ -645,6 +717,9 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         if day.first < 1440 {
             if (300..=720).contains(&day.first) {
                 firsts.push(day.first);
+                if recent_date(&date) {
+                    recent_firsts.push(day.first);
+                }
             }
             lasts.push(day.last);
             if day.first != day.last {
@@ -654,9 +729,17 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
     }
     let samples = firsts.len();
     firsts.sort_unstable();
-    let quantile = |p| firsts.get(samples.saturating_sub(1) * p / 100).copied();
-    let start = quantile(10).unwrap_or(540) / 30 * 30;
-    let upper = quantile(20).unwrap_or(570) / 30 * 30;
+    let start = shift_start(&firsts, 10, 540);
+    let upper = shift_start(&firsts, 20, 570);
+    // Re-estimate the recent shift exactly as for an explicit 90-day query.
+    recent_firsts.sort_unstable();
+    let recent_start = shift_start(&recent_firsts, 10, 540);
+    let mut recent = Recent {
+        hours: manual.unwrap_or([recent_start, recent_start + 540]),
+        ..Default::default()
+    };
+    let mut recent_dates = 0;
+    let mut overtime = Overtime::default();
     let hours = manual.unwrap_or([start, start + 540]);
     let mut after_shift = [0; 7];
     let mut night_slots = [0; 4];
@@ -670,9 +753,14 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         }
     }
     let mut authors = HashMap::<usize, Person>::new();
-    let mut active = HashMap::<(usize, NaiveDate), (bool, bool)>::new();
+    let mut active = HashMap::<(usize, NaiveDate), PersonDay>::new();
     let mut months = BTreeMap::<(i32, u32), Month>::new();
     for (date, day) in &days {
+        overtime.record(day, hours[1]);
+        if recent_date(date) {
+            recent_dates += usize::from(day.human);
+            recent.overtime.record(day, recent.hours[1]);
+        }
         let month = months.entry((date.year(), date.month())).or_default();
         month.days += 1;
         month.rest_days += u32::from(day.rest_hours != 0);
@@ -711,8 +799,16 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         person.counts.record(c.minute, rest, hours);
         if !person.bot {
             let flags = active.entry((author, c.date)).or_default();
-            flags.0 |= !(360..1380).contains(&c.minute);
-            flags.1 |= rest;
+            flags.night |= !(360..1380).contains(&c.minute);
+            flags.rest |= rest;
+            if !rest {
+                flags.last_work = flags.last_work.max(c.minute);
+            }
+            if recent_date(&c.date) {
+                recent.workload.total += 1;
+                recent.workload.off +=
+                    u32::from(rest || !(recent.hours[0]..recent.hours[1]).contains(&c.minute));
+            }
         }
         for (i, alt) in scenarios.iter_mut().enumerate() {
             let shift = 540 + i as u16 * 30;
@@ -725,13 +821,19 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         s.index
     });
     alternative.sort_unstable();
-    for ((author, _), (night, rest)) in active {
-        let w = &mut authors.get_mut(&author).unwrap().workload;
-        w.days += 1;
-        w.night_days += u32::from(night);
-        w.rest_days += u32::from(rest);
-    }
     let mut workload = Workload::default();
+    for ((author, date), day) in active {
+        authors
+            .get_mut(&author)
+            .unwrap()
+            .workload
+            .record_day(&day, hours[1]);
+        workload.record_day(&day, hours[1]);
+        if recent_date(&date) {
+            recent.workload.record_day(&day, recent.hours[1]);
+        }
+    }
+    recent.workload.finish(recent_dates);
     let mut authors: Vec<_> = authors.into_iter().collect();
     authors.sort_unstable_by(|(a, x), (b, y)| y.counts.total.cmp(&x.counts.total).then(a.cmp(b)));
     let authors: Vec<_> = authors
@@ -746,9 +848,6 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
                 w.finish(w.days as usize);
                 workload.total += w.total;
                 workload.off += w.off;
-                workload.days += w.days;
-                workload.rest_days += w.rest_days;
-                workload.night_days += w.night_days;
             }
             person
         })
@@ -773,6 +872,8 @@ fn analyze(commits: &[Sample<'_>], history: &History, manual: Option<[u16; 2]>) 
         streak,
         contributors: authors.len(),
         workload,
+        overtime,
+        recent: window.map(|_| recent),
         mixed_calendar: china && weekends,
         totals,
         half_hours,

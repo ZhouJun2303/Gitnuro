@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "../perf";
   import { getShell } from "./context";
-  import { bucket, dateAgo, defaultThreshold, grade, histogram, monthLabel, monthSeries, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type MonthSeries, type Person, type Ranked } from "./statistics";
+  import { bucket, dateAgo, defaultThreshold, grade, histogram, monthLabel, monthSeries, off, offRate, offset, pattern, percent, time, type Activity, type FileStats, type MonthSeries, type Person, type Schedule, type Ranked } from "./statistics";
   import StatisticsTimeline from "./StatisticsTimeline.svelte";
   import "./StatisticsPanel.css";
 
@@ -32,6 +32,7 @@
   const query = $derived({
     since: custom ? options.from : options.period === "all" ? null : dateAgo(Number(options.period) - 1, options.clock),
     until: custom ? options.to : options.period === "all" ? null : dateAgo(0, options.clock),
+    asOf: options.period === "all" ? dateAgo(0, options.clock) : null,
     clock: options.clock ? Number(options.clock) : null,
     hours: options.manual ? [options.start, options.end] : null,
     china: options.calendar === "auto" ? null : options.calendar === "china",
@@ -157,6 +158,16 @@
   </section>
 {/snippet}
 
+{#snippet overtimeRow(s: Schedule)}
+  {@const end = s.hours[1]}
+  {@const o = s.overtime}
+  {#if o.workdays && end + 60 < 1440}
+    <span>{tr("activeWorkdays", { n: num(o.workdays) })}</span>
+    <span>{tr("lateOn", { time: time(end + 60), n: num(o.late) })}</span>
+    {#if end + 150 < 1440}<span>{tr("lateOn", { time: time(end + 150), n: num(o.veryLate) })}</span>{/if}
+  {:else}<span>{tr("nightDays")} {num(s.workload.nightDays)}</span>{/if}
+{/snippet}
+
 {#snippet rating(a: Activity)}
   {@const w = a.workload}
   {@const level = w.fatigue === null ? "" : grade(w.fatigue)}
@@ -164,13 +175,16 @@
     <div class="stat-verdict">
       <div class="stat-grade" style:--score={(w.fatigue === null ? 0 : 100 - w.fatigue) + "%"}>{level || "—"}</div>
       <div class="stat-advice">
-        <div><b>{tr("jobScore")}</b> <strong>{w.fatigue === null ? "—" : 100 - w.fatigue + " / 100"}</strong></div>
+        <div><b>{tr("jobScore")}{a.recent ? " · " + tr("all") : ""}</b> <strong>{w.fatigue === null ? "—" : 100 - w.fatigue + " / 100"}</strong></div>
         <h3>{tr(level ? "result" + level : "limited")}</h3>
         <span>{tr(level ? "tip" + level : "minSample")}</span>
       </div>
     </div>
     {#if w.fatigue !== null}
-      {@const reasons = [["off", w.off, w.total], ["nightsRatio", w.nightDays, w.days], ["restRatio", w.restDays, w.days]] as const}
+      {@const reasons = [
+        ["lateRatio", w.lateDays, w.days], ["veryLateRatio", w.veryLateDays, w.days],
+        ["nightsRatio", w.nightDays, w.days], ["restRatio", w.restDays, w.days], ["off", w.off, w.total],
+      ] as const}
       <div class="stat-reasons">
         {#each reasons as [label, n, total]}
           {@const share = percent(n, total)}
@@ -181,6 +195,21 @@
         {/each}
       </div>
     {/if}
+    <div class="stat-overtime">
+      {#if w.total}<div><b>{tr("eveningActivity")}</b>{@render overtimeRow(a)}</div>{/if}
+      {#if a.recent}
+        {@const recent = a.recent}
+        {@const risk = recent.workload.fatigue}
+        <button type="button" class="stat-recent" data-grade={risk === null ? "" : grade(risk)} onclick={() => options.period = "90"}>
+          <b>{tr("daysAgo", { n: "90" })}</b>
+          {#if risk !== null}
+            <strong>{grade(risk)} · {100 - risk} / 100</strong>
+            {@render overtimeRow(recent)}
+          {:else}<span>{tr("few")}</span>{/if}
+          <span class="stat-drill">{tr("viewPeriod")} →</span>
+        </button>
+      {/if}
+    </div>
     <details><summary>{tr("scoreHelp")}</summary><p>{tr("weights")}</p><p>{tr("grades")}</p></details>
   </section>
 {/snippet}
@@ -324,7 +353,7 @@
                     <div class="stat-track"><i style:width={w.fatigue + "%"}></i></div>
                   </div>
                 {:else}<small>{tr(person.bot ? "bot" : "few")}</small>{/if}
-                {#if !person.bot}<small>{tr("personDays", { a: num(w.days), n: num(w.nightDays), r: num(w.restDays) })}</small>{/if}
+                {#if !person.bot}<small>{tr("personDays", { a: num(w.days), l: num(w.lateDays), v: num(w.veryLateDays), n: num(w.nightDays), r: num(w.restDays) })}</small>{/if}
               </td>
             </tr>
           {/each}
