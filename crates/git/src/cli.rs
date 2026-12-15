@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::Error;
 
-static BUNDLED_GIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static BUNDLED_GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcessKind {
@@ -269,7 +269,31 @@ static PROCESS: Mutex<Process> = Mutex::new(Process {
 /// When `mingw64\bin\git.exe` sits beside that directory, later commands start it directly.
 /// The `cmd\git.exe` wrapper would otherwise open a console for the real git.
 pub fn use_bundled_git(dir: &Path) {
-    let _ = BUNDLED_GIT.set(dir.display().to_string());
+    let _ = BUNDLED_GIT.set(dir.to_path_buf());
+}
+
+/// External tools keep the user's Git first. Expose only MinGit's cmd wrapper,
+/// so its Unix utilities cannot shadow native commands in the user's shell.
+pub fn add_git_fallback(command: &mut Command) {
+    if let Some(dir) = BUNDLED_GIT.get() {
+        append_git_dir(command, dir);
+    }
+}
+
+fn append_git_dir(command: &mut Command, dir: &Path) {
+    let configured = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    let path = match configured {
+        Some((_, Some(path))) => path.to_owned(),
+        Some((_, None)) => return,
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let mut paths: Vec<_> = std::env::split_paths(&path).filter(|p| !p.as_os_str().is_empty()).collect();
+    if !paths.iter().any(|p| p == dir) {
+        paths.push(dir.to_path_buf());
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
 }
 
 struct GitLaunch {
@@ -302,7 +326,7 @@ fn git_command() -> Command {
 
 fn resolve_launch() -> GitLaunch {
     if let Some(bundled) = BUNDLED_GIT.get() {
-        if let Some(found) = bundled_launch(Path::new(bundled)) {
+        if let Some(found) = bundled_launch(bundled) {
             return found;
         }
     }
@@ -1912,6 +1936,24 @@ mod launch_tests {
         let real = bin.join("git.exe");
         std::fs::write(&real, b"real").unwrap();
         real
+    }
+
+    #[test]
+    fn child_path_keeps_existing_tools_before_bundled_git() {
+        let git = Path::new("Awe Git/安装/git/cmd");
+        for original in ["custom tools", ""] {
+            let mut child = std::process::Command::new("test");
+            child.env("PATH", original);
+            super::append_git_dir(&mut child, git);
+            super::append_git_dir(&mut child, git);
+            let path = child.get_envs().next().unwrap().1.unwrap();
+            let paths: Vec<_> = std::env::split_paths(path).collect();
+            assert_eq!(paths.last().unwrap(), git);
+            assert_eq!(paths.len(), if original.is_empty() { 1 } else { 2 });
+            if !original.is_empty() {
+                assert_eq!(paths[0], Path::new(original));
+            }
+        }
     }
 
     #[test]

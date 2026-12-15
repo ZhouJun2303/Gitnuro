@@ -2779,12 +2779,12 @@ fn spawn_tool(program: &str, args: &[String], cwd: &Path) -> std::io::Result<std
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
+        crate::cli::add_git_fallback(&mut command);
         return command.spawn();
     }
-    std::process::Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .spawn()
+    let mut command = std::process::Command::new(program);
+    crate::cli::add_git_fallback(&mut command);
+    command.args(args).current_dir(cwd).spawn()
 }
 
 fn batch_argument_safe(value: &str) -> bool {

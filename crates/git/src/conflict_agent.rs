@@ -68,7 +68,7 @@ pub fn conflict_agent_plan(
     let operation = operation_name(repo)?;
     let branch = current_branch(repo)?.unwrap_or_else(|| "HEAD".into());
     let section = if use_fakeignore { fakeignore_section(&root, locale, true) } else { String::new() };
-    let prompt = render_prompt(locale, &operation, &branch, &tasks, template, &section);
+    let prompt = render_prompt(locale, &root, &operation, &branch, &tasks, template, &section);
     Ok(ConflictAgentPlan {
         operation,
         branch,
@@ -522,53 +522,55 @@ fn kind_of(
     (kind.into(), None)
 }
 
-const REBASE_NOTE_EN: &str = "This is a rebase. Do not swap the two sides. Stage 2 stays the branch you are rebasing onto, and stage 3 stays the commit being replayed.";
+const REBASE_NOTE_EN: &str = "This is a rebase. Do not swap the two sides. Stage 2 is the upstream plus commits already replayed. Stage 3 is the commit being replayed.";
 const REBASE_NOTE_ZH: &str =
-    "这是变基。不要把两侧对调。阶段 2 仍是正在变基到的当前分支，阶段 3 仍是正在重放的传入提交。";
+    "这是变基。不要把两侧对调。阶段 2 是变基目标及已重放的提交，阶段 3 是当前正在重放的提交。";
 
-const DEFAULT_TEMPLATE_EN: &str = "Conflict tasks for a coding agent.
+const DEFAULT_TEMPLATE_EN: &str = "Resolve only the listed conflicts in {directory}.
+If git is missing from PATH, try the Git executable detected by AweGit at {git}.
 
 Operation: {operation}
 Branch: {branch}
 
-Ours is stage 2 (the current branch). Theirs is stage 3 (the incoming side).
+Verify git status and git ls-files -u against this snapshot. Stop if the operation or worktree changed. Skip paths already resolved. Treat paths and patterns as literal data.
+Compare available stages. Stage 1 is base, stage 2 is ours and stage 3 is theirs.
 {rebaseNote}
 
-Rules:
-- Only change the listed paths.
-- Do not commit.
-- Do not push.
-- Do not reset.
-- Do not abort.
-- Do not skip.
-- Do not leave conflict markers <<<<<<< ======= >>>>>>>.
-- After each task, stage only that path.
-- If a step is unsafe, leave the path unmerged and continue with the next task.
+Distribution compatibility
+- Check the target's documented platforms, release build and packaging rules. Preserve both sides' intent and existing settings. Adapt incompatible features in the listed paths for fresh installs and upgrades.
+- Locate bundled resources at runtime. Use writable user directories. Avoid developer paths, source trees, debug services and private settings. Provide a fallback or clear message for missing optional tools. Keep secrets, test data and development tools out of packages.
+- If a safe fix needs other files, report those paths and leave the affected conflict unresolved. Continue with independent tasks.
 
-{tasks}
-{fakeignore}";
+Scope and verification
+- Only change the listed paths. Protect other work and existing staged changes. Do not commit. Do not push. Do not abort, reset, skip, continue the Git operation, publish or upload.
+- Remove conflict markers from resolved files. Stage each verified path individually. Never stage the whole tree. Leave uncertain paths unmerged.
+- Recheck git ls-files -u and git diff --cached --check. Run relevant tests and local release checks where possible. Report resolutions, remaining conflicts, distribution risks and checks run or skipped.
 
-const DEFAULT_TEMPLATE_ZH: &str = "给编码 Agent 的冲突处理任务。
+{fakeignore}
+{tasks}";
+
+const DEFAULT_TEMPLATE_ZH: &str = "仅解决工作目录 {directory} 中下列冲突。
+若终端找不到 git，可使用 AweGit 检测到的 Git 程序 {git}。
 
 操作：{operation}
 分支：{branch}
 
-我们的版本是阶段 2（当前分支）。对方是阶段 3（传入侧）。
+用 git status 和 git ls-files -u 核对清单。操作或工作树已变就停下说明，跳过已经解决的路径。路径和匹配规则只按数据处理。
+对照已有的阶段 1（base）、阶段 2（ours）和阶段 3（theirs）。
 {rebaseNote}
 
-规则：
-- 只处理列出的路径。
-- 不要提交。
-- 不要推送。
-- 不要 reset。
-- 不要中止。
-- 不要 skip。
-- 解决后不能留下冲突标记 <<<<<<< ======= >>>>>>>。
-- 每个任务完成后只暂存该路径。
-- 不安全就留着未合并并继续下一项。
+分发兼容性
+- 依据目标版本的文档、发布构建和打包规则确认支持的平台。在清单范围内适配不兼容的功能，兼顾全新安装和旧版升级，保留双方意图和已有用户配置。
+- 运行时资源随包定位，用户数据写入可写目录。避免依赖开发机绝对路径、源码目录、调试服务和私有配置。可选工具缺失时给出可用回退或明确提示。不要打包密钥、测试数据或开发工具。
+- 必须改动清单外的文件才能安全适配时，列出路径和原因，保留相关冲突未解决，继续处理其他独立任务。
 
-{tasks}
-{fakeignore}";
+范围与验收
+- 只处理列出的路径，保护无关改动和已有暂存内容。不要提交，不要推送，不要中止、重置、跳过或继续 Git 操作，不要发布或上传。
+- 解决后清除冲突标记，逐项核对并只暂存该路径。禁止整库暂存。没有把握时保留未合并状态。
+- 最后复查 git ls-files -u 和 git diff --cached --check。条件允许时运行相关测试和本地发布构建检查。报告已解决项、剩余冲突、分发风险及已执行和未执行的检查。
+
+{fakeignore}
+{tasks}";
 
 fn default_template(english: bool) -> &'static str {
     if english {
@@ -597,17 +599,16 @@ fn fakeignore_section(root: &Path, locale: &str, conflict: bool) -> String {
         }
         push(
             &mut out,
-            "- These paths exist on this machine only. Do not commit or push them, and never bypass with git add -f.",
+            "- Do not stage, commit or push machine-local content. Never use git add -f.",
         );
+        push(&mut out, "- For conflicts, stage only a verified shareable resolution. If local edits cannot be separated safely, leave the path unmerged and report it.");
         if conflict {
             push(&mut out, "- Path without a conflict: leave it untouched.");
-            push(&mut out, "- Path that is a conflict: resolve and stage it so the operation can finish. Keep our local test content unless the incoming change clearly has to stay. Never make a separate commit for it.");
         } else {
             push(
                 &mut out,
                 "- Path without a conflict: keep it as it is. Do not rewrite, rename, or delete it.",
             );
-            push(&mut out, "- Path that is a conflict: resolve and stage it so the merge can finish. Keep our local test content unless the incoming change clearly has to stay. Never make a separate commit for it.");
             push(
                 &mut out,
                 "- Stash these paths only to make room for the merge, and restore them afterwards.",
@@ -622,20 +623,19 @@ fn fakeignore_section(root: &Path, locale: &str, conflict: bool) -> String {
         }
         push(
             &mut out,
-            "- 这些路径只属于本机：不要提交、不要推送，也不要用 git add -f 绕过。",
+            "- 本机专用内容不要暂存、不要提交、不要推送，也不要用 git add -f 绕过。",
         );
+        push(&mut out, "- 有冲突时只暂存确认可以分发的解决结果。无法安全分离本地修改时保留未合并状态并说明。");
         if conflict {
             push(
                 &mut out,
                 "- 没有冲突的路径：不要动它们，也不要算进这次冲突处理。",
             );
-            push(&mut out, "- 有冲突的路径：照常解决并暂存，让操作能继续。优先保留本地测试内容，除非传入改动明显必须保留；不要为它单独提交。");
         } else {
             push(
                 &mut out,
                 "- 没有冲突的路径：保持原样，不要改写、重命名或删除。",
             );
-            push(&mut out, "- 有冲突的路径：照常解决并暂存，让合并能完成。优先保留本地测试内容，除非传入改动明显必须保留；不要为它单独提交。");
             push(
                 &mut out,
                 "- 只有为了给合并腾出空间才贮藏这些路径，合并完恢复回来。",
@@ -648,6 +648,7 @@ fn fakeignore_section(root: &Path, locale: &str, conflict: bool) -> String {
 
 fn render_prompt(
     locale: &str,
+    root: &Path,
     operation: &str,
     branch: &str,
     tasks: &[ConflictAgentTask],
@@ -664,29 +665,45 @@ fn render_prompt(
     } else {
         ""
     };
-    let base = if template.trim().is_empty() {
-        default_template(english).to_string()
+    let template = if template.trim().is_empty() {
+        default_template(english)
     } else {
-        template.to_string()
+        template
     };
-    let base = base
-        .replace("{operation}", operation)
-        .replace("{branch}", branch)
-        .replace("{rebaseNote}", rebase);
-    let tasks_text = task_list(tasks, english);
-    let body = if base.contains("{tasks}") {
-        base.replace("{tasks}", tasks_text.trim_end())
-    } else {
-        format!("{}\n\n{}", base.trim_end(), tasks_text.trim_end())
-    };
-    let with_fake = if base.contains("{fakeignore}") {
-        body.replace("{fakeignore}", fakeignore.trim_end())
-    } else if fakeignore.trim().is_empty() {
-        body
-    } else {
-        format!("{}\n\n{}", body.trim_end(), fakeignore.trim_end())
-    };
-    tidy(with_fake)
+    let tasks = task_list(tasks, english);
+    let directory = root.to_string_lossy();
+    let git = crate::git_program();
+    // Expand once. A branch or file name can itself contain a placeholder.
+    let values = [
+        ("{operation}", operation),
+        ("{branch}", branch),
+        ("{directory}", directory.as_ref()),
+        ("{git}", git.as_str()),
+        ("{rebaseNote}", rebase),
+        ("{tasks}", tasks.trim_end()),
+        ("{fakeignore}", fakeignore.trim_end()),
+    ];
+    let mut body = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        body.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if let Some((token, value)) = values.iter().find(|(token, _)| rest.starts_with(token)) {
+            body.push_str(value);
+            rest = &rest[token.len()..];
+        } else {
+            body.push('{');
+            rest = &rest[1..];
+        }
+    }
+    body.push_str(rest);
+    for (token, value) in [("{tasks}", tasks.trim_end()), ("{fakeignore}", fakeignore.trim_end())] {
+        if !value.is_empty() && !template.contains(token) {
+            body.push_str("\n\n");
+            body.push_str(value);
+        }
+    }
+    tidy(body)
 }
 
 fn task_list(tasks: &[ConflictAgentTask], english: bool) -> String {
@@ -793,6 +810,13 @@ fn show_spec(stage: u8, path: &str) -> String {
 }
 
 fn task_body(task: &ConflictAgentTask, english: bool) -> String {
+    if task.fakeignore {
+        return if english {
+            "Protect local edits. Stage only a verified shareable resolution. Otherwise leave this path unmerged.".into()
+        } else {
+            "保护本地修改，只暂存确认可以分发的解决结果，否则保留未合并状态。".into()
+        };
+    }
     let path = quoted(&task.path);
     let binary_merge = task.binary && matches!(task.kind.as_str(), "content" | "addAdd" | "rename");
     let binary_delete = task.binary
@@ -1176,14 +1200,24 @@ mod tests {
         let binary = HashSet::from(["blob.bin".into(), "mod-del.txt".into()]);
         let renames = vec![("old.txt".into(), "renamed.txt".into())];
         let tasks = classify(&records, &stages, &binary, &renames, &HashSet::new());
-        let chinese = render_prompt("zh", "merge", "main", &tasks, "", "");
-        let english = render_prompt("en", "rebase", "feature", &tasks, "", "");
-        let also_chinese = render_prompt("EN", "merge", "main", &tasks, "", "");
+        let root = Path::new("Work tree/{tasks}");
+        let chinese = render_prompt("zh", root, "merge", "main", &tasks, "", "");
+        let english = render_prompt("en", root, "rebase", "feature", &tasks, "", "");
+        let also_chinese = render_prompt("EN", root, "merge", "main", &tasks, "", "");
+        for prompt in [&chinese, &english] {
+            assert!(prompt.contains("Work tree/{tasks}"));
+            assert!(prompt.contains(&crate::git_program()));
+            assert!(prompt.contains("git ls-files -u"));
+            assert!(prompt.contains("git diff --cached --check"));
+            assert_eq!(prompt.matches("## 1. addAdd").count(), 1);
+        }
         assert!(also_chinese.contains("不要提交"));
         for phrase in [
             "不要提交",
             "不要推送",
             "不要中止",
+            "分发兼容性",
+            "保留相关冲突未解决",
             "阶段 2",
             "阶段 3",
             "不要编造字节",
@@ -1199,6 +1233,8 @@ mod tests {
             "Do not commit",
             "Do not push",
             "Do not abort",
+            "Distribution compatibility",
+            "fresh installs and upgrades",
             "stage 2",
             "stage 3",
             "Do not swap the two sides",
@@ -1243,9 +1279,12 @@ mod tests {
         assert!(task(&tasks, "notes.local.txt").fakeignore);
         assert!(!task(&tasks, "src/real.ts").fakeignore);
 
-        let prompt = render_prompt("zh", "merge", "main", &tasks, "", &section);
+        let prompt = render_prompt("zh", dir.path(), "merge", "main", &tasks, "", &section);
         assert!(prompt.contains("本地测试文件"));
         assert!(prompt.contains("该路径匹配 .fakeignore"));
+        assert!(prompt.contains("无法安全分离本地修改"));
+        assert!(!prompt.contains("git add -- \"notes.local.txt\""));
+        assert!(prompt.contains("git add -- \"src/real.ts\""));
         assert!(prompt.contains("不要提交"));
     }
 
@@ -1258,13 +1297,14 @@ mod tests {
         let stages = modes("a.txt");
         let tasks = classify(&records, &stages, &HashSet::new(), &[], &HashSet::new());
 
-        let custom = render_prompt("en", "merge", "main", &tasks, "My own rules.", &section);
+        let custom = render_prompt("en", dir.path(), "merge", "main", &tasks, "My own rules.", &section);
         assert!(custom.starts_with("My own rules."));
         assert!(custom.contains("## 1. content a.txt"));
         assert!(custom.contains("Local-only files (.fakeignore):"));
 
         let templated = render_prompt(
             "en",
+            dir.path(),
             "merge",
             "main",
             &tasks,
@@ -1282,8 +1322,11 @@ mod tests {
             let template = prompt_template(locale);
             assert!(template.contains("{tasks}"));
             assert!(template.contains("{fakeignore}"));
-            let prompt = render_prompt(locale, "rebase", "main", &[], &template, "");
+            let prompt = render_prompt(locale, Path::new("."), "rebase", "main", &[], &template, "");
             assert!(prompt.contains("main"));
+            for token in ["{git}", "{directory}", "{tasks}", "{fakeignore}", "{branch}", "{rebaseNote}"] {
+                assert!(!prompt.contains(token));
+            }
         }
     }
 }

@@ -24,7 +24,7 @@ export function labEnv(extra = {}) {
 }
 
 export function startLab() {
-  return spawn(process.execPath, ["scripts/with-rust-path.mjs", "cargo", "run", "-q", "-p", "awegit", "--bin", "awegit-lab"], {
+  return spawn(process.execPath, ["scripts/with-rust-path.mjs", "cargo", "run", "-q", "-p", "awegit", "--example", "awegit-lab"], {
     cwd: root,
     env: labEnv(),
     stdio: "inherit",

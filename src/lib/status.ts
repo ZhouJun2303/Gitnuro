@@ -594,6 +594,7 @@ export type FilePreview = {
 };
 
 export type AppInfo = {
+  gitBash?: string | null;
   version: string;
   appCode: number;
   build: string;

@@ -75,7 +75,6 @@ import { watchOperationTasks } from "./task-monitor";
 import { cancelReads, HISTORY_READS, invalidateReads, isReadSuperseded } from "../read-scheduler";
 import { subscribeUpdate } from "../update-loop";
 import { mergeFields, mergeResponse } from "../reconcile";
-import { sceneById } from "../lab/scenes";
 
 const initialErrors = readErrorLog();
 
@@ -474,7 +473,7 @@ export class ShellState {
 
 
   /** Browser scene page. The desktop app keeps using Tauri. */
-  labPage = typeof window !== "undefined" && !this.desktopApp && new URLSearchParams(window.location.search).has("scene");
+  labPage = import.meta.env.DEV && typeof window !== "undefined" && !this.desktopApp && new URLSearchParams(window.location.search).has("scene");
 
 
   section = $state<"changes" | "history">("changes");
@@ -784,7 +783,7 @@ export class ShellState {
 
 
   settings = $state<Settings>(
-    this.desktopApp
+    !import.meta.env.DEV || this.desktopApp
       ? { ...this.defaultSettings }
       : {
           ...this.defaultSettings,
@@ -3617,9 +3616,11 @@ export class ShellState {
 
 
   async bootLab() {
+    if (!import.meta.env.DEV) return;
     const params = new URLSearchParams(window.location.search);
     const id = params.get("scene") ?? "";
     try {
+      const { sceneById } = await import("../lab/scenes");
       const { applyLabScene } = await import("../lab/apply");
       const item = sceneById(id);
       if (!item) throw new Error(`未知场景 ${id}`);
@@ -8215,7 +8216,7 @@ export class ShellState {
 
 
 
-  sampleRecent = [
+  sampleRecent = !import.meta.env.DEV ? [] : [
     "D:\\work\\MyTest",
     "D:\\work\\VPNCloudRelay",
     "D:\\personal\\TinyCar",
@@ -8224,7 +8225,7 @@ export class ShellState {
   ];
 
 
-  sampleCatalog = [
+  sampleCatalog = !import.meta.env.DEV ? [] : [
     ...this.sampleRecent,
     "D:\\work\\ExcelMergeDiffTools_B\\left",
     "D:\\work\\ExcelMergeDiffTools_B\\right",

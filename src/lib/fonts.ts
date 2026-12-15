@@ -31,7 +31,7 @@ const selectedFonts = new Map<"ui" | "code", string>();
 let customRegistry: Promise<FontCacheInfo> | null = null;
 
 function decodeFont(font: FontOption, source: string): Promise<FontFace> {
-  if (source === `awegit-font:${font.id}`) source = isTauri() ? convertFileSrc(font.id, "awegit-font") : `/__lab/font/${font.id}`;
+  if (source === `awegit-font:${font.id}`) source = import.meta.env.DEV && !isTauri() ? `/__lab/font/${font.id}` : convertFileSrc(font.id, "awegit-font");
   return new FontFace(`AweGit ${font.id}`, `url("${source}")`, { weight: font.variable ? "100 900" : "400", display: "swap" }).load().then((face) => {
     document.fonts.add(face);
     return face;

@@ -1234,10 +1234,10 @@
           </div>
         {:else if shell.dialog === "lfs"}
           <h2>{shell.tr("chrome.lfsFiles")}</h2>
-          <pre class="diff-body">{shell.facts?.lfs || shell.tr("chrome.noChanges")}</pre>
+          <pre class="diff-body">{shell.gitRuntime?.lfs === false ? shell.tr("chrome.gitNoLfs") : shell.facts?.lfs || shell.tr("chrome.noChanges")}</pre>
           <div class="composer-row actions">
-            <button class="text-button" type="button" onclick={() => void shell.mutate({ action: "lfsPull" })}>{shell.tr("chrome.pull")}</button>
-            <button class="text-button" type="button" onclick={() => void shell.mutate({ action: "lfsPush" })}>{shell.tr("chrome.push")}</button>
+            <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => void shell.mutate({ action: "lfsPull" })}>{shell.tr("chrome.pull")}</button>
+            <button class="text-button" type="button" disabled={shell.gitRuntime?.lfs === false} onclick={() => void shell.mutate({ action: "lfsPush" })}>{shell.tr("chrome.push")}</button>
             <span class="grow"></span>
             <button class="text-button" type="button" onclick={() => (shell.dialog = null)}>{shell.tr("chrome.close")}</button>
           </div>

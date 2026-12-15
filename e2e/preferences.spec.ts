@@ -98,6 +98,44 @@ test("preferences backdrop keeps the panel open and explicit controls close it",
 });
 
 for (const theme of ["apple", "light", "dark"] as const) {
+  test(`distribution without optional tools (${theme})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const locale = theme === "dark" ? "en" : "zh";
+    const gitBash = "E:\\开发 工具\\Git\\bin\\bash.exe";
+    let platform = "windows";
+    let installed = false;
+    await page.route("**/__lab/invoke", async (route) => {
+      const { cmd } = route.request().postDataJSON();
+      if (cmd !== "git_runtime" && cmd !== "app_info") return route.fallback();
+      const response = await route.fetch();
+      const data = await response.json();
+      const changes = cmd === "git_runtime" ? { lfs: installed } : { platform, gitBash: installed ? gitBash : null };
+      return route.fulfill({ json: { ...data, value: { ...data.value, ...changes } } });
+    });
+    const prefs = page.locator('[data-dialog="prefs"]');
+    const lfs = page.locator('[data-dialog="lfs"]');
+    await openLabScene(page, "dialog-lfs", '[data-dialog="lfs"]', { theme, locale });
+    await expect(lfs).toContainText("git lfs version");
+    await expect(lfs.locator(".actions button:disabled")).toHaveCount(2);
+    await openLabScene(page, "prefs-advanced", ".copy-settings-path:enabled", { theme, locale });
+    await expect(prefs).toContainText("git lfs version");
+    await expect(prefs.getByRole("button", { name: /LFS/ }).first()).toBeDisabled();
+    await openLabScene(page, "prefs-integration", '[data-dialog="prefs"]', { theme, locale });
+    await expect(prefs.getByRole("button", { name: "Windows Terminal" })).toBeVisible();
+    await expect(prefs.getByRole("button", { name: "Git Bash" })).toHaveCount(0);
+    installed = true;
+    await openLabScene(page, "prefs-integration", '[data-dialog="prefs"]', { theme, locale });
+    await prefs.getByRole("button", { name: "Git Bash" }).click();
+    await expect(prefs.locator(".pref-card").filter({ hasText: "Git Bash" }).locator("input").first()).toHaveValue(gitBash);
+    platform = "macos";
+    await openLabScene(page, "prefs-integration", '[data-dialog="prefs"]', { theme, locale });
+    await expect(prefs.getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
+    await expect(prefs.getByRole("button", { name: "Windows Terminal" })).toHaveCount(0);
+    await openLabScene(page, "dialog-lfs", '[data-dialog="lfs"]', { theme, locale });
+    await expect(lfs.locator(".actions button:disabled")).toHaveCount(0);
+    await expect(lfs).not.toContainText("git lfs version");
+  });
+
   test(`settings file card copies the full path (${theme})`, async ({ page, context }) => {
     const locale = theme === "dark" ? "en" : "zh";
     if (theme === "dark") await page.setViewportSize({ width: 960, height: 640 });

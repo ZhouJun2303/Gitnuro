@@ -1364,8 +1364,8 @@ fn agent_desktop_presets() -> Vec<tools::AgentDesktop> {
 }
 
 #[tauri::command]
-fn editor_tools() -> Vec<tools::EditorTool> {
-    tools::editor_tools()
+async fn editor_tools() -> Result<Vec<tools::EditorTool>, String> {
+    tauri::async_runtime::spawn_blocking(tools::editor_tools).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2090,20 +2090,50 @@ async fn open_terminal(path: Option<String>, cli: Option<tools::TerminalCli>, pr
             if !values.shell_args.trim().is_empty() {
                 command.args(split_command_args(&values.shell_args));
             }
+            awegit_git::add_git_fallback(&mut command);
             command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
             return Ok(());
         }
     }
-    let configured = loaded.map(|settings| settings.terminal).unwrap_or_default();
-    let mut command = std::process::Command::new("cmd");
-    awegit_git::hide_console(&mut command);
-    if configured.trim().is_empty() {
-        command.args(["/C", "start", "cmd"]);
-    } else {
-        command.arg("/C").arg(configured);
-    }
+    // Older settings used a single command line. Ignore a stale copy after
+    // switching a configured shell back to the platform default.
+    let configured = loaded.as_ref().filter(|s| s.shell_path.is_empty())
+        .map(|s| s.terminal.trim()).unwrap_or_default();
+    let mut command = terminal_command(&repo, configured);
+    awegit_git::add_git_fallback(&mut command);
     command.current_dir(&repo).spawn().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+fn terminal_command(_repo: &Path, configured: &str) -> std::process::Command {
+    use std::process::Command;
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("cmd");
+        awegit_git::hide_console(&mut command);
+        if configured.is_empty() {
+            command.args(["/C", "start", "cmd"]);
+        } else {
+            command.arg("/C").arg(configured);
+        }
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some((program, args)) = split_command_args(configured).split_first() {
+            let mut command = Command::new(program);
+            command.args(args);
+            return command;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = Command::new("/usr/bin/open");
+            command.args(["-a", "Terminal"]).arg(_repo);
+            command
+        }
+        #[cfg(not(target_os = "macos"))]
+        Command::new("x-terminal-emulator")
+    }
 }
 
 #[cfg(all(test, debug_assertions, windows))]
@@ -2699,10 +2729,16 @@ struct AppInfo {
     arch: &'static str,
     tauri: &'static str,
     debug: bool,
+    #[cfg(windows)]
+    git_bash: Option<String>,
 }
 
 #[tauri::command]
-fn app_info() -> AppInfo {
+async fn app_info() -> Result<AppInfo, String> {
+    tauri::async_runtime::spawn_blocking(build_info).await.map_err(|error| error.to_string())
+}
+
+fn build_info() -> AppInfo {
     AppInfo {
         version: updates::current_version().to_string(),
         app_code: env!("AWE_APP_CODE").parse().unwrap_or(0),
@@ -2711,6 +2747,8 @@ fn app_info() -> AppInfo {
         arch: std::env::consts::ARCH,
         tauri: tauri::VERSION,
         debug: cfg!(debug_assertions),
+        #[cfg(windows)]
+        git_bash: tools::git_bash_path(),
     }
 }
 
@@ -3068,8 +3106,9 @@ fn generate_ssh_key() -> Result<String, String> {
     let dir = std::path::PathBuf::from(home).join(".ssh");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let key = dir.join("id_ed25519");
-    if key.exists() {
-        return Err("id_ed25519 already exists".into());
+    let public = dir.join("id_ed25519.pub");
+    if key.exists() || public.exists() {
+        return Err("id_ed25519 or id_ed25519.pub already exists / 密钥或公钥文件已存在".into());
     }
     let mut command = std::process::Command::new("ssh-keygen");
     awegit_git::hide_console(&mut command);
@@ -3078,11 +3117,14 @@ fn generate_ssh_key() -> Result<String, String> {
         .arg(&key)
         .args(["-N", "", "-C", "awegit"])
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "ssh-keygen not found. Install OpenSSH Client and restart AweGit. / 未找到 ssh-keygen，请安装 OpenSSH 客户端并重启 AweGit。".to_string(),
+            _ => error.to_string(),
+        })?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    std::fs::read_to_string(dir.join("id_ed25519.pub")).map_err(|error| error.to_string())
+    std::fs::read_to_string(public).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3326,7 +3368,17 @@ fn open_editor(path: Option<String>, file: String, line: u32, tool: Option<Strin
             return Ok(());
         }
     }
-    std::process::Command::new("notepad").arg(&full).spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let mut editor = std::process::Command::new("notepad");
+    #[cfg(target_os = "macos")]
+    let mut editor = {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.arg("-t");
+        command
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut editor = std::process::Command::new("gedit");
+    editor.arg(&full).spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -3644,8 +3696,8 @@ fn diagnostics() -> String {
 }
 
 #[tauri::command]
-fn git_runtime() -> awegit_git::GitRuntime {
-    awegit_git::git_runtime()
+async fn git_runtime() -> Result<awegit_git::GitRuntime, String> {
+    tauri::async_runtime::spawn_blocking(awegit_git::git_runtime).await.map_err(|error| error.to_string())
 }
 
 /// Resolve a real work-tree file before handing it to the OS default application.
@@ -4004,8 +4056,23 @@ pub fn run() {
 #[cfg(test)]
 mod build_stamp_tests {
     #[test]
+    fn default_terminal_uses_platform_launcher() {
+        let repo = std::path::Path::new("Test repo/中文");
+        let command = super::terminal_command(repo, "");
+        #[cfg(windows)]
+        assert_eq!(command.get_program(), "cmd");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(command.get_program(), "/usr/bin/open");
+            assert_eq!(command.get_args().last().unwrap(), repo.as_os_str());
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert_eq!(command.get_program(), "x-terminal-emulator");
+    }
+
+    #[test]
     fn app_info_reports_the_compiled_build() {
-        let info = super::app_info();
+        let info = super::build_info();
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.app_code, env!("AWE_APP_CODE").parse().unwrap_or(0));
         assert_eq!(info.build, super::BUILD_MARKER);

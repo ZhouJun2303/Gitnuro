@@ -47,7 +47,7 @@ pub use conflict_agent::{
     ConflictAgentTask,
 };
 pub use cli::{
-    cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
+    add_git_fallback, cancel_reads, cancel_repo, cancel_running, capture_output, configure, git_program, git_runtime,
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,
     set_https_credentials, set_passphrase, set_progress, set_trace, stop_process_tree, use_bundled_git,
     common_repo_key, check_cancelled, cancel_token, check_path, with_cancellation, without_cancellation, with_operation_repo, GitRuntime, HttpsCredential, Session, Trace,

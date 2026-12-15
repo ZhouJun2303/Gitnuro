@@ -310,7 +310,7 @@ export const zh: Messages = {
     gitSummary: "Git {version} · {program}",
     gitMissing: "没有找到 Git。请安装 2.39 或更新的版本。",
     gitOld: "Git {version} 低于 2.39，部分合并和工作树操作可能失败。",
-    gitNoLfs: "没有 Git LFS。",
+    gitNoLfs: "未检测到 Git LFS。请安装 Git LFS，确保 git lfs version 可用后重启 AweGit。",
     largeFileHint: "这是较大的文本文件，加载差异可能需要一点时间。",
     loadDiff: "加载差异",
     openRepo: "打开仓库",
@@ -895,29 +895,29 @@ export const zh: Messages = {
     aiMergeDirty: "目标目录有未提交的修改。提示词要求先贮藏，不要丢弃。",
     aiMergeTargetLocal: "目标必须是本地分支。",
     aiMergeSituationWorktree: "源工作树目录：{path}。只合并已经提交的历史。源工作树里尚未提交的修改不要带走，也不要删除源工作树。",
-    aiMergeSituationCheckedOut: "目标分支已经在工作目录检出，直接在这里合并。",
-    aiMergeSituationCheckout: "目标分支当前没有工作树检出。确认工作区干净后再 checkout 到它，然后合并。",
+    aiMergeSituationCheckedOut: "目标分支已在此工作树检出。",
+    aiMergeSituationCheckout: "目标分支当前没有工作树检出。确认工作区干净后再切换到目标分支。",
     aiMergeRemoteSource: "源是远程跟踪分支。合并这个引用本身，不要为了合并新建同名本地分支。",
     aiMergePromptBody: `把 {source} 合并到 {target}。
-工作目录：{directory}
+目标工作目录 {directory}
+若终端找不到 git，可使用 AweGit 检测到的 Git 程序 {git}。
 {situation}
 {remoteNote}
-在这个工作目录里完成合并，并遵守这些规则：
-- 如果已经在合并、变基、拣选或还原，停下来说明，不要再开一次操作。
-- 不要执行 git reset --hard，不要推送，不要强制，不要丢弃未提交的工作。只有为了给合并腾出空间才贮藏，结束后再把贮藏恢复回来。
-- 如果目标分支已经在另一个工作树检出，就在那个工作树里操作，不要在别处 checkout 覆盖它。
-- 用 git merge 合并 {source}。能快进就快进。
-- 内容冲突：阅读 base、ours 和 theirs，保留双方意图，不要悄悄丢掉任何一边。
-- 只有空白差异时，跟随周围代码的风格。
-- 修改/删除：改动仍然适用就保留文件；否则接受删除，并说明原因。
-- 双方新增：把两边的新增内容合在一起。
-- 重命名冲突：跟随重命名，再把另一边的改动重放上去，不要留下重复副本。
-- 目录/文件：不要删除仍含有独有工作的目录。
-- 二进制或生成文件：不要编造字节。锁文件重新生成。其他二进制文件停下来说明。
-- 子模块：不要递归进入。只有双方的提交都存在时才更新 gitlink，否则停下来。
-- 没有把握的冲突：留下冲突标记，并解释原因。
-- 解决之后执行 git add，用恰好一行主题完成合并提交：chore: 合并 {source} 到 {target}
-- 最后的 git status 不能还有未合并路径。不要推送。`,
+合并前
+- 用 git status 和 git worktree list 核对工作树、分支和源提交。已有合并、变基、拣选、还原或未解决冲突时停下说明。路径和引用按字面值传参。
+- 仅在目标工作树操作。保护已有暂存、未暂存和未跟踪文件。必要时单独贮藏并记下标识，成功后在原分支恢复原暂存状态。无法安全恢复时保留贮藏并说明。禁止强制切换、reset --hard、清理或推送。
+
+分发兼容性
+- 先根据目标分支的文档、构建和打包配置确认支持的平台及发布方式。审查全部传入改动，包括 Git 自动合并的文件。在本次改动范围内适配不兼容的功能，保留双方意图和已有用户配置。
+- 按全新安装和旧版升级检查。运行时资源随包定位，用户数据写入可写目录。移除对开发机绝对路径、源码目录、调试服务和私有配置的依赖。必需依赖按项目约定提供，可选工具缺失时给出可用回退或明确提示。不要打包密钥、测试数据或开发工具。
+
+执行与验收
+- 已包含源提交就报告，无需提交。可快进且无需适配时用 git merge --ff-only。其余情况用 git merge --no-ff --no-commit，完成适配和检查后再提交。
+- 内容冲突对照 base、ours、theirs。双方新增要整合，重命名后保留另一侧改动，修改与删除按现有引用判断。保留独有文件。锁文件用项目工具生成，不猜测二进制内容或子模块提交。
+- 只按路径暂存本次解决和适配的文件。用 git ls-files -u 和 git diff --cached --check 检查，再运行项目已有的相关测试和本地发布构建，核对产物资源。不要发布或上传。
+- 有未决冲突、分发风险或关键检查失败时停下说明，不要强行标记解决或提交。仅在 MERGE_HEAD 存在且检查通过时提交，主题为 chore: 合并 {source} 到 {target}
+- 最后用 git status 核对结果，简报适配内容、验证结果、未验证项和剩余风险。
+{fakeignore}`,
     fastForward: "快进",
     noFastForward: "非快进",
     squash: "压缩",
@@ -1171,9 +1171,9 @@ export const zh: Messages = {
     prefSecAgentPrompts: "Agent 提示词",
     agentPromptHint: "这两个提示词分别用于 AI 合并和 AI 解决冲突。修改后对新打开的对话框生效；留空或点「恢复默认」使用内置模板。",
     agentPromptMerge: "AI 合并提示词",
-    agentPromptMergePlaceholders: "占位符：{source} {target} {directory} {situation} {remoteNote} {fakeignore}。模板里没有 {fakeignore} 时，.fakeignore 规则会自动追加到末尾。",
+    agentPromptMergePlaceholders: "可用占位符有 {source} {target} {directory} {git} {situation} {remoteNote} {fakeignore}。模板里没有 {fakeignore} 时，.fakeignore 规则会自动追加到末尾。",
     agentPromptConflict: "AI 解决冲突提示词",
-    agentPromptConflictPlaceholders: "占位符：{operation} {branch} {rebaseNote} {tasks} {fakeignore}。{tasks} 是自动生成的冲突清单，缺少时会追加到末尾。",
+    agentPromptConflictPlaceholders: "可用占位符有 {operation} {branch} {directory} {git} {rebaseNote} {tasks} {fakeignore}。{tasks} 是自动生成的冲突清单，缺少时会追加到末尾。",
     agentPromptReset: "恢复默认",
     prefSecGitFetch: "获取与拉取",
     prefSecSync: "同步按钮",

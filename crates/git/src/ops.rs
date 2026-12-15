@@ -3287,6 +3287,7 @@ fn custom(
         .env("AWEGIT_SHA", sha)
         .env("AWEGIT_BRANCH", branch)
         .env("AWEGIT_FILE", file);
+    crate::cli::add_git_fallback(&mut process);
     let output = crate::cli::run_external(repo, &mut process)?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

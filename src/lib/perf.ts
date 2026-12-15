@@ -52,7 +52,7 @@ export function logClient(level: Entry["level"], kind: string, name: string, det
 }
 
 async function call<T>(cmd: string, args?: Args, options?: Options, signal?: AbortSignal): Promise<T> {
-  if (live) return rawInvoke<T>(cmd, args, options);
+  if (!import.meta.env.DEV || live) return rawInvoke<T>(cmd, args, options);
   let response: Response;
   try {
     response = await fetch("/__lab/invoke", {

@@ -29,11 +29,10 @@ function promptLocale(shell: ShellState, state: AiMergeState) {
 
 function promptText(shell: ShellState, state: AiMergeState): string {
   const locale = promptLocale(shell, state);
+  const targetNote = translate(locale, state.checkedOut ? "dialog.aiMergeSituationCheckedOut" : "dialog.aiMergeSituationCheckout");
   const situation = state.kind === "worktree" && state.worktreePath
-    ? translate(locale, "dialog.aiMergeSituationWorktree", { path: state.worktreePath })
-    : state.checkedOut
-      ? translate(locale, "dialog.aiMergeSituationCheckedOut")
-      : translate(locale, "dialog.aiMergeSituationCheckout");
+    ? translate(locale, "dialog.aiMergeSituationWorktree").replace("{path}", () => state.worktreePath) + "\n" + targetNote
+    : targetNote;
   const remoteNote = state.remoteSource ? translate(locale, "dialog.aiMergeRemoteSource") : "";
   const custom = state.promptLanguage === "custom" ? shell.settings.aiMergePrompt.trim() : "";
   const template = custom || translate(locale, "dialog.aiMergePromptBody");
@@ -41,11 +40,12 @@ function promptText(shell: ShellState, state: AiMergeState): string {
     source: state.source,
     target: state.target,
     directory: state.directory,
+    git: shell.gitRuntime?.program || "git",
     situation,
     remoteNote,
     fakeignore: state.fakeRules,
   };
-  let text = template.replace(/\{(source|target|directory|situation|remoteNote|fakeignore)\}/g, (_, key: string) => values[key]);
+  let text = template.replace(/\{(source|target|directory|git|situation|remoteNote|fakeignore)\}/g, (_, key: string) => values[key]);
   const fake = values.fakeignore.trim();
   if (fake && !template.includes("{fakeignore}")) text = `${text.trimEnd()}\n\n${fake}`;
   return text;

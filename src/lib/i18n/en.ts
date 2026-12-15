@@ -309,7 +309,7 @@ export const en: Messages = {
     gitSummary: "Git {version} · {program}",
     gitMissing: "Git was not found. Install Git 2.39 or newer.",
     gitOld: "Git {version} is older than 2.39. Some merge and worktree actions may fail.",
-    gitNoLfs: "Git LFS is not available.",
+    gitNoLfs: "Git LFS is unavailable. Install Git LFS, check that git lfs version works, then restart AweGit.",
     largeFileHint: "This is a large text file. Loading its diff may take a moment.",
     loadDiff: "Load diff",
     openRepo: "Open a repository",
@@ -894,29 +894,29 @@ export const en: Messages = {
     aiMergeDirty: "The target directory has uncommitted changes. The prompt tells the agent to stash and not discard them.",
     aiMergeTargetLocal: "The target must be a local branch.",
     aiMergeSituationWorktree: "Source worktree: {path}. Merge committed history only. Do not take uncommitted edits from that worktree and do not delete it.",
-    aiMergeSituationCheckedOut: "The target branch is already checked out in the working directory. Merge there.",
-    aiMergeSituationCheckout: "The target branch is not checked out in any worktree. Check the worktree is clean, check out the target, then merge.",
+    aiMergeSituationCheckedOut: "The target branch is already checked out here.",
+    aiMergeSituationCheckout: "No worktree has the target checked out. Switch to it only after checking that the worktree is clean.",
     aiMergeRemoteSource: "The source is a remote-tracking branch. Merge that ref. Do not create a local branch just to merge.",
     aiMergePromptBody: `Merge {source} into {target}.
-Working directory: {directory}
+Target worktree at {directory}
+If git is missing from PATH, try the Git executable detected by AweGit at {git}.
 {situation}
 {remoteNote}
-Do the merge in that working directory. Follow these rules:
-- Stop if a merge, rebase, cherry-pick, or revert is already in progress. Report that and do not start another operation.
-- Do not run git reset --hard. Do not push. Do not force. Do not discard uncommitted work. Stash only to make room for the merge, and restore that stash afterwards.
-- If the target is checked out in another worktree, work there. Do not check the target out over that worktree.
-- git merge {source}. Fast-forward when possible.
-- Content conflicts: read base, ours, and theirs. Keep both intents. Do not silently drop either side.
-- Whitespace-only changes: follow the surrounding style.
-- Modify/delete: keep the file when the edit still applies. Otherwise accept the deletion and say so.
-- Add/add: combine both additions.
-- Rename conflicts: follow the rename and replay the other side. Do not leave duplicate copies.
-- Directory/file: do not delete a directory that still has unique work.
-- Binary or generated files: do not invent bytes. Regenerate lockfiles. Stop and report any other binary.
-- Submodules: do not recurse. Update the gitlink only when both sides' commits exist. Otherwise stop.
-- Uncertain conflicts: leave the conflict markers and explain.
-- After resolving, git add the paths and finish the merge commit with exactly one subject line: chore: Merge {source} into {target}
-- The final git status must show no unmerged paths. Do not push.`,
+Before merging
+- Verify the worktree, branches and source commit with git status and git worktree list. Stop and report any ongoing merge, rebase, cherry-pick, revert or unresolved conflict. Pass paths and refs as literal arguments.
+- Work only in the target worktree. Protect staged, unstaged and untracked files. Stash only if necessary, record its ID and restore the original index state on the original branch after success. Keep the stash and report if restoration is unsafe. Never force checkout, reset --hard, clean or push.
+
+Distribution compatibility
+- Identify supported platforms and release requirements from the target branch's docs, build and packaging configuration. Review all incoming changes, including automatic merges. Adapt incompatible features within this scope while preserving both sides' intent and existing user settings.
+- Check fresh installs and upgrades. Locate bundled resources at runtime and write user data to writable directories. Remove dependencies on developer paths, source trees, debug servers and private settings. Supply required dependencies per project conventions. Offer a fallback or a clear message for missing optional tools. Exclude secrets, test data and development tools from packages.
+
+Merge and verify
+- If the source is already integrated, report it without committing. Use git merge --ff-only when possible and no adaptation is needed. Otherwise use git merge --no-ff --no-commit to allow fixes and checks before committing.
+- Content conflicts require comparing base, ours and theirs. Combine additions, preserve edits across renames and check references before accepting deletions. Keep unique files. Use project tools for lockfiles. Never guess binary data or submodule commits.
+- Stage only resolved paths and necessary adaptations individually. Check git ls-files -u and git diff --cached --check, run relevant tests and a local release build, and inspect packaged resources. Do not publish or upload.
+- Stop and explain unresolved conflicts, distribution risks or failed critical checks. Never mark uncertain paths resolved. Commit only with MERGE_HEAD present and checks passing, using the subject chore: Merge {source} into {target}
+- Verify git status and summarize adaptations, check results, untested items and remaining risks.
+{fakeignore}`,
     fastForward: "Fast-forward",
     noFastForward: "No fast-forward",
     squash: "Squash",
@@ -1170,9 +1170,9 @@ Do the merge in that working directory. Follow these rules:
     prefSecAgentPrompts: "Agent prompts",
     agentPromptHint: "These prompts drive AI merge and AI conflict resolution. Changes apply to dialogs opened afterwards; leave a box empty or choose Reset to use the built-in template.",
     agentPromptMerge: "AI merge prompt",
-    agentPromptMergePlaceholders: "Placeholders: {source} {target} {directory} {situation} {remoteNote} {fakeignore}. When the template has no {fakeignore}, the .fakeignore rules are appended.",
+    agentPromptMergePlaceholders: "Use {source} {target} {directory} {git} {situation} {remoteNote} {fakeignore}. When the template has no {fakeignore}, the .fakeignore rules are appended.",
     agentPromptConflict: "Conflict prompt",
-    agentPromptConflictPlaceholders: "Placeholders: {operation} {branch} {rebaseNote} {tasks} {fakeignore}. {tasks} is the generated conflict list; it is appended when missing.",
+    agentPromptConflictPlaceholders: "Use {operation} {branch} {directory} {git} {rebaseNote} {tasks} {fakeignore}. The generated conflict list is appended when {tasks} is missing.",
     agentPromptReset: "Reset to default",
     prefSecGitFetch: "Fetch & pull",
     prefSecSync: "Sync buttons",

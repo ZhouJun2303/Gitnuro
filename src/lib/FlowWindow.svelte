@@ -200,7 +200,8 @@
     };
     window.addEventListener("keydown", onLanguageShortcut);
     const params = new URLSearchParams(window.location.search);
-    scene = params.get("scene") ?? ""; repo = params.get("repo") ?? "";
+    scene = import.meta.env.DEV && !desktop ? params.get("scene") ?? "" : "";
+    repo = params.get("repo") ?? "";
     selectedId = params.get("rev") ?? ""; live = params.get("file") === "live";
     const unlisten: UnlistenFn[] = [];
     const boot = async () => {
@@ -212,7 +213,7 @@
         locale = scene ? params.get("locale") === "en" ? "en" : "zh" : resolveLocale(settings.locale);
         appearance = scene && isAppearance(params.get("theme")) ? params.get("theme")! : settings.theme;
         paint();
-        if (scene.startsWith("operation-flow") && !repo) {
+        if (import.meta.env.DEV && scene.startsWith("operation-flow") && !repo) {
           const { flowFixture } = await import("./lab/flow-fixture");
           fixture = true; const sample = flowFixture(scene); repo = sample.summary.repo; replace(sample); history = [sample.summary];
         } else {
