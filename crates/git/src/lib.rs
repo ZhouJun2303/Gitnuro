@@ -52,7 +52,7 @@ pub use cli::{
     hide_console, ls_remote_head, origin_url, parse_git_version, remote_list, repo_key, set_http_proxy,
     set_https_credentials, set_passphrase, set_progress, set_trace, stop_process_tree, use_bundled_git,
     common_repo_key, check_cancelled, cancel_token, check_path, with_cancellation, without_cancellation, with_operation_repo, GitRuntime, HttpsCredential, Session, Trace,
-    with_transfer_progress,
+    with_transfer_details, with_transfer_progress, TransferProgress,
 };
 pub use fingerprint::{status_fingerprint, StatusFingerprint};
 pub use submodule::{submodule_remote_status, submodule_urls, SubmoduleRemoteRow};

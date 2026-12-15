@@ -53,6 +53,11 @@
     overflow: hidden;
   }
 
+.identity-floor.transferring {
+    width: 500px;
+    font-variant-numeric: tabular-nums;
+  }
+
 .identity-floor.tone-conflict {
     background: color-mix(in srgb, var(--modified) 14%, var(--elevated));
   }

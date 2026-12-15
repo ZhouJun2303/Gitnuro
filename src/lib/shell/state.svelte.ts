@@ -2288,8 +2288,11 @@ export class ShellState {
     return this.currentTask ?? (this.showingClone ? this.repositoryTask(this.cloneJob?.destination) : undefined);
   });
 
+  workTransfer = $derived(this.workTask?.state === "running" ? this.workTask.transfer : null);
+
   workPercent = $derived.by(() => {
     if (this.workDepth <= 0) return null;
+    if (this.workTransfer) return this.workTransfer.percent;
     if (this.workTask?.percent != null) return this.workTask.percent;
     if (this.workTask?.state === "queued") return 0;
     if ((this.currentJob?.depth ?? 0) > 0) return this.currentJob?.percent ?? 0;
@@ -2302,6 +2305,11 @@ export class ShellState {
     if (task.state === "queued") return this.tr("chrome.taskQueued");
     if (task.state === "verifying") return this.tr("chrome.taskVerifying");
     if (task.state === "cancelling") return this.tr("chrome.taskCancelling");
+    const transfer = this.workTransfer;
+    if (transfer) {
+      const detail = transfer.throughput || `${transfer.current}/${transfer.total}`;
+      return `${this.tr(`flow.phase-${transfer.stage}`)} · ${detail}`;
+    }
     return task.phase ? this.tr(`flow.phase-${task.phase}`) : "";
   });
 
@@ -3823,7 +3831,7 @@ export class ShellState {
 
 
   noteProgress(path: string, percent: number) {
-    // Task snapshots already map Git transfer progress into the whole command.
+    // Repository tasks carry their own Git meter, including stage resets.
     if (this.repositoryTask(path)?.percent != null) return;
     const key = this.jobKey(path);
     const background = this.backgroundJobs[key];
@@ -3844,11 +3852,11 @@ export class ShellState {
 
   noteTaskProgress(task: OperationTask) {
     if (task.percent == null || task.state === "queued") return;
+    const percent = task.state === "running" && task.transfer ? task.transfer.percent : task.percent;
     const key = this.jobKey(task.path);
-    const job = this.jobs[key];
-    const background = this.backgroundJobs[key];
-    if (background) this.backgroundJobs[key] = { ...background, percent: task.percent };
-    else if (job) this.jobs[key] = { ...job, percent: task.percent };
+    const jobs = this.backgroundJobs[key] ? this.backgroundJobs : this.jobs;
+    const job = jobs[key];
+    if (job && job.percent !== percent) jobs[key] = { ...job, percent };
   }
 
 

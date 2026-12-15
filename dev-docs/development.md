@@ -244,7 +244,9 @@ pnpm test:ui -- --reuse e2e/performance-refresh.spec.ts e2e/operation-flow.spec.
 
 ## 检出与命令记录
 
-fetch、pull、push、克隆、检出及其他仓库写操作从排队开始显示百分比进度条，后台自动获取和提交后自动推送也使用同一入口。百分比按准备、实际命令、状态核验等阶段等权计算；需要保护本地修改的操作另计保存、整合与恢复，拉取另计获取。Git 提供传输百分比时用于细化当前阶段；没有输出时保留该命令阶段的百分比，不按时间增长。进入核验时把未执行的条件阶段视为跳过，只有任务成功完成才显示 100%，失败、冲突与取消不会伪装为完成。不同仓库分别显示进度，排队任务不会覆盖正在执行的任务，浏览、滚动和输入保持可用。
+fetch、pull、push、克隆、检出及其他仓库写操作从排队开始显示百分比进度条，后台自动获取和提交后自动推送也使用同一入口。Git 报告进度时，工具栏显示当前阶段的名称和实际百分比，优先显示传输量和速度，缺少速度时显示已处理数量和总数。计数、压缩、接收、写入等阶段分别计数，上一阶段达到 100% 后，下一阶段可以从 0% 开始。即使整数百分比没变，传输量或速度变化也会刷新界面。
+
+Git 没有报告进度或已进入核验时，工具栏显示任务总进度。总进度按准备、实际命令、状态核验等阶段等权计算，保护本地修改的操作另计保存、整合与恢复，拉取另计获取。进入核验时把未执行的条件阶段视为跳过。总进度不按时间增长，只有任务成功完成才达到 100%。不同仓库分别显示进度，排队任务不会覆盖正在执行的任务，浏览、滚动和输入保持可用。
 
 回归：`tasks::progress::tests`、`tasks::tests::real_fetch_commands_report_phase_progress_without_transfer_output`、`tasks::tests::a_noop_pull_reports_its_command_phases_and_finishes_after_verification` 和 `e2e/operation-progress.spec.ts`。试验台包含 `fetch-progress`、`pull-progress`、`push-progress`、`fetch-background-progress`、`checkout-progress`、`clone-waiting` 与原 `clone-progress` 场景，覆盖 Apple、经典白色和 VS Code 黑色。
 

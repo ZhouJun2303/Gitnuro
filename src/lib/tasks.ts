@@ -7,6 +7,7 @@ export type OperationTask = {
   revision: number; queuedMs: number; executeMs: number; verifyMs: number;
   kind?: "repository" | "service"; cancelCommand?: string;
   preview?: Record<string, string>; phase?: string; percent?: number;
+  transfer?: { stage: string; percent: number; current: number; total: number; throughput: string } | null;
   sequence?: number; targetCount?: number;
   refreshScope?: "status" | "full";
 };
