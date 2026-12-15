@@ -997,8 +997,14 @@ export function resetCommitView(shell: ShellState) {
     shell.historyDiff = null;
   }
 
+const avatarColors = {
+  apple: ["#5b8def", "#e07a3d", "#3aa76d", "#c45b8a", "#7a6ad8", "#c9a227", "#d16464"],
+  light: ["#111", "#555", "#333", "#222", "#444", "#000", "#4c4c4c"],
+  dark: ["#484848", "#606060", "#555", "#505050", "#585858", "#444", "#5c5c5c"],
+};
+
 export function avatarColor(shell: ShellState, name: string) {
-    const colors = ["#5b8def", "#e07a3d", "#3aa76d", "#c45b8a", "#7a6ad8", "#c9a227", "#d16464"];
+    const colors = avatarColors[shell.appliedTheme];
     let hash = 0;
     for (const ch of name) hash = (hash + ch.charCodeAt(0)) % colors.length;
     return colors[hash] ?? colors[0];

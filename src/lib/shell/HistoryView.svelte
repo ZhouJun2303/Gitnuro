@@ -13,11 +13,20 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { sampleReflog } from "../sample";
   import { gravatarUrl, onVirtualScroll, syncVirtualScroll, windowSlice } from "../view";
-  import { laneColors, rowGraph, type GraphRow } from "../commitGraph";
+  import { laneColors as defaultLaneColors, rowGraph, type GraphRow } from "../commitGraph";
   import { mergeGraphMenu } from "./menus";
   import type { Row, SearchKey } from "./types";
 
   const shell = getShell();
+  // Recolor the visible graph without changing lane assignments.
+  const palettes = {
+    apple: defaultLaneColors,
+    light: ["#000", "#915400", "#a6263a", "#63439a", "#276138", "#08606e", "#953985",
+            "#535353", "#ad1554", "#006855", "#493fa1", "#666300", "#a33823"],
+    dark: ["#d6d6d6", "#deb270", "#ee948e", "#c1a2dd", "#8dca9b", "#82c6d3", "#de9dc9",
+           "#aaa", "#e391aa", "#79c3b4", "#a5aeeb", "#c7c47d", "#e69b82"],
+  };
+  const laneColors = $derived(palettes[shell.appliedTheme]);
   const focusOnMount = (node: HTMLInputElement) => shell.focusOnMount(node);
   const onHistoryScroll = onVirtualScroll((top) => (shell.historyTop = top));
   const historyScrollSync = {

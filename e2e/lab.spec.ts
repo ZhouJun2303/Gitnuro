@@ -1200,7 +1200,7 @@ test("pushed commits are bold, local ones stay regular and readable", async ({ p
 });
 
 test("remote-only commits stay dimmed and regular", async ({ page }) => {
-  await openLabScene(page, "history-remote", ".history .commit-row.remote-only");
+  await openLabScene(page, "history-remote", ".history .commit-row.remote-only", { theme: "apple" });
   const subject = page.locator(".history .commit-row.remote-only .subject").nth(1);
   expect(await subject.evaluate((node) => getComputedStyle(node).fontWeight)).toBe("400");
   expect(await subject.evaluate((node) => getComputedStyle(node).opacity)).toBe("0.55");

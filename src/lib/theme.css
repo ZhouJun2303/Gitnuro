@@ -111,26 +111,31 @@
   --scrollbar-thumb-hover: rgba(24, 24, 27, 0.38);
 }
 
+:root[data-theme="dark"],
+.theme-preview.code {
+  --sidebar: #191919;
+  --canvas: #202020;
+  --chrome: #262626;
+  --accent: #dedede;
+}
+
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --sidebar: #181818;
-  --canvas: #1e1e1e;
-  --elevated: #252525;
-  --chrome: #202020;
-  --panel-head: #222222;
-  --text: #e5e5e5;
-  --text-secondary: #a0a0a0;
-  --commit-meta-color: #b0b0b0;
-  --line: rgba(255, 255, 255, 0.075);
-  --separator: rgba(255, 255, 255, 0.13);
-  --hover: rgba(255, 255, 255, 0.045);
-  --pressed: rgba(255, 255, 255, 0.09);
-  --accent: #dedede;
-  --on-accent: #202020;
-  --selection: rgba(255, 255, 255, 0.085);
-  --field: rgba(255, 255, 255, 0.04);
-  --control-edge: rgba(255, 255, 255, 0.14);
-  --highlight: rgba(255, 255, 255, 0.055);
+  --elevated: #292929;
+  --panel-head: #2d2d2d;
+  --text: #ededed;
+  --text-secondary: #c8c8c8;
+  --commit-meta-color: var(--text-secondary);
+  --placeholder: #b8b8b8;
+  --line: #494949;
+  --separator: #666;
+  --hover: rgba(255, 255, 255, 0.075);
+  --pressed: rgba(255, 255, 255, 0.13);
+  --on-accent: #181818;
+  --selection: #414141;
+  --field: rgba(255, 255, 255, 0.07);
+  --control-edge: #888;
+  --highlight: rgba(255, 255, 255, 0.035);
   --font: var(--font-user,) "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-display: var(--font);
   --radius-sm: 3px;
@@ -141,47 +146,36 @@
   --identity-radius: 5px;
   --welcome-radius: 6px;
   --shadow-control: inset 0 1px 0 var(--highlight);
-  --added: #3fb950;
-  --deleted: #ff7b72;
-  --modified: #d4a72c;
-  --on-added: #101411;
-  --on-deleted: #1c1c1f;
-  --on-modified: #1c1c1f;
-  --diff-add: #253329;
-  --diff-del: #382727;
-  --ref-local: #d4d4d4;
+  --added: #91d6a4;
+  --deleted: #ffa7a3;
+  --modified: #eac47f;
+  --on-added: var(--on-accent);
+  --on-deleted: var(--on-accent);
+  --on-modified: var(--on-accent);
+  --diff-add: #20372c;
+  --diff-del: #3c272a;
+  --ref-local: var(--text);
   --ref-local-bg: color-mix(in srgb, var(--ref-local) 10%, transparent);
-  --ref-remote: #e4e4e7;
+  --ref-remote: var(--accent);
   --ref-remote-bg: color-mix(in srgb, var(--ref-remote) 14%, transparent);
-  --ref-tag: #86efac;
-  --ref-tag-bg: color-mix(in srgb, var(--ref-tag) 22%, transparent);
-  --ref-stash: #fcd34d;
-  --ref-stash-bg: color-mix(in srgb, var(--ref-stash) 22%, transparent);
+  --ref-tag: var(--text);
+  --ref-stash: var(--accent);
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.12), 0 12px 28px rgba(0, 0, 0, 0.2);
   --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.4);
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-  --guide-line: #3f3f46;
-  --tok-word: #c9a6ff;
-  --tok-string: #7ee787;
-  --tok-number: #e3b341;
+  --guide-line: #666;
+  --tok-word: #d9c2ef;
+  --tok-string: #a9dbbb;
+  --tok-number: #edc699;
   --tok-comment: var(--text-secondary);
   --detail-accent: var(--accent);
-  --icon-folder: #e2b33c;
-  --icon-code: #8a9bff;
-  --icon-json: #e0b04a;
-  --icon-markup: #e8895a;
-  --icon-text: #6aa7ff;
-  --icon-image: #5cc08a;
-  --icon-added: #3fb950;
-  --icon-deleted: #ff7b72;
-  --icon-type: #a1a1aa;
-  --mark-amber: #e2b33c;
-  --mark-amber-text: #241a00;
+  --mark-amber: var(--modified);
+  --mark-amber-text: var(--on-modified);
   --image-checker-a: #2a2a2e;
   --image-checker-b: #1b1b1e;
-  --scrollbar-thumb: rgba(255, 255, 255, 0.2);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.4);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.39);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.62);
 }
 
 html,
@@ -251,48 +245,42 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* The classic preview keeps these colors even when another theme is active. */
 :root[data-theme="light"],
 .theme-preview.classic {
-  --sidebar: #f2f0ea;
-  --canvas: #fbfaf7;
-  --chrome: #f7f5f0;
-  --accent: #235e54;
+  --sidebar: #f6f6f6;
+  --canvas: #fff;
+  --chrome: #fff;
+  --accent: #000;
 }
 
 :root[data-theme="light"] {
-  --panel-head: #f3f1eb;
-  --text: #242421;
-  --text-secondary: #5e605a;
-  --commit-meta-color: #5d5c56;
-  --line: rgba(39, 37, 32, 0.1);
-  --separator: rgba(39, 37, 32, 0.14);
-  --hover: rgba(80, 74, 60, 0.055);
-  --pressed: rgba(80, 74, 60, 0.1);
-  --selection: color-mix(in srgb, var(--accent) 12%, transparent);
-  --field: rgba(39, 37, 32, 0.045);
-  --control-edge: rgba(39, 37, 32, 0.18);
-  --highlight: rgba(255, 255, 255, 0.76);
-  --added: #20683e;
-  --deleted: #b43142;
-  --modified: #855710;
-  --diff-add: #e8f3ec;
-  --diff-del: #faece9;
+  --panel-head: #f0f0f0;
+  --text: #000;
+  --text-secondary: #333;
+  --commit-meta-color: var(--text-secondary);
+  --placeholder: #505050;
+  --line: #c6c6c6;
+  --separator: #aaa;
+  --hover: rgba(0, 0, 0, 0.065);
+  --pressed: rgba(0, 0, 0, 0.13);
+  --selection: #dedede;
+  --field: rgba(0, 0, 0, 0.06);
+  --control-edge: #808080;
+  --guide-line: #aaa;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.42);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.65);
+  --added: #005426;
+  --deleted: #980e21;
+  --modified: #694200;
+  --diff-add: #e6f6ea;
+  --diff-del: #ffebeb;
   --ref-local: var(--accent);
-  --ref-remote: #5b6861;
-  --ref-tag: #356444;
-  --ref-stash: #82551d;
-  --tok-word: #72519b;
-  --tok-string: #287451;
-  --tok-number: #895725;
-  --icon-folder: #c59a4b;
-  --icon-code: #4b776c;
-  --icon-text: #617a70;
-  --icon-json: #aa7d38;
-  --icon-markup: #b46c4d;
-  --icon-image: #4b8a6a;
-  --icon-added: #3a8a5d;
-  --icon-deleted: #c94b4b;
-  --icon-type: #7b807a;
-  --mark-amber: #deb968;
-  --mark-amber-text: #4a3208;
+  --ref-remote: var(--text-secondary);
+  --ref-tag: var(--text);
+  --ref-stash: var(--text-secondary);
+  --tok-word: #431d66;
+  --tok-string: #00482b;
+  --tok-number: #632e00;
+  --mark-amber: #ffda80;
+  --mark-amber-text: var(--text);
   --radius: 8px;
   --radius-lg: 12px;
   --radius-xl: 14px;
@@ -300,12 +288,62 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   --identity-radius: 8px;
   --welcome-radius: 12px;
   --shadow-control: none;
-  --shadow-sm: 0 8px 24px rgba(24, 24, 27, 0.1);
-  --shadow-menu: 0 16px 40px rgba(24, 24, 27, 0.16);
-  --shadow: 0 24px 64px rgba(24, 24, 27, 0.18);
+  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.16);
+  --shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
 }
 
-:root[data-senior-mode="true"] {
+:root[data-theme="light"] :is(.sidebar .side.nav.selected, .pref-nav-item.on) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:root[data-theme="light"] .side.nav.selected .count {
+  background: var(--on-accent);
+  color: var(--accent);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) {
+  --remote-commit-opacity: 0.84;
+  --icon-folder: var(--text);
+  --icon-code: var(--text);
+  --icon-text: var(--text-secondary);
+  --icon-json: var(--text-secondary);
+  --icon-markup: var(--text-secondary);
+  --icon-image: var(--text-secondary);
+  --icon-added: var(--added);
+  --icon-deleted: var(--deleted);
+  --icon-type: var(--text-secondary);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.side-filter, .search, .summary-input, textarea, .dialog input, .dialog select) {
+  --line: var(--control-edge);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) :is(input, textarea)::placeholder { color: var(--placeholder); }
+:root:is([data-theme="light"], [data-theme="dark"]) :is(.sha-link.parent, a.issue) { text-decoration: underline; }
+:root:is([data-theme="light"], [data-theme="dark"]) .graph-toggle:is(:hover, :focus-visible) circle { stroke: var(--accent); }
+
+:root:is([data-theme="light"], [data-theme="dark"]) .conflict-agent-btn {
+  background: var(--accent);
+  color: var(--on-accent);
+  animation: none;
+  box-shadow: none;
+}
+
+:root[data-theme="light"] :is(.commit:not(.danger), .conflict-agent-btn):not(:disabled):hover {
+  background: var(--text-secondary);
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .commit:not(.danger):disabled {
+  background: var(--selection);
+  color: var(--placeholder);
+  border-color: var(--line);
+  opacity: 1;
+}
+
+/* Classic white already uses black text and stronger control edges. */
+:root[data-senior-mode="true"]:not([data-theme="light"]) {
   --text: #151515;
   --text-secondary: #454545;
   --commit-meta-color: #3f3f3f;
@@ -319,9 +357,9 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   --text: #ffffff;
   --text-secondary: #d4d4d4;
   --commit-meta-color: #dedede;
-  --line: rgba(255, 255, 255, 0.16);
-  --separator: rgba(255, 255, 255, 0.25);
-  --control-edge: rgba(255, 255, 255, 0.3);
+  --line: #606060;
+  --separator: #777;
+  --control-edge: #aaa;
   --tok-comment: #d0d0d0;
 }
 
@@ -333,13 +371,20 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* VS Code: flat, compact panels and square controls. */
 :root[data-theme="dark"] :is(.history-stage, .changes-column) { background: var(--canvas); }
 :root[data-theme="dark"] .tab.active { background: var(--canvas); }
-:root[data-theme="dark"] .tab.active::after { top: 0; bottom: auto; left: 0; right: 0; height: 1px; background: #8a8a8a; border-radius: 0; }
+:root[data-theme="dark"] .tab.active::after { top: 0; bottom: auto; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 0; }
 :root[data-theme="dark"] .vertical-tabs .tab.active::after { top: 4px; bottom: 4px; right: auto; height: auto; width: 1px; }
-:root[data-theme="dark"] .sidebar .side.selected { box-shadow: inset 2px 0 0 #a0a0a0; }
+:root[data-theme="dark"] :is(.sidebar .side.selected, .pref-nav-item.on, .changes-column .file.selected) {
+  color: var(--text);
+  background: var(--selection);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-theme="dark"] .side.nav.selected .count { color: var(--text); background: var(--sidebar); }
+:root[data-theme="dark"] .split-code.add .intra { background: #345a43; }
+:root[data-theme="dark"] .split-code.del .intra { background: #69383e; }
 :root[data-theme="dark"] .commit { box-shadow: none; }
 :root[data-theme="dark"] .welcome-btn:hover { transform: none; box-shadow: none; }
 :root[data-theme="dark"] :is(.repo-row.current, .command-item.current),
-:root[data-theme="dark"] :is(.repo-row.current, .command-item.current):hover { background: var(--selection); color: var(--text); box-shadow: inset 2px 0 0 #8a8a8a; }
+:root[data-theme="dark"] :is(.repo-row.current, .command-item.current):hover { background: var(--selection); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 :root[data-theme="dark"] .command-item.current :is(.time, .summary) { color: var(--text-secondary); }
 :root[data-theme="dark"] .repo-row.current .repo-glyph { color: var(--text-secondary); }
 :root[data-theme="dark"] .repo-row.current .repo-dot { border-color: var(--deleted); }

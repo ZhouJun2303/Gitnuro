@@ -406,13 +406,21 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
+:root[data-theme="light"] .merge-top {
+  --merge-unpicked: #ffe1e1;
+  --merge-incoming: #f3f3f3;
+  --merge-current: #e2e2e2;
+  --merge-auto-add: var(--diff-add);
+  --merge-auto-remove: var(--diff-del);
+}
+
 :root[data-theme="dark"] .merge-top {
-  --merge-unpicked: #a74946;
-  --merge-incoming: #5c5c76;
-  --merge-current: #354e59;
-  --merge-auto-add: #3e553e;
-  --merge-auto-remove: #5e403f;
-  --merge-alignment: #424242;
+  --merge-unpicked: #522d31;
+  --merge-incoming: #393444;
+  --merge-current: #253c3f;
+  --merge-auto-add: var(--diff-add);
+  --merge-auto-remove: var(--diff-del);
+  --merge-alignment: #303030;
 }
 
 .merge-column,
@@ -536,6 +544,11 @@
   clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%);
   background: #3b89da;
   color: white;
+}
+
+:root:is([data-theme="light"], [data-theme="dark"]) .merge-line-pick.selected {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .merge-code {
