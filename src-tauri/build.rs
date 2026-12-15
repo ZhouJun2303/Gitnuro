@@ -198,6 +198,7 @@ fn main() {
             "request_history_action",
             "save_revision",
             "export_patch",
+            "export_file_patch",
             "open_file",
             "reveal_path",
             "git_runtime",

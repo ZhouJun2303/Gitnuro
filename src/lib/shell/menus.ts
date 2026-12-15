@@ -75,6 +75,29 @@ export function fileViewMenu(shell: ShellState) {
     ];
   }
 
+function filePatchItem(shell: ShellState, source: Side | { commit: string }, files: string[], disabled = false): MenuItem {
+    const path = shell.repoPath();
+    return {
+      label: files.length > 1 ? shell.tr("menu.exportSelectedPatch", { count: String(files.length) }) : shell.tr("menu.exportPatch"),
+      disabled: disabled || shell.writeBlocked || !files.length || !path,
+      run: async () => {
+        if (!path || !shell.viewing(path)) return;
+        const selected = new Set(files);
+        if (typeof source === "string") {
+          for (const change of shell.stageView[source]) {
+            if (change.previousPath && selected.has(change.path)) selected.add(change.previousPath);
+          }
+        }
+        shell.actionError = null;
+        try {
+          await invoke("export_file_patch", { path, source, files: [...selected] });
+        } catch (error) {
+          if (shell.viewing(path)) shell.actionError = shell.message(error);
+        }
+      },
+    };
+  }
+
 export function fileMenu(shell: ShellState, file: Row, side: Side) {
     const locked = shell.mode !== "live";
     const targets = shell.ignoreTargets(file.path, side);
@@ -99,6 +122,7 @@ export function fileMenu(shell: ShellState, file: Row, side: Side) {
       { label: many ? shell.tr("menu.addGitignoreSelected", { count }) : shell.tr("menu.addGitignore"), disabled: locked, run: () => void shell.addIgnore(targets, false, false) },
       { label: many ? shell.tr("menu.addFakeignoreSelected", { count }) : shell.tr("menu.addFakeignore"), disabled: locked, run: () => void shell.addIgnore(targets, true, false) },
       { label: many ? shell.tr("menu.stashFiles", { count }) : shell.tr("menu.stashFile"), disabled: locked, run: () => shell.openStash(targets, side === "staged" ? shell.shownStaged.map((item) => item.path) : shell.shownUnstaged.map((item) => item.path)) },
+      filePatchItem(shell, side, targets, conflicts.length > 0),
       { sep: true, label: "" },
       { label: shell.tr("menu.blame"), disabled: locked, run: () => shell.showBlame(file.path) },
       { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file: file.path }) },
@@ -245,7 +269,7 @@ export function repositoryItems(shell: ShellState) {
       { label: shell.tr("chrome.fetch"), disabled: shell.syncDisabled("fetch"), run: () => shell.confirmSync("fetch") },
       { label: shell.tr("chrome.pull"), disabled: shell.syncDisabled("pull"), run: () => shell.confirmSync("pull") },
       { label: shell.tr("chrome.push"), disabled: shell.syncDisabled("push"), run: () => shell.confirmSync("push") },
-      { label: shell.tr("menu.importPatch"), disabled: locked || shell.writeBlocked || !!shell.progress || shell.conflicted, run: () => shell.openPatchImport() },
+      { label: shell.tr("menu.importPatch"), disabled: shell.patchImportBlocked, run: () => shell.openPatchImport() },
       { label: shell.tr("chrome.stash"), disabled: locked || shell.writeBlocked, run: () => shell.openStash([]) },
       { label: shell.tr("chrome.bisect"), disabled: locked || shell.writeBlocked, run: () => void shell.mutate({ action: "bisect", verb: shell.facts?.bisectActive ? "reset" : "start", rev: "" }).then(() => shell.loadFacts(true)) },
       { label: shell.tr("dialog.gitignore"), disabled: locked, run: () => { shell.draft = "node_modules/\ntarget/\n"; shell.dialog = "gitignore"; } },
@@ -369,6 +393,7 @@ export function dirMenu(shell: ShellState, dir: string, side: Side) {
       { label: shell.tr("menu.addGitignore"), disabled: locked, run: () => void shell.addIgnore([dir], false, true) },
       { label: shell.tr("menu.addFakeignore"), disabled: locked, run: () => void shell.addIgnore([dir], true, true) },
       { label: files.length > 1 ? shell.tr("menu.stashFiles", { count }) : shell.tr("menu.stashFile"), disabled: locked || files.length === 0, run: () => shell.openStash(files, files) },
+      filePatchItem(shell, side, files, shell.pickedConflicts(files).length > 0),
       { sep: true, label: "" },
       ...folderFoldItems(shell),
     ];
@@ -598,7 +623,8 @@ function revisionExternalItems(shell: ShellState, file: string, parent: string, 
 export function revisionFileMenu(shell: ShellState, file: string): MenuItem[] {
     const rev = shell.selectedCommit ?? "";
     const parent = shell.commitDetail?.parents[0] ?? "";
-    const added = shell.commitFiles.some((item) => item.path === file && item.kind === "added");
+    const change = shell.commitFiles.find((item) => item.path === file);
+    const added = change?.kind === "added";
     const locked = shell.mode !== "live" || !rev;
     const external: MenuItem = !parent || added
       ? { label: shell.tr("menu.externalDiff"), disabled: true }
@@ -623,6 +649,7 @@ export function revisionFileMenu(shell: ShellState, file: string): MenuItem[] {
       { label: shell.tr("menu.history"), disabled: locked, run: () => void invoke("open_window", { view: "history", repo: shell.repoPath(), file }) },
       { label: shell.tr("menu.showInTree"), disabled: !rev, run: () => { shell.historyFile = file; shell.section = "history"; void shell.openHistoryTab("tree"); } },
       { label: shell.tr("menu.saveAs"), disabled: locked, run: () => void invoke("save_revision", { path: shell.repoPath(), rev, file }).catch((error) => (shell.actionError = shell.message(error))) },
+      filePatchItem(shell, { commit: rev }, [file], locked || !!shell.comparePair || !change),
       { label: shell.tr("menu.copyName"), run: () => shell.copyText(shell.fileName(file)) },
       { label: shell.tr("menu.copyRepoPath"), run: () => shell.copyText(file) },
       { label: shell.tr("menu.copyFullPath"), run: () => shell.copyText(shell.fullPath(file)) },
@@ -657,6 +684,7 @@ export function historyFileMenu(shell: ShellState, commit: CommitRow): MenuItem[
       { label: shell.tr("menu.externalDiff"), disabled: locked || !parent, children: revisionExternalItems(shell, file, parent, commit.id) },
       { label: shell.tr("menu.resetAtCommit"), disabled: locked, run: () => shell.requestHistoryAction("restore", commit.id, file) },
       { label: shell.tr("menu.saveAs"), disabled: locked, run: () => shell.requestHistoryAction("save", commit.id, file) },
+      filePatchItem(shell, { commit: commit.id }, [file], locked),
       { label: shell.tr("menu.copySha"), run: () => shell.copyText(commit.id) },
       { label: shell.tr("menu.copyCommitInfo"), run: () => shell.copyText(info) },
     ];

@@ -616,6 +616,13 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "reveal_commit" => Ok(Value::Null),
         "save_revision" => done_result(save_revision_lab(req(args, "path")?, req(args, "rev")?, req(args, "file")?)),
         "remote_refspecs" => done_result(super::remote_refspecs(req(args, "path")?, req(args, "name")?)),
+        "export_file_patch" => {
+            let repo = super::repo_from(req(args, "path")?)?;
+            let files: Vec<String> = req(args, "files")?;
+            let dir = lab_root()?.join("saved");
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            done_result(super::export_file_patch_to(&repo, req(args, "source")?, &files, &dir.join("changes.patch")).map(|()| true))
+        }
         "export_patch" => {
             let repo = super::repo_from(req(args, "path")?)?;
             let first: String = req(args, "first")?;

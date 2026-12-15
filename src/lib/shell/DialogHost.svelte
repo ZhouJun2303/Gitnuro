@@ -382,7 +382,7 @@
             }
           }
           else if (shell.dialog === "patch") {
-            if (!patchReady || shell.writeBlocked || shell.progress || shell.conflicted) return;
+            if (!patchReady || shell.patchImportBlocked) return;
             if (shell.patchFile || shell.patchCommit) {
               const source = shell.patchFile ? { file: shell.patchFile } : { text: shell.draft };
               void shell.mutate({ action: "importPatch", source, createCommits: shell.patchCommit });
@@ -834,14 +834,14 @@
           {#if shell.patchFile}
             <p class="patch-targets" title={shell.patchFile}>{shell.patchFile}</p>
           {:else}
-            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchBody")} bind:value={shell.draft}></textarea>
+            <textarea rows="8" aria-label={shell.tr("dialog.patchBody")} placeholder={shell.tr("dialog.patchDropHint")} bind:value={shell.draft}></textarea>
             <div class="patch-targets" aria-live="polite">{#each patchTargets.slice(0, 100) as file}<div>{file}</div>{/each}{#if patchTargets.length > 100}<div>… {patchTargets.length}</div>{/if}</div>
           {/if}
           <label class="check"><input type="checkbox" bind:checked={shell.patchCommit} /> {shell.tr("dialog.patchCreateCommits")}</label>
           {#if shell.patchCommit}<p class="empty">{shell.tr("dialog.patchCommitHint")}</p>{/if}
           <div class="composer-row actions">
             <button class="text-button" type="button" onclick={closeDialog}>{shell.tr("dialog.cancel")}</button>
-            <button class="commit" type="submit" disabled={loading || !patchReady || shell.writeBlocked || !!shell.progress || shell.conflicted}>{shell.tr("dialog.applyNow")}</button>
+            <button class="commit" type="submit" disabled={loading || !patchReady || shell.patchImportBlocked}>{shell.tr("dialog.applyNow")}</button>
           </div>
         {:else if shell.dialog === "exportPatch"}
           <h2>{shell.tr("menu.exportPatch")}</h2>

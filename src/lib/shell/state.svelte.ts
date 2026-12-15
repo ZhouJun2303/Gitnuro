@@ -4,6 +4,7 @@ import { invoke, traceOperation } from "../perf";
 import { listen, emit } from "@tauri-apps/api/event";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { watchPatchDrops } from "./patch-drop";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commits, diffs, sampleConflictViews, sampleImages, sampleNotices, samplePulls, sampleReflog, sampleStagedSizes, staged as sampleStaged, unstaged as sampleUnstaged, type FileChange } from "../sample";
 import { highlight } from "../highlight";
@@ -2154,6 +2155,7 @@ export class ShellState {
   operationTasks = $state.raw<OperationTask[]>([]);
   refView = $derived(projectRefs(this.refs, this.operationTasks, this.repoPath() ?? "", this.contextRevision));
   writeBlocked = $derived(this.switching || this.mode !== "live");
+  patchImportBlocked = $derived(this.writeBlocked || !!this.progress || this.conflicted);
   commitPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "commit_changes" && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   flowPending = $derived(this.writeBlocked || this.operationTasks.some((task) => !taskDone(task) && ["merge", "mergeWorktree", "rebase", "rebaseInteractive", "cherryPick", "revert", "abort", "continue", "skip", "bisect"].includes(task.action) && this.jobKey(task.path) === this.jobKey(this.repoPath())));
   aiPending = $derived(this.operationTasks.some((task) => !taskDone(task) && task.action === "suggest_commit_message"));
@@ -9355,6 +9357,7 @@ export class ShellState {
     onMount(() => {
     const stopTasks = subscribeTasks((tasks) => { this.operationTasks = tasks; });
     const stopTaskMonitor = watchOperationTasks(this);
+    const stopPatchDrops = watchPatchDrops(this);
     const onMouseNav = (event: MouseEvent) => {
     if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
@@ -9427,6 +9430,7 @@ export class ShellState {
     stopClipboardClone();
     stopTasks();
     stopTaskMonitor();
+    stopPatchDrops();
     stopLocale();
     stopAppearance();
     stopHistoryScope();

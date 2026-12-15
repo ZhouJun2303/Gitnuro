@@ -3417,6 +3417,26 @@ fn export_patch(path: Option<String>, first: String, last: String) -> Result<boo
     Ok(true)
 }
 
+fn export_file_patch_to(repo: &Path, source: awegit_git::patch::FileSource, files: &[String], dest: &Path) -> Result<(), String> {
+    lab::ensure_lab_path(dest)?;
+    let _turn = repo_read_turn(repo);
+    awegit_git::patch::export_files(repo, source, files, dest).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn export_file_patch(path: String, source: awegit_git::patch::FileSource, files: Vec<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = repo_from(Some(path))?;
+        let name = match files.as_slice() {
+            [file] => format!("{}.patch", file.rsplit(['/', '\\']).next().unwrap_or("file")),
+            _ => "changes.patch".into(),
+        };
+        let Some(dest) = pick_save(&name)? else { return Ok(false) };
+        export_file_patch_to(&repo, source, &files, Path::new(&dest))?;
+        Ok(true)
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn pick_save(name: &str) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
@@ -3902,6 +3922,7 @@ pub fn run() {
             request_history_action,
             save_revision,
             export_patch,
+            export_file_patch,
             log_client,
             perf_snapshot,
             diagnostics,

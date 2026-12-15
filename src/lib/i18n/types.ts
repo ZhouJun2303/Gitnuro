@@ -595,6 +595,7 @@ export type Messages = {
     copyChangeDetails: string;
     importPatch: string;
     exportPatch: string;
+    exportSelectedPatch: string;
     editRefspecs: string;
     pushSelectedBranches: string;
     pushSelectedTags: string;
@@ -1291,6 +1292,8 @@ export type Messages = {
     rewordAction: string;
     applyPatch: string;
     patchBody: string;
+    patchDropHint: string;
+    patchDropSingle: string;
     patchFile: string;
     usePatchText: string;
     patchCreateCommits: string;
