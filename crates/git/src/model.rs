@@ -2194,6 +2194,19 @@ fn local_branches(repo: &Path) -> Result<Vec<BranchRow>, Error> {
             current: has_checkout && head == "*",
         });
     }
+    if has_checkout && !branches.iter().any(|branch| branch.current) {
+        if let Some(name) = crate::current_branch(repo)? {
+            let at = branches.partition_point(|branch| branch.name < name);
+            branches.insert(at, BranchRow {
+                name,
+                upstream: None,
+                remote_upstream: None,
+                ahead: 0,
+                behind: 0,
+                current: true,
+            });
+        }
+    }
     Ok(branches)
 }
 

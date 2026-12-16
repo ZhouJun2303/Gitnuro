@@ -27,6 +27,28 @@ fn empty_repository_has_no_commits() {
 }
 
 #[test]
+fn empty_repository_lists_its_unborn_branch() {
+    let repo = repo();
+    let refs = repository_refs(&repo.path).unwrap();
+    assert_eq!(refs.branches.len(), 1, "{:?}", refs.branches);
+    assert_eq!(refs.branches[0].name, "main");
+    assert!(refs.branches[0].current);
+    assert_eq!(refs.branches[0].upstream, None);
+    assert_eq!((refs.branches[0].ahead, refs.branches[0].behind), (0, 0));
+
+    fs::write(repo.path.join("a.txt"), "one\n").unwrap();
+    repo.git(&["add", "a.txt"]);
+    repo.git(&["commit", "-m", "first"]);
+    let refs = repository_refs(&repo.path).unwrap();
+    assert_eq!(refs.branches.len(), 1, "{:?}", refs.branches);
+    assert!(refs.branches[0].current);
+
+    repo.git(&["checkout", "--detach"]);
+    let refs = repository_refs(&repo.path).unwrap();
+    assert!(refs.branches.iter().all(|branch| !branch.current), "{:?}", refs.branches);
+}
+
+#[test]
 fn cancelled_history_is_not_an_empty_repository() {
     let repo = repo();
     let token = Arc::new(AtomicBool::new(true));
