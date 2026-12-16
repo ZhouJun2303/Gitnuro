@@ -3843,6 +3843,30 @@ fn another_flow_is_refused_while_a_rebase_is_paused() {
     assert_eq!(in_progress(&repo.path).unwrap(), None);
 }
 
+#[test]
+fn init_creates_main_branch_with_an_initial_commit() {
+    let _session = SessionGuard::new("Test", "test@example.com");
+    let root = common::TempRepo::new();
+    let target = root.path.join("fresh-repo");
+    let destination = target.display().to_string();
+
+    perform(&root.path, Mutation::Init { destination: destination.clone() }).unwrap();
+    let refs = repository_refs(&target).unwrap();
+    assert_eq!(refs.branches.len(), 1, "{:?}", refs.branches);
+    assert_eq!(refs.branches[0].name, "main");
+    assert!(refs.branches[0].current);
+    assert!(refs.head.is_some());
+    let log = commit_log(&target, 10).unwrap();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].summary, "chore: 初始化仓库");
+    let snapshot = status(&target).unwrap();
+    assert_eq!(snapshot.branch.as_deref(), Some("main"));
+    assert!(snapshot.staged.is_empty() && snapshot.unstaged.is_empty());
+
+    perform(&root.path, Mutation::Init { destination }).unwrap();
+    assert_eq!(commit_log(&target, 10).unwrap().len(), 1);
+}
+
 struct RemoveDir(PathBuf);
 
 impl Drop for RemoveDir {

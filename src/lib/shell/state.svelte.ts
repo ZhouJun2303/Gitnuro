@@ -4447,7 +4447,7 @@ export class ShellState {
       case "clone":
         return { title: `${this.tr("chrome.clone")} ${text("url")}`, command: this.gitLine(["clone", "--recurse-submodules", text("url"), text("destination")]) };
       case "init":
-        return { title: this.tr("chrome.newRepo"), command: this.gitLine(["init", text("destination")]) };
+        return { title: this.tr("chrome.newRepo"), command: this.gitLine(["init", "-b", "main", text("destination")]) };
       case "custom":
         return { title: text("command").split("\n")[0] || this.tr("chrome.activity"), command: text("command") };
       case "submoduleUpdate":

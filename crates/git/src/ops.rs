@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::autostash;
 use crate::cli::{
     check_name, check_path, check_rev, commit_config, has_local_author, run, run_env,
-    run_env_committer_only, run_paths, run_repo_author, run_stdin, with_operation_repo, AuthorMode,
+    run_env_committer_only, run_output, run_paths, run_repo_author, run_stdin,
+    with_operation_repo, AuthorMode,
 };
 use crate::model::in_progress;
 use crate::{
@@ -3200,13 +3201,34 @@ fn sanitize_folder(name: &str) -> String {
     }
 }
 
+const INITIAL_COMMIT_MESSAGE: &str = "chore: 初始化仓库";
+
 fn init_repo(destination: &str) -> Result<(), Error> {
     let destination = check_external(destination)?;
     std::fs::create_dir_all(destination).map_err(|source| Error::Read {
         path: destination.to_string(),
         source,
     })?;
-    run(Path::new(destination), &["init", "-b", "main"]).map(|_| ())
+    let repo = Path::new(destination);
+    run(repo, &["init", "-b", "main"])?;
+    let has_head = run_output(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .is_ok_and(|output| output.status.success());
+    if has_head {
+        return Ok(());
+    }
+    let mut args = commit_config(repo);
+    if run(repo, &["var", "GIT_AUTHOR_IDENT"]).is_err() {
+        args.extend(
+            ["-c", "user.name=AweGit", "-c", "user.email=awegit@localhost"]
+                .map(str::to_string),
+        );
+    }
+    args.extend(
+        ["commit", "--allow-empty", "--no-verify", "-m", INITIAL_COMMIT_MESSAGE]
+            .map(str::to_string),
+    );
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(repo, &borrowed).map(|_| ())
 }
 
 fn custom(
