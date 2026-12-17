@@ -403,6 +403,52 @@ fn large_stage_all_selection_covers_and_peels_fakeignored_files() {
 }
 
 #[test]
+fn large_stage_paths_leaves_fakeignored_untracked_files_out() {
+    let repo = repo();
+    fs::create_dir_all(repo.path.join("bulk")).unwrap();
+    fs::write(repo.path.join(".fakeignore"), "bulk/hidden-*\n").unwrap();
+    let visible: Vec<String> = (0..520).map(|index| format!("bulk/visible-{index:03}.txt")).collect();
+    for path in &visible {
+        fs::write(repo.path.join(path), "visible\n").unwrap();
+    }
+    for index in 0..3 {
+        fs::write(repo.path.join(format!("bulk/hidden-{index}.txt")), "hidden\n").unwrap();
+    }
+    stage_paths(&repo.path, &visible).unwrap();
+    let staged = repo.output(&["ls-files"]);
+    assert_eq!(staged.lines().count(), 520);
+    assert!(!staged.contains("hidden-"));
+    assert!(!staged.contains(".fakeignore"));
+    let untracked = repo.output(&["ls-files", "--others", "--exclude-standard"]);
+    assert!(untracked.contains("bulk/hidden-0.txt"));
+    assert!(untracked.contains(".fakeignore"));
+}
+
+#[test]
+fn large_stage_paths_keeps_staged_fakeignored_content() {
+    let repo = repo();
+    fs::create_dir_all(repo.path.join("bulk")).unwrap();
+    save(&repo, "bulk/seed.txt", "base\n");
+    fs::write(repo.path.join(".fakeignore"), "bulk/seed.txt\nbulk/hidden-*\n").unwrap();
+    fs::write(repo.path.join("bulk/seed.txt"), "staged\n").unwrap();
+    repo.git(&["add", "--", "bulk/seed.txt"]);
+    fs::write(repo.path.join("bulk/seed.txt"), "working\n").unwrap();
+    let visible: Vec<String> = (0..520).map(|index| format!("bulk/visible-{index:03}.txt")).collect();
+    for path in &visible {
+        fs::write(repo.path.join(path), "visible\n").unwrap();
+    }
+    fs::write(repo.path.join("bulk/hidden-0.txt"), "hidden\n").unwrap();
+    stage_paths(&repo.path, &visible).unwrap();
+    assert_eq!(repo.output(&["show", ":bulk/seed.txt"]), "staged\n");
+    assert_eq!(fs::read_to_string(repo.path.join("bulk/seed.txt")).unwrap(), "working\n");
+    let staged = repo.output(&["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.lines().count(), 521);
+    assert!(staged.contains("bulk/seed.txt"));
+    assert!(!staged.contains("hidden-0"));
+    assert_eq!(repo.output(&["diff", "--name-only"]), "bulk/seed.txt\n");
+}
+
+#[test]
 fn checkout_still_guesses_remote_branches_and_supports_detached_revisions() {
     let repo = repo();
     save(&repo, "note.txt", "base\n");
