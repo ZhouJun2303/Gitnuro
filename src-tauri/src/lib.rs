@@ -424,6 +424,7 @@ fn stage_all_selection(path: Option<String>, files: Option<Vec<String>>) -> Resu
     let peel = use_fakeignore();
     write_then_status(path, |repo| {
         match files {
+            Some(files) if peel => awegit_git::stage_paths_peeling_fakeignored(repo, &files)?,
             Some(files) => awegit_git::stage_paths(repo, &files)?,
             None => awegit_git::stage_all(repo)?,
         }

@@ -893,11 +893,31 @@ pub(crate) fn run_paths(
     prefix: &[&str],
     paths: &[String],
 ) -> Result<std::process::Output, Error> {
+    run_paths_inner(repo, prefix, paths, true)
+}
+
+/// Like [`run_paths`], for pathspecs such as `.` built from validated user paths.
+pub(crate) fn run_compacted_paths(
+    repo: &Path,
+    prefix: &[&str],
+    paths: &[String],
+) -> Result<std::process::Output, Error> {
+    run_paths_inner(repo, prefix, paths, false)
+}
+
+fn run_paths_inner(
+    repo: &Path,
+    prefix: &[&str],
+    paths: &[String],
+    validate: bool,
+) -> Result<std::process::Output, Error> {
     if paths.is_empty() {
         return run(repo, prefix);
     }
-    for path in paths {
-        check_path(path)?;
+    if validate {
+        for path in paths {
+            check_path(path)?;
+        }
     }
     let prefix = prefix.strip_suffix(&["--"]).unwrap_or(prefix);
     let bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
