@@ -1256,6 +1256,9 @@ export type Messages = {
     excelConflictType: string;
     excelOperation: string;
     excelAutoMerge: string;
+    excelAuto: string;
+    excelAcceptAll: string;
+    excelSheetResolved: string;
     excelSourcePane: string;
     excelEditableHint: string;
     excelViewFull: string;
