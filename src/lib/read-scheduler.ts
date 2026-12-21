@@ -1,7 +1,7 @@
 import { repositoryKey } from "./operation-policy";
 
 /** Bounded object cache and single-flight reads. Writes and cancellation never wait here. */
-const commands = new Set(["workspace_status", "repository_refs", "commit_log", "commit_detail", "commit_files", "show_commit_file", "file_diff", "file_history", "blame_file", "compare_files", "compare_file", "commit_tree", "blob_view", "revision_preview", "file_preview", "conflict_view", "conflict_sides", "reflog", "repo_facts", "repository_summary", "repository_inspection", "in_progress", "merge_state", "merged_branches", "operation_history", "operation_flow", "git_runtime", "app_info", "external_tools", "editor_tools", "program_exists"]);
+const commands = new Set(["workspace_status", "repository_refs", "commit_log", "commit_detail", "commit_files", "show_commit_file", "file_diff", "file_history", "blame_file", "compare_files", "compare_file", "commit_tree", "blob_view", "revision_preview", "file_preview", "conflict_view", "conflict_sides", "excel_merge_preview", "reflog", "repo_facts", "repository_summary", "repository_inspection", "in_progress", "merge_state", "merged_branches", "operation_history", "operation_flow", "git_runtime", "app_info", "external_tools", "editor_tools", "program_exists"]);
 const immutableCommands = new Set(["commit_detail", "commit_files", "show_commit_file", "commit_tree", "blob_view", "revision_preview", "compare_files", "compare_file"]);
 commands.add("stash_patch"); immutableCommands.add("stash_patch");
 commands.add("blame_source");

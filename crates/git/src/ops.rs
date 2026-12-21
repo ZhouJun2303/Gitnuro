@@ -298,6 +298,13 @@ pub enum Mutation {
         #[serde(default)]
         text: String,
     },
+    /// Apply an editable three-way Excel preview and stage the workbook.
+    ResolveExcel {
+        file: String,
+        session_id: String,
+        #[serde(default)]
+        edits: Vec<crate::excel_merge::ExcelMergeCellEdit>,
+    },
     /// Resolve many unmerged paths to one side with one index write.
     ResolvePaths {
         files: Vec<String>,
@@ -559,7 +566,7 @@ impl Mutation {
             SubmoduleUpdate | SubmoduleUpdatePath { .. } => &["worktree", "index", "refs"],
             StageHunk { .. } | StageLine { .. } | StageLines { .. } | StagePaths { .. } => &["index"],
             DiscardUnstaged { .. } | DiscardHunk { .. } | DiscardLine { .. } | DiscardLines { .. } | LfsPull => &["worktree"],
-            Resolve { .. } | ResolvePaths { .. } => &["worktree", "index", "flow"],
+            Resolve { .. } | ResolveExcel { .. } | ResolvePaths { .. } => &["worktree", "index", "flow"],
             WriteGitignore { .. } | AppendIgnore { .. } => &["worktree", "index", "config"],
             SubmoduleAdd { .. } | SubmoduleRemove { .. } => &["worktree", "index", "refs", "config"],
             WriteMailmap { .. } => &["worktree", "config", "history"],
@@ -1148,6 +1155,7 @@ fn apply_unguarded(repo: &Path, mutation: Mutation) -> Result<(), Error> {
         } => discard_line(repo, &file, &text, addition, at),
         Mutation::DiscardLines { file, lines } => discard_lines(repo, &file, &lines),
         Mutation::Resolve { file, side, text } => resolve_conflict(repo, &file, &side, &text),
+        Mutation::ResolveExcel { file, session_id, edits } => crate::excel_merge::resolve_excel(repo, &file, &session_id, &edits),
         Mutation::ResolvePaths { files, side } => resolve_conflicts(repo, &files, &side),
         Mutation::RenameBranch { name, to } => run(
             repo,

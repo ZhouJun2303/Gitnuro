@@ -24,6 +24,7 @@ mod submodule;
 mod timing;
 pub mod worktree;
 pub mod excel;
+pub mod excel_merge;
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +35,7 @@ pub use excel::{
     excel_diff, ExcelCellChange, ExcelDiff, ExcelSheetDiff, ExcelSheetGrid, ExcelSheetStatus, ExcelSource,
     ExcelWorkbook, MAX_EXCEL_BYTES,
 };
+pub use excel_merge::{excel_merge_preview, resolve_excel, ExcelMergeCellEdit, ExcelMergeConflict, ExcelMergeOperation, ExcelMergePreview};
 
 pub use change::{
     baseline_file, baseline_file_with, blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,

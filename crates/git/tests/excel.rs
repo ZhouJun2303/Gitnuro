@@ -6,7 +6,7 @@ use std::io::{Cursor, Write};
 use awegit_git::excel::{
     diff_workbooks, parse_workbook, ExcelSource, ExcelSheetGrid, ExcelSheetStatus, ExcelWorkbook,
 };
-use awegit_git::{excel_diff, ExcelDiff};
+use awegit_git::{excel_diff, excel_merge_preview, resolve_excel, ExcelDiff, ExcelMergeCellEdit};
 
 const CELL_MODIFIED: u8 = 3;
 
@@ -366,4 +366,43 @@ fn excel_diff_reads_unmerged_conflict_stages() {
     .unwrap();
     assert!(with_base.old.is_some());
     assert_eq!(status_of(&with_base, "Data"), ExcelSheetStatus::Modified);
+}
+
+#[test]
+fn excel_merge_preview_resolves_a_cell_and_stages_the_result() {
+    let repo = repo();
+    write_book(&repo, "book.xlsx", &xlsx(&[("Data", &[&["id", "value"], &["a", "1"]]) ]));
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "base"]);
+    repo.git(&["checkout", "-b", "topic"]);
+    write_book(&repo, "book.xlsx", &xlsx(&[("Data", &[&["id", "value"], &["a", "2"]]) ]));
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "topic"]);
+    repo.git(&["checkout", "main"]);
+    write_book(&repo, "book.xlsx", &xlsx(&[("Data", &[&["id", "value"], &["a", "3"]]) ]));
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "main"]);
+    assert_eq!(repo.code(&["merge", "topic"]), 1);
+
+    let preview = excel_merge_preview(&repo.path, "book.xlsx", Some("ours")).unwrap();
+    assert_eq!(preview.conflicts.len(), 1);
+    let conflict = &preview.conflicts[0];
+    resolve_excel(
+        &repo.path,
+        "book.xlsx",
+        &preview.session_id,
+        &[ExcelMergeCellEdit {
+            sheet: conflict.sheet.clone(),
+            row: conflict.row,
+            col: conflict.col,
+            value: "9".into(),
+            source: None,
+            operation: None,
+        }],
+    )
+    .unwrap();
+    assert_eq!(repo.code(&["status", "--porcelain"]), 0);
+    let bytes = fs::read(repo.path.join("book.xlsx")).unwrap();
+    let parsed = parse_workbook("xlsx", &bytes).unwrap();
+    assert_eq!(parsed.sheets[0].rows[1][1], "9");
 }

@@ -754,6 +754,11 @@ async function fillSurface(shell: ShellState, id: string) {
     await shell.openTextMerge("art/removed-here.png");
     return;
   }
+  if (id === "excel-merge") {
+    await showChange(shell, "data/sheet.xlsx", "unstaged");
+    await shell.openTextMerge("data/sheet.xlsx");
+    return;
+  }
   if (id === "confirm") {
     shell.draft = "feature/lab";
     shell.draftExtra = "main";

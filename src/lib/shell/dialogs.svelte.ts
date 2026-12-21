@@ -443,6 +443,19 @@ function showFileMerge(shell: ShellState, file: string) {
     shell.textMerge = true;
   }
 
+function showExcelMerge(shell: ShellState, file: string) {
+    shell.mergeFile = file;
+    shell.mergeDocument = null;
+    shell.mergeKind = "excel";
+    shell.mergeLarge = false;
+    shell.mergeResult = "";
+    shell.conflict = null;
+    shell.mergeVersion = "";
+    shell.mergeDraftSaved = false;
+    shell.mergeManualReady = false;
+    shell.textMerge = true;
+}
+
 /** Build the merge view once the user asks for a file too large to draw on open. */
 export async function loadTextMerge(shell: ShellState) {
     const file = shell.mergeFile;
@@ -563,6 +576,11 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
         ...shell.mergeFileMeta,
         [file]: { binary: view.binary, conflictKind: view.kind },
       };
+    }
+    const excelName = file.toLowerCase();
+    if (shell.mode === "live" && view?.binary && (excelName.endsWith(".xlsx") || excelName.endsWith(".xlsm"))) {
+      showExcelMerge(shell, file);
+      return;
     }
     const editable = shell.mode === "sample"
       ? !!sampleConflictText[file] && (view?.kind ?? "content") === "content"
@@ -812,6 +830,11 @@ export function submitSync(shell: ShellState, kind: "fetch" | "pull" | "push") {
     void shell.savePrefs(false);
     shell.dialog = null;
     void shell.mutate(request);
+}
+
+export async function applyExcelMerge(shell: ShellState, sessionId: string, edits: { sheet: string; row: number; col: number; value: string; source?: string; operation?: string }[]): Promise<boolean> {
+    if (!shell.mergeFile || shell.mergeApplying || !sessionId) return false;
+    return applyMerge(shell, { action: "resolveExcel", file: shell.mergeFile, sessionId, edits });
 }
 
 export function ask(

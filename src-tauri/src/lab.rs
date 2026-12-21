@@ -489,6 +489,11 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             req(args, "old")?,
             req(args, "new")?,
         )),
+        "excel_merge_preview" => done_result(super::excel_merge_preview(
+            req(args, "path")?,
+            req(args, "file")?,
+            req(args, "baseSide")?,
+        )),
         "cancel_operation" => done_result(super::cancel_operation(req(args, "path")?)),
         "cancel_reads" => Ok(Value::Null),
         "remove_index_lock" => done(false),

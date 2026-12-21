@@ -1067,6 +1067,7 @@ fn action_label(request: &awegit_git::Mutation) -> &'static str {
         awegit_git::Mutation::DiscardLine { .. } => "discardLine",
         awegit_git::Mutation::DiscardLines { .. } => "discardLines",
         awegit_git::Mutation::Resolve { .. } => "resolve",
+        awegit_git::Mutation::ResolveExcel { .. } => "resolveExcel",
         awegit_git::Mutation::ResolvePaths { .. } => "resolvePaths",
         awegit_git::Mutation::RenameBranch { .. } => "renameBranch",
         awegit_git::Mutation::SetUpstream { .. } => "setUpstream",
@@ -1175,6 +1176,7 @@ fn action_detail(request: &awegit_git::Mutation) -> String {
         Mutation::DiscardPaths { files } | Mutation::DiscardStaged { files } | Mutation::DiscardUnstaged { files } => format!("files={}", files.len()),
         Mutation::DeletePaths { files } => format!("files={}", files.len()),
         Mutation::Resolve { file, side, text } => join([scrub(file), scrub(side), format!("bytes={}", text.len())]),
+        Mutation::ResolveExcel { file, edits, .. } => join([scrub(file), format!("edits={}", edits.len())]),
         Mutation::ResolvePaths { files, side } => join([format!("files={}", files.len()), scrub(side)]),
         Mutation::RenameBranch { name, to } => join([scrub(name), scrub(to)]),
         Mutation::SetUpstream { branch, upstream } => join([scrub(branch), scrub(upstream)]),
@@ -2588,6 +2590,13 @@ fn excel_diff(
 }
 
 #[tauri::command]
+fn excel_merge_preview(path: Option<String>, file: String, base_side: Option<String>) -> Result<awegit_git::ExcelMergePreview, String> {
+    let repo = repo_from(path)?;
+    tasks::wait_for_file_writes(&repo);
+    awegit_git::excel_merge_preview(&repo, &file, base_side.as_deref()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn cancel_operation(path: Option<String>) -> Result<Option<String>, String> {
     let requested = path.filter(|path| !path.trim().is_empty());
     if let Some(path) = &requested { tasks::cancel_path(Path::new(path)); }
@@ -3913,6 +3922,7 @@ pub fn run() {
             file_preview,
             binary_diff,
             excel_diff,
+            excel_merge_preview,
             cancel_operation,
             cancel_reads,
             remove_index_lock,

@@ -4,6 +4,7 @@
   import { getShell } from "./context";
   import { shortcut } from "../keys";
   import MergePane from "./MergePane.svelte";
+  import ExcelMergePanel from "./ExcelMergePanel.svelte";
   import { MergeDocument, type MergeSourceSide } from "./mergeLayout";
   import type { ConflictParty } from "../status";
   import { formatAgo } from "../format";
@@ -372,7 +373,11 @@
 </script>
 
 {#if shell.textMerge}
-  <div class="merge-standalone" role="presentation">{@render mergeSurface()}</div>
+  {#if shell.mergeKind === "excel"}
+    <ExcelMergePanel />
+  {:else}
+    <div class="merge-standalone" role="presentation">{@render mergeSurface()}</div>
+  {/if}
 {:else}
   <div class="merge-loading" role="status">
     <p>{shell.mergeError || shell.actionError || shell.loadError || shell.tr(shell.mergeLoading ? "chrome.reading" : "chrome.noChanges")}</p>
