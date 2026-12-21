@@ -564,6 +564,20 @@
     });
   }
 
+  function onPaneWheel(event: WheelEvent) {
+    const target = event.currentTarget as HTMLDivElement;
+    const deltaX = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+    const deltaY = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
+    const maxLeft = Math.max(0, target.scrollWidth - target.clientWidth);
+    const maxTop = Math.max(0, target.scrollHeight - target.clientHeight);
+    const nextLeft = Math.max(0, Math.min(maxLeft, target.scrollLeft + deltaX));
+    const nextTop = Math.max(0, Math.min(maxTop, target.scrollTop + deltaY));
+    if (nextLeft === target.scrollLeft && nextTop === target.scrollTop) return;
+    event.preventDefault();
+    target.scrollLeft = nextLeft;
+    target.scrollTop = nextTop;
+  }
+
   async function apply() {
     if (!preview || !canApply) return;
     const ok = await shell.applyExcelMerge(preview.sessionId, [...Object.values(operationEdits), ...Object.values(edits)]);
@@ -667,11 +681,11 @@
     <div class="merge-top excel-merge-top" class:columns style:--merge-split="1fr" style:--merge-rest="1fr">
       <div class="merge-column incoming excel-merge-source-section" class:excel-merge-pane-focused={hoverFocus?.pane === "incoming"}>
         <div class="excel-merge-pane-head"><strong>{shell.tr("dialog.mergeIncoming")}</strong><span>{focusedRegionLabel} · {focusedVersionLabel || shell.tr("dialog.mergeIncoming")}</span></div>
-        {#if incomingSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={incomingPane} bind:clientHeight={paneHeight} bind:clientWidth={paneWidth} onscroll={onPaneScroll}>{@render grid(incomingSheet, "incoming")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
+        {#if incomingSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={incomingPane} bind:clientHeight={paneHeight} bind:clientWidth={paneWidth} onscroll={onPaneScroll} onwheel={onPaneWheel}>{@render grid(incomingSheet, "incoming")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
       </div>
       <div class="merge-column current excel-merge-source-section" class:excel-merge-pane-focused={hoverFocus?.pane === "current"}>
         <div class="excel-merge-pane-head"><strong>{shell.tr("dialog.mergeCurrent")}</strong><span>{focusedRegionLabel} · {focusedVersionLabel || shell.tr("dialog.mergeCurrent")}</span></div>
-        {#if currentSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={currentPane} onscroll={onPaneScroll}>{@render grid(currentSheet, "current")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
+        {#if currentSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={currentPane} onscroll={onPaneScroll} onwheel={onPaneWheel}>{@render grid(currentSheet, "current")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
       </div>
       {#if !columns}<div class="merge-divider" aria-hidden="true"></div>{/if}
       <div class="merge-result-pane excel-merge-result-section" class:excel-merge-pane-focused={hoverFocus?.pane === "result"}>
@@ -681,7 +695,7 @@
             <button type="button" role="tab" aria-selected={index === sheetIndex} class="excel-tab" class:active={index === sheetIndex} onclick={() => selectSheet(index)}>{sheet.name}{#if pending.has(sheet.name)}<span class="excel-merge-badge" title={shell.tr("dialog.excelUnresolved")}>{pending.get(sheet.name)}</span>{/if}</button>
           {/each}
         </div>
-        <div class="excel-pane excel-merge-result-grid" role="grid" tabindex="-1" bind:this={resultPane} bind:clientWidth={resultWidth} bind:clientHeight={resultHeight} onscroll={onPaneScroll}>{#if hidden.sheet}<p class="excel-missing">{shell.tr("dialog.excelDeleted")}</p>{:else}{@render grid(activeSheet, "result")}{/if}</div>
+        <div class="excel-pane excel-merge-result-grid" role="grid" tabindex="-1" bind:this={resultPane} bind:clientWidth={resultWidth} bind:clientHeight={resultHeight} onscroll={onPaneScroll} onwheel={onPaneWheel}>{#if hidden.sheet}<p class="excel-missing">{shell.tr("dialog.excelDeleted")}</p>{:else}{@render grid(activeSheet, "result")}{/if}</div>
       </div>
     </div>
     {#if activeConflicts.length > 0 || activeOperations.length > 0}

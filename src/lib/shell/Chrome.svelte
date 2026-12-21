@@ -40,6 +40,17 @@
     return item ? [item] : [];
   }
 
+  function onTabWheel(event: WheelEvent) {
+    const strip = event.currentTarget as HTMLElement;
+    if (strip.scrollWidth <= strip.clientWidth) return;
+    const delta = Math.abs(event.deltaX) >= Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    const next = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + delta));
+    if (next === strip.scrollLeft) return;
+    event.preventDefault();
+    strip.scrollLeft = next;
+  }
+
   $effect(() => {
     const path = shell.meterPath ?? shell.snapshot?.path ?? "";
     shell.repos.length;
@@ -440,7 +451,7 @@
       </div>
     </div>
     <div class="chrome-tabs">
-      <div class="chrome-side tabs" role="group" aria-label={shell.tr("chrome.repositories")} use:fillTabs={{ count: shell.repos.length, key: tabSignature }} use:guardTabClicks onscroll={hideLaunchStrip}>
+      <div class="chrome-side tabs" role="group" aria-label={shell.tr("chrome.repositories")} use:fillTabs={{ count: shell.repos.length, key: tabSignature }} use:guardTabClicks onscroll={hideLaunchStrip} onwheel={onTabWheel}>
       {#each shell.repos as repo (repo)}
         {@const job = shell.jobs[shell.jobKey(repo)] ?? shell.backgroundJobs[shell.jobKey(repo)]}
         <div class="tab" role="group" data-repo={repo} class:active={shell.jobKey(repo) === shell.jobKey(shell.meterPath)} class:working={(job?.depth ?? 0) > 0} class:dirty={shell.settings.tabIndicator && !shell.switching && shell.jobKey(shell.snapshot?.path) === shell.jobKey(repo) && shell.changeCount > 0} class:dragging={dragTab === repo} class:drop-before={dropTab?.path === repo && !dropTab.after} class:drop-after={dropTab?.path === repo && dropTab.after} style:box-shadow={shell.tabColor(repo) ? `inset 0 -2px 0 ${shell.tabColor(repo)}` : ""} onpointerenter={(event) => { if (event.pointerType !== "touch") showLaunchStrip(event.currentTarget as HTMLElement, repo); }} onpointerleave={hideLaunchStripSoon} onpointerdown={(event) => beginTabPointer(event, repo)} oncontextmenu={(event) => { hideLaunchStrip(); shell.openMenu(event, [
