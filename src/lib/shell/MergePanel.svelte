@@ -63,6 +63,18 @@
     shell.closeTextMerge();
   }
 
+  function scrollFileNavOnWheel(event: WheelEvent) {
+    const node = (event.target as HTMLElement | null)?.closest<HTMLElement>(".merge-file-nav-list");
+    if (!node) return;
+    if (node.scrollWidth <= node.clientWidth) return;
+    const delta = Math.abs(event.deltaX) >= Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    const next = Math.max(0, Math.min(node.scrollWidth - node.clientWidth, node.scrollLeft + delta));
+    if (next === node.scrollLeft) return;
+    event.preventDefault();
+    node.scrollLeft = next;
+  }
+
   onMount(() => {
     try { columns = localStorage.getItem(layoutKey) === "columns"; } catch { /* use the default */ }
     const commitEdit = () => resultPane?.finishEdit();
@@ -73,10 +85,12 @@
       commitEdit();
       if (shell.mergeDirty || shell.mergeApplying) { event.preventDefault(); shell.closeTextMerge(); }
     }).then((value) => { if (disposed) value(); else off = value; });
+    panel?.addEventListener("wheel", scrollFileNavOnWheel, { capture: true, passive: false });
     return () => {
       disposed = true;
       if (shell.commitMergeEdit === commitEdit) shell.commitMergeEdit = undefined;
       off?.();
+      panel?.removeEventListener("wheel", scrollFileNavOnWheel, true);
       cancelAnimationFrame(scrollFrame);
     };
   });

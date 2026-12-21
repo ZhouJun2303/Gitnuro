@@ -565,17 +565,17 @@
   }
 
   function onPaneWheel(event: WheelEvent) {
-    const target = event.currentTarget as HTMLDivElement;
+    const node = event.currentTarget as HTMLElement;
     const deltaX = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
     const deltaY = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
-    const maxLeft = Math.max(0, target.scrollWidth - target.clientWidth);
-    const maxTop = Math.max(0, target.scrollHeight - target.clientHeight);
-    const nextLeft = Math.max(0, Math.min(maxLeft, target.scrollLeft + deltaX));
-    const nextTop = Math.max(0, Math.min(maxTop, target.scrollTop + deltaY));
-    if (nextLeft === target.scrollLeft && nextTop === target.scrollTop) return;
+    const maxLeft = Math.max(0, node.scrollWidth - node.clientWidth);
+    const maxTop = Math.max(0, node.scrollHeight - node.clientHeight);
+    const nextLeft = Math.max(0, Math.min(maxLeft, node.scrollLeft + deltaX));
+    const nextTop = Math.max(0, Math.min(maxTop, node.scrollTop + deltaY));
+    if (nextLeft === node.scrollLeft && nextTop === node.scrollTop) return;
     event.preventDefault();
-    target.scrollLeft = nextLeft;
-    target.scrollTop = nextTop;
+    node.scrollLeft = nextLeft;
+    node.scrollTop = nextTop;
   }
 
   async function apply() {
