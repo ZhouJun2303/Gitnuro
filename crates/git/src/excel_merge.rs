@@ -15,7 +15,7 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::cli::{check_path, run, run_stdin};
-use crate::excel::{parse_workbook, ExcelSheetGrid, ExcelWorkbook};
+use crate::excel::{parse_workbook_for_merge, xlsx_relationship_path, ExcelSheetGrid, ExcelWorkbook};
 use crate::Error;
 
 const MAX_MERGE_BYTES: u64 = crate::excel::MAX_EXCEL_BYTES;
@@ -82,7 +82,6 @@ pub struct ExcelMergePreview {
 struct CachedMerge {
     repo: PathBuf,
     file: String,
-    extension: String,
     mappings: HashMap<String, SheetMapping>,
     preferred: usize,
     fingerprint: String,
@@ -113,9 +112,15 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
 
     let stages = read_stages(repo, &file)?;
     let fingerprint = fingerprint(&stages[0], &stages[1], &stages[2]);
-    let base = parse_optional(&extension, stages[0].as_deref())?;
-    let current = parse_optional(&extension, stages[1].as_deref())?;
-    let incoming = parse_optional(&extension, stages[2].as_deref())?;
+    let (base, current, incoming) = std::thread::scope(|scope| {
+        let base = scope.spawn(|| parse_optional(&extension, stages[0].as_deref()));
+        let current = scope.spawn(|| parse_optional(&extension, stages[1].as_deref()));
+        let incoming = scope.spawn(|| parse_optional(&extension, stages[2].as_deref()));
+        let join = |result: std::thread::Result<Result<Option<ExcelWorkbook>, Error>>| {
+            result.map_err(|_| Error::Git("Excel 解析线程异常".into()))?
+        };
+        Ok::<_, Error>((join(base.join())?, join(current.join())?, join(incoming.join())?))
+    })?;
     let base_side = match base_side.unwrap_or("ours").to_ascii_lowercase().as_str() {
         "theirs" | "incoming" | "remote" => "theirs".to_string(),
         _ => "ours".to_string(),
@@ -139,7 +144,6 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
     let cached = CachedMerge {
         repo: repo.to_path_buf(),
         file: file.to_string(),
-        extension,
         preferred,
         mappings: mappings.clone(),
         fingerprint,
@@ -209,18 +213,8 @@ pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMe
         return Err(Error::Git("至少保留一个工作表".into()));
     }
     let bytes = write_workbook(&resolved, &session, &stages)?;
-    // Reject an unreadable package before replacing or staging the working file.
-    let check = parse_workbook(&session.extension, &bytes).map_err(Error::Git)?;
-    if check.truncated
-        || check
-            .sheets
-            .iter()
-            .filter(|s| !s.name.starts_with('#'))
-            .map(|s| &s.name)
-            .ne(resolved.iter().map(|s| &s.grid.name))
-    {
-        return Err(Error::Git("Excel 写入后工作表不匹配或超出预览范围".into()));
-    }
+    // Reject a broken package or unexpected worksheet set before replacing or staging the file.
+    validate_written_package(&bytes, &resolved)?;
     let full = repo.join(&file);
     let mut temp = tempfile::NamedTempFile::new_in(full.parent().unwrap_or(repo)).map_err(|source| Error::Read {
         path: file.to_string(),
@@ -237,6 +231,27 @@ pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMe
     run(repo, &["--literal-pathspecs", "add", "--", &file])?;
     if let Ok(mut store) = sessions().lock() {
         store.remove(session_id);
+    }
+    Ok(())
+}
+
+fn validate_written_package(bytes: &[u8], resolved: &[ResolvedSheet]) -> Result<(), Error> {
+    let package = Package::open(bytes)?;
+    let names = xml_tags(&package.workbook, "sheet")
+        .into_iter()
+        .filter_map(|tag| xml_attr(&tag, "name"))
+        .map(|name| xml_unescape(&name))
+        .filter(|name| !name.starts_with('#'));
+    if names.ne(resolved.iter().map(|sheet| sheet.grid.name.clone())) {
+        return Err(Error::Git("Excel 写入后工作表不匹配或超出预览范围".into()));
+    }
+    for sheet in resolved {
+        let Some((_, path)) = package.sheets.get(&sheet.grid.name) else {
+            return Err(Error::Git("Excel 写入后缺少工作表关系".into()));
+        };
+        if package.archive.index_for_name(path).is_none() {
+            return Err(Error::Git("Excel 写入后缺少工作表内容".into()));
+        }
     }
     Ok(())
 }
@@ -544,7 +559,7 @@ fn read_stages(repo: &Path, file: &str) -> Result<[Option<Vec<u8>>; 3], Error> {
 
 fn parse_optional(extension: &str, bytes: Option<&[u8]>) -> Result<Option<ExcelWorkbook>, Error> {
     bytes
-        .map(|bytes| parse_workbook(extension, bytes).map_err(Error::Git))
+        .map(|bytes| parse_workbook_for_merge(extension, bytes).map_err(Error::Git))
         .transpose()
         .map(|book| {
             book.map(|mut book| {
@@ -945,11 +960,8 @@ impl<'a> Package<'a> {
                 .find(|rel| xml_attr(rel, "Id").as_ref() == Some(&id))
                 .and_then(|rel| xml_attr(rel, "Target"))
                 .ok_or_else(invalid)?;
-            let path = if target.starts_with('/') {
-                target.trim_start_matches('/').to_owned()
-            } else {
-                format!("xl/{target}")
-            };
+            let path = xlsx_relationship_path(&target)
+                .ok_or_else(|| Error::Git("无效的 Excel 工作表路径".into()))?;
             sheets.insert(name, (tag, path));
         }
         Ok(Self {
@@ -1178,7 +1190,6 @@ fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &Ca
     let sheet = &resolved.grid;
     let preferred = session.preferred;
     let sources = session.sources(&sheet.name);
-    let cells: [_; 3] = std::array::from_fn(|s| xml_cells(&xml[s]));
     const BLANK_TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#;
     let foreign = xml[preferred]
         .is_empty()
@@ -1208,8 +1219,48 @@ fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &Ca
         .into_iter()
         .filter_map(|tag| Some((xml_attr_ref(tag, "r")?, tag)))
         .collect();
+    let row_xml = (layout_stable
+        && template_side == Some(preferred)
+        && sources[preferred].is_some_and(|source| {
+            source.start_row == sheet.start_row && source.start_col == sheet.start_col
+        }))
+        .then(|| xml_rows(template));
+    let mut copied_rows = vec![false; sheet.rows.len()];
+    if let Some(rows) = &row_xml {
+        for (index, origins) in resolved.origins.iter().enumerate() {
+            if origins.iter().all(|origin| *origin == Some(preferred))
+                && rows.contains_key(&(sheet.start_row + index as u32))
+            {
+                copied_rows[index] = true;
+            }
+        }
+    }
+    let needed: [_; 3] = std::array::from_fn(|_| HashSet::new());
+    let mut needed = needed;
+    for (r, mapping) in resolved.mapping.rows.iter().enumerate() {
+        if copied_rows[r] {
+            continue;
+        }
+        for column in &resolved.mapping.cols {
+            for side in 0..3 {
+                if let (Some(source), Some(row), Some(col)) = (sources[side], mapping[side], column[side]) {
+                    needed[side].insert(cell_key_at(
+                        source.start_row + row as u32,
+                        source.start_col + col as u32,
+                    ));
+                }
+            }
+        }
+    }
+    let cells: [_; 3] = std::array::from_fn(|s| xml_cells_for_keys(&xml[s], &needed[s]));
     let mut data = String::new();
     for (r, row) in sheet.rows.iter().enumerate() {
+        if copied_rows[r] {
+            if let Some(raw) = row_xml.as_ref().and_then(|rows| rows.get(&(sheet.start_row + r as u32))) {
+                data.push_str(raw);
+                continue;
+            }
+        }
         let mut body = String::new();
         let mapped_row = resolved.mapping.rows[r];
         for (c, value) in row.iter().enumerate() {
@@ -1414,7 +1465,7 @@ fn sanitize_foreign_sheet_xml(xml: &str) -> String {
 
 // Keep cell XML borrowed from the package so a large sheet is not duplicated
 // in a second String for every cell during a merge write.
-fn xml_cells(xml: &str) -> HashMap<u64, &str> {
+fn xml_cells_for_keys<'a>(xml: &'a str, wanted: &HashSet<u64>) -> HashMap<u64, &'a str> {
     let mut output = HashMap::new();
     let mut offset = 0;
     while let Some(start_rel) = xml[offset..].find("<c ") {
@@ -1431,6 +1482,17 @@ fn xml_cells(xml: &str) -> HashMap<u64, &str> {
             offset = open_end;
             continue;
         };
+        if !wanted.contains(&reference) {
+            offset = if xml[start..open_end].ends_with("/>") {
+                open_end
+            } else {
+                xml[open_end..]
+                    .find("</c>")
+                    .map(|end| open_end + end + 4)
+                    .unwrap_or(open_end)
+            };
+            continue;
+        }
         let end = if xml[start..open_end].ends_with("/>") {
             open_end
         } else {
@@ -1440,6 +1502,36 @@ fn xml_cells(xml: &str) -> HashMap<u64, &str> {
                 .unwrap_or(open_end)
         };
         output.insert(reference, &xml[start..end]);
+        offset = end;
+    }
+    output
+}
+
+fn xml_rows(xml: &str) -> HashMap<u32, &str> {
+    let mut output = HashMap::new();
+    let mut offset = 0;
+    while let Some(start_rel) = xml[offset..].find("<row ") {
+        let start = offset + start_rel;
+        let Some(open_end_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + open_end_rel + 1;
+        let Some(number) = xml_attr_ref(&xml[start..open_end], "r")
+            .and_then(|value| value.parse::<u32>().ok())
+            .map(|value| value.saturating_sub(1))
+        else {
+            offset = open_end;
+            continue;
+        };
+        let end = if xml[start..open_end].ends_with("/>") {
+            open_end
+        } else {
+            xml[open_end..]
+                .find("</row>")
+                .map(|end| open_end + end + 6)
+                .unwrap_or(open_end)
+        };
+        output.insert(number, &xml[start..end]);
         offset = end;
     }
     output
@@ -1706,7 +1798,6 @@ mod tests {
         let session = CachedMerge {
             repo: PathBuf::new(),
             file: String::new(),
-            extension: "xlsx".into(),
             preferred: 1,
             mappings,
             fingerprint: String::new(),
@@ -1847,7 +1938,6 @@ mod tests {
         let mut session = CachedMerge {
             repo: PathBuf::new(),
             file: String::new(),
-            extension: "xlsx".into(),
             preferred: 1,
             mappings,
             fingerprint: String::new(),

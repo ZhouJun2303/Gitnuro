@@ -11,6 +11,7 @@ use calamine::{Data, Ods, Reader, Xls, Xlsb, Xlsx};
 use imara_diff::intern::{InternedInput, Interner};
 use imara_diff::{diff, Algorithm};
 use serde::{Deserialize, Serialize};
+use zip::ZipArchive;
 
 use crate::cli::{check_path, check_rev, run};
 use crate::Error;
@@ -21,6 +22,9 @@ const MAX_SHEETS: usize = 64;
 const MAX_ROWS: usize = 5_000;
 const MAX_COLS: usize = 256;
 const MAX_CELLS: usize = 200_000;
+const MAX_MERGE_ROWS: usize = 200_000;
+const MAX_MERGE_CELLS: usize = 2_000_000;
+const MAX_INLINE_XML_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const CELL_ADDED: u8 = 1;
 pub const CELL_REMOVED: u8 = 2;
@@ -207,16 +211,337 @@ fn read_spec(repo: &Path, spec: &str) -> Result<SideBytes, Error> {
 
 /// Parse one workbook. The extension decides which calamine reader to use.
 pub fn parse_workbook(extension: &str, bytes: &[u8]) -> Result<ExcelWorkbook, String> {
+    parse_workbook_with_limits(extension, bytes, MAX_ROWS, MAX_CELLS)
+}
+
+pub(crate) fn parse_workbook_for_merge(extension: &str, bytes: &[u8]) -> Result<ExcelWorkbook, String> {
+    parse_workbook_with_limits(extension, bytes, MAX_MERGE_ROWS, MAX_MERGE_CELLS)
+}
+
+fn parse_workbook_with_limits(
+    extension: &str,
+    bytes: &[u8],
+    max_rows: usize,
+    max_cells: usize,
+) -> Result<ExcelWorkbook, String> {
     match extension.to_ascii_lowercase().as_str() {
-        "xlsx" | "xlsm" | "xlam" => read_book::<Xlsx<Cursor<Vec<u8>>>>(bytes.to_vec()),
-        "xls" | "xla" => read_book::<Xls<Cursor<Vec<u8>>>>(bytes.to_vec()),
-        "xlsb" => read_book::<Xlsb<Cursor<Vec<u8>>>>(bytes.to_vec()),
-        "ods" => read_book::<Ods<Cursor<Vec<u8>>>>(bytes.to_vec()),
+        "xlsx" | "xlsm" | "xlam" => {
+            if let Some(book) = read_inline_xlsx(bytes, max_rows, max_cells) {
+                book
+            } else {
+                read_book::<Xlsx<Cursor<Vec<u8>>>>(bytes.to_vec(), max_rows, max_cells)
+            }
+        }
+        "xls" | "xla" => read_book::<Xls<Cursor<Vec<u8>>>>(bytes.to_vec(), max_rows, max_cells),
+        "xlsb" => read_book::<Xlsb<Cursor<Vec<u8>>>>(bytes.to_vec(), max_rows, max_cells),
+        "ods" => read_book::<Ods<Cursor<Vec<u8>>>>(bytes.to_vec(), max_rows, max_cells),
         other => Err(format!("不支持预览 .{other} 表格")),
     }
 }
 
-fn read_book<R>(bytes: Vec<u8>) -> Result<ExcelWorkbook, String>
+/// Large generated workbooks commonly store every value as an inline string.
+/// Parsing that narrow OOXML shape directly avoids calamine's full range model
+/// and keeps the general calamine path for shared strings, dates and formulas.
+fn read_inline_xlsx(bytes: &[u8], max_rows: usize, max_cells: usize) -> Option<Result<ExcelWorkbook, String>> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let workbook = read_zip_text(&mut archive, "xl/workbook.xml").ok()??;
+    let rels = read_zip_text(&mut archive, "xl/_rels/workbook.xml.rels").ok()??;
+    let relationships = xlsx_xml_tags(&rels, "Relationship");
+    let mut sheets = Vec::new();
+    let mut truncated = false;
+    let mut cells = 0usize;
+    for sheet_tag in xlsx_xml_tags(&workbook, "sheet").into_iter().take(MAX_SHEETS) {
+        let Some(name) = xlsx_xml_attr(sheet_tag, "name").map(xlsx_xml_unescape) else {
+            return Some(Err("无效的 Excel 工作表名称".into()));
+        };
+        let Some(id) = xlsx_xml_attr(sheet_tag, "r:id") else {
+            return Some(Err(format!("{name}: 无效的 Excel 工作表关系")));
+        };
+        let Some(target) = relationships.iter().find_map(|tag| {
+            (xlsx_xml_attr(tag, "Id") == Some(id)).then(|| xlsx_xml_attr(tag, "Target"))
+        }).flatten() else {
+            return Some(Err(format!("{name}: 无效的 Excel 工作表关系")));
+        };
+        let Some(path) = xlsx_relationship_path(target) else {
+            return Some(Err(format!("{name}: 无效的 Excel 工作表路径")));
+        };
+        let Some(xml) = read_zip_text(&mut archive, &path).ok()? else {
+            return None;
+        };
+        let Some((grid, sheet_cells, sheet_truncated)) = parse_inline_sheet(&name, &xml, cells, max_rows, max_cells) else {
+            return None;
+        };
+        cells = cells.saturating_add(sheet_cells);
+        truncated |= sheet_truncated;
+        sheets.push(grid);
+    }
+    if xlsx_xml_tags(&workbook, "sheet").len() > MAX_SHEETS {
+        truncated = true;
+    }
+    Some(Ok(ExcelWorkbook { sheets, truncated }))
+}
+
+fn read_zip_text(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<Option<String>, String> {
+    let Ok(entry) = archive.by_name(path) else {
+        return Ok(None);
+    };
+    if entry.size() > MAX_INLINE_XML_BYTES {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    entry
+        .take(MAX_INLINE_XML_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_INLINE_XML_BYTES {
+        return Ok(None);
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| format!("Excel XML 不是有效的 UTF-8: {path}"))
+}
+
+fn parse_inline_sheet(
+    name: &str,
+    xml: &str,
+    cells_before: usize,
+    max_rows: usize,
+    max_cells: usize,
+) -> Option<(ExcelSheetGrid, usize, bool)> {
+    let (mut start_row, mut start_col) = (0u32, 0u32);
+    if let Some(dimension) = xlsx_xml_tags(xml, "dimension").first() {
+        if let Some(reference) = xlsx_xml_attr(dimension, "ref") {
+            if let Some((start, _)) = reference.split_once(':').or(Some((reference, reference))) {
+                (start_row, start_col) = xlsx_cell_ref(start)?;
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    let mut cells = 0usize;
+    let mut truncated = false;
+    let mut cursor = 0usize;
+    while let Some((row_start, row_open_end)) = xlsx_xml_open_tag(xml, "row", cursor) {
+        let row_tag = &xml[row_start..row_open_end];
+        let row_self_closing = xlsx_xml_self_closing(row_tag);
+        let row_end = if row_self_closing {
+            row_open_end
+        } else {
+            let Some(row_close_rel) = xml[row_open_end..].find("</row>") else {
+                return None;
+            };
+            row_open_end + row_close_rel
+        };
+        let row_number = xlsx_xml_attr(&xml[row_start..row_open_end], "r")
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(start_row + rows.len() as u32 + 1)
+            .saturating_sub(1);
+        if row_number < start_row {
+            cursor = if row_self_closing { row_end } else { row_end + 6 };
+            continue;
+        }
+        let row_index = row_number.saturating_sub(start_row) as usize;
+        if row_index >= max_rows {
+            truncated = true;
+            break;
+        }
+        if rows.len() <= row_index {
+            rows.resize_with(row_index + 1, Vec::new);
+        }
+        let mut values = Vec::new();
+        let mut cell_cursor = row_open_end;
+        while let Some((cell_start, cell_open_end)) = xlsx_xml_open_tag_in(xml, "c", cell_cursor, row_end) {
+            let cell_tag = &xml[cell_start..cell_open_end];
+            let cell_self_closing = xlsx_xml_self_closing(cell_tag);
+            let cell_end = if cell_self_closing {
+                cell_open_end
+            } else {
+                let Some(cell_close_rel) = xml[cell_open_end..row_end].find("</c>") else {
+                    return None;
+                };
+                cell_open_end + cell_close_rel
+            };
+            let cell_body = &xml[cell_open_end..cell_end];
+            if xlsx_xml_attr(cell_tag, "t") != Some("inlineStr") {
+                return None;
+            }
+            let Some(reference) = xlsx_xml_attr(cell_tag, "r").and_then(xlsx_cell_ref) else {
+                return None;
+            };
+            if reference.0 < start_row || reference.1 < start_col {
+                cell_cursor = if cell_self_closing { cell_end } else { cell_end + 4 };
+                continue;
+            }
+            let col = reference.1.saturating_sub(start_col) as usize;
+            if col >= MAX_COLS {
+                truncated = true;
+                cell_cursor = if cell_self_closing { cell_end } else { cell_end + 4 };
+                continue;
+            }
+            if values.len() <= col {
+                values.resize(col + 1, String::new());
+            }
+            values[col] = xlsx_inline_text(cell_body);
+            cell_cursor = if cell_self_closing { cell_end } else { cell_end + 4 };
+        }
+        while matches!(values.last(), Some(value) if value.is_empty()) {
+            values.pop();
+        }
+        if cells_before.saturating_add(cells).saturating_add(values.len()) > max_cells {
+            truncated = true;
+            break;
+        }
+        cells += values.len();
+        rows[row_index] = values;
+        cursor = if row_self_closing { row_end } else { row_end + 6 };
+    }
+    while matches!(rows.last(), Some(row) if row.is_empty()) {
+        rows.pop();
+    }
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    for row in &mut rows {
+        row.resize(cols, String::new());
+    }
+    Some((ExcelSheetGrid { name: name.to_string(), start_row, start_col, cols, rows }, cells, truncated))
+}
+
+fn xlsx_xml_self_closing(tag: &str) -> bool {
+    tag.trim_end().ends_with("/>")
+}
+
+pub(crate) fn xlsx_relationship_path(target: &str) -> Option<String> {
+    let target = if target.starts_with('/') {
+        target.trim_start_matches('/').to_string()
+    } else {
+        format!("xl/{target}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn xlsx_xml_open_tag(xml: &str, name: &str, from: usize) -> Option<(usize, usize)> {
+    xlsx_xml_open_tag_in(xml, name, from, xml.len())
+}
+
+fn xlsx_xml_open_tag_in(xml: &str, name: &str, from: usize, end: usize) -> Option<(usize, usize)> {
+    let needle = format!("<{name} ");
+    let start = from + xml[from..end].find(&needle)?;
+    let open_end = start + xml[start..end].find('>')? + 1;
+    Some((start, open_end))
+}
+
+fn xlsx_xml_tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
+    let needle = format!("<{name} ");
+    let mut tags = Vec::new();
+    let mut offset = 0;
+    while let Some(relative) = xml[offset..].find(&needle) {
+        let start = offset + relative;
+        let Some(end) = xml[start..].find('>') else { break };
+        tags.push(&xml[start..start + end + 1]);
+        offset = start + end + 1;
+    }
+    tags
+}
+
+fn xlsx_xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let mut offset = 0;
+    while let Some(relative) = tag[offset..].find(name) {
+        let start = offset + relative;
+        let before = start.checked_sub(1).and_then(|index| tag.as_bytes().get(index));
+        let value_start = start + name.len();
+        if before.is_some_and(|byte| byte.is_ascii_whitespace())
+            && tag[value_start..].starts_with("=\"")
+        {
+            let value_start = value_start + 2;
+            let end = tag[value_start..].find('"')?;
+            return Some(&tag[value_start..value_start + end]);
+        }
+        offset = value_start;
+    }
+    None
+}
+
+fn xlsx_xml_unescape(value: &str) -> String {
+    xlsx_decode_entities(value)
+}
+
+fn xlsx_inline_text(cell: &str) -> String {
+    let mut result = String::new();
+    let mut cursor = 0;
+    while let Some(relative) = cell[cursor..].find("<t") {
+        let start = cursor + relative;
+        let Some(open_end_rel) = cell[start..].find('>') else { break };
+        let open_end = start + open_end_rel + 1;
+        let Some(close_rel) = cell[open_end..].find("</t>") else { break };
+        let close = open_end + close_rel;
+        result.push_str(&xlsx_decode_entities(&cell[open_end..close]));
+        cursor = close + 4;
+    }
+    result
+}
+
+fn xlsx_decode_entities(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_string();
+    }
+    let mut result = String::with_capacity(value.len());
+    let mut cursor = 0;
+    while let Some(relative) = value[cursor..].find('&') {
+        let start = cursor + relative;
+        result.push_str(&value[cursor..start]);
+        let Some(end_rel) = value[start..].find(';') else {
+            result.push_str(&value[start..]);
+            return result;
+        };
+        let end = start + end_rel;
+        let entity = &value[start + 1..end];
+        let decoded = if entity == "amp" { Some('&') }
+            else if entity == "lt" { Some('<') }
+            else if entity == "gt" { Some('>') }
+            else if entity == "quot" { Some('"') }
+            else if entity == "apos" { Some('\'') }
+            else if let Some(number) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+                u32::from_str_radix(number, 16).ok().and_then(char::from_u32)
+            } else if let Some(number) = entity.strip_prefix('#') {
+                number.parse::<u32>().ok().and_then(char::from_u32)
+            } else { None };
+        if let Some(decoded) = decoded { result.push(decoded); } else { result.push_str(&value[start..=end]); }
+        cursor = end + 1;
+    }
+    result.push_str(&value[cursor..]);
+    result
+}
+
+fn xlsx_cell_ref(reference: &str) -> Option<(u32, u32)> {
+    let bytes = reference.as_bytes();
+    let mut index = 0;
+    let mut column = 0u32;
+    while let Some(&byte) = bytes.get(index) {
+        let upper = byte.to_ascii_uppercase();
+        if !upper.is_ascii_uppercase() { break; }
+        column = column.checked_mul(26)?.checked_add((upper - b'A' + 1) as u32)?;
+        index += 1;
+    }
+    let start = index;
+    let mut row = 0u32;
+    while let Some(&byte) = bytes.get(index) {
+        if !byte.is_ascii_digit() { return None; }
+        row = row.checked_mul(10)?.checked_add((byte - b'0') as u32)?;
+        index += 1;
+    }
+    if start == 0 || index == start || row == 0 || column == 0 { return None; }
+    Some((row - 1, column - 1))
+}
+
+fn read_book<R>(bytes: Vec<u8>, max_rows: usize, max_cells: usize) -> Result<ExcelWorkbook, String>
 where
     R: Reader<Cursor<Vec<u8>>>,
     R::Error: std::fmt::Display,
@@ -234,7 +559,7 @@ where
         let (start_row, start_col) = range.start().unwrap_or((0, 0));
         let mut rows: Vec<Vec<String>> = Vec::new();
         for row in range.rows() {
-            if rows.len() >= MAX_ROWS {
+            if rows.len() >= max_rows {
                 truncated = true;
                 break;
             }
@@ -246,7 +571,7 @@ where
             while matches!(values.last(), Some(value) if value.is_empty()) {
                 values.pop();
             }
-            if cells + values.len() > MAX_CELLS {
+            if cells + values.len() > max_cells {
                 truncated = true;
                 break;
             }
