@@ -31,6 +31,25 @@
   white-space: nowrap;
 }
 
+.excel-merge-selection-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: min(100%, 520px);
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm, 3px);
+  background: color-mix(in srgb, var(--selection) 36%, var(--elevated));
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.excel-merge-selection-tools span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.excel-merge-selection-tools button { height: 21px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--elevated); color: var(--text); font-size: 10px; cursor: pointer; }
+.excel-merge-selection-tools button:hover { border-color: var(--accent); background: var(--selection); }
+.excel-merge-selection-tools button.clear { padding-inline: 5px; color: var(--text-secondary); }
+
 .excel-merge-top { flex: 1; min-height: 180px; margin-top: 4px; }
 .excel-merge-top .merge-column,
 .excel-merge-top .merge-result-pane { min-width: 0; min-height: 0; background: var(--canvas); }
@@ -51,6 +70,29 @@
   border-top: 1px solid var(--line);
   background: var(--chrome);
 }
+
+.excel-merge-details {
+  position: absolute;
+  right: 14px;
+  bottom: 166px;
+  z-index: 15;
+  width: min(680px, calc(100% - 28px));
+  max-height: min(390px, calc(100% - 210px));
+  overflow: auto;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius, 4px);
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm, 0 8px 24px rgba(0, 0, 0, 0.18));
+}
+
+.excel-merge-details header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); color: var(--text-secondary); font-size: 11px; }
+.excel-merge-details header button { width: 22px; height: 22px; border: 0; border-radius: 3px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.excel-merge-details header button:hover { background: var(--hover); color: var(--text); }
+.excel-merge-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+.excel-merge-details-grid > div { min-width: 0; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.excel-merge-details-grid > div:nth-child(odd) { border-right: 1px solid var(--line); }
+.excel-merge-details-grid strong { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 10.5px; }
+.excel-merge-details-grid pre { max-height: 160px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11px; color: var(--text); }
 
 .excel-merge-decision {
   display: grid;
@@ -80,6 +122,24 @@
 
 .excel-merge-result-cell input { width: 100%; height: 100%; box-sizing: border-box; border: 0; padding: 0 7px; outline: 0; background: transparent; color: var(--text); font: inherit; line-height: 23px; }
 .excel-merge-result-cell input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+.excel-merge-source-cell { padding: 0; background: var(--elevated); }
+.excel-merge-source-cell input { width: 100%; height: 100%; box-sizing: border-box; border: 0; padding: 0 7px; outline: 0; background: transparent; color: var(--text); font: inherit; line-height: 23px; }
+.excel-merge-source-cell input:focus { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); }
+.excel-merge-cell.excel-merge-selected,
+.excel-merge-selected { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
+
+.excel-merge-row-added .excel-cell { background: color-mix(in srgb, var(--diff-add) 72%, var(--elevated)); border-top: 1px solid var(--added); border-bottom-color: color-mix(in srgb, var(--added) 42%, var(--line)); }
+.excel-merge-row-removed .excel-cell { background: color-mix(in srgb, var(--diff-del) 72%, var(--elevated)); border-top: 1px solid var(--deleted); border-bottom-color: color-mix(in srgb, var(--deleted) 42%, var(--line)); }
+.excel-merge-row-selected .excel-cell { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 55%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+.excel-merge-row-added .excel-gutter { color: var(--added); font-weight: 700; }
+.excel-merge-row-removed .excel-gutter { color: var(--deleted); font-weight: 700; }
+
+.excel-merge-panel .excel-col-head.selected,
+.excel-merge-panel .excel-gutter.selected { background: var(--selection); color: var(--text); font-weight: 700; }
+.excel-merge-panel .excel-col-head { padding: 0; border-top: 0; border-left: 0; border-radius: 0; background: var(--panel-head); cursor: pointer; }
+.excel-merge-panel .excel-gutter { padding: 0; border-top: 0; border-left: 0; border-radius: 0; cursor: pointer; font: inherit; }
+.excel-merge-panel .excel-col-head.added { color: var(--added); background: color-mix(in srgb, var(--diff-add) 72%, var(--panel-head)); }
+.excel-merge-panel .excel-col-head.removed { color: var(--deleted); background: color-mix(in srgb, var(--diff-del) 72%, var(--panel-head)); text-decoration: line-through; }
 
 .excel-merge-source-actions { position: absolute; right: 2px; bottom: 2px; z-index: 3; display: flex; gap: 1px; opacity: 0; pointer-events: none; transition: opacity 100ms ease; }
 .excel-merge-result-cell:hover .excel-merge-source-actions,

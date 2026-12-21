@@ -14,3 +14,17 @@ test("Excel merge opens a three-way editable preview", async ({ page }) => {
   await expect(page.locator(".excel-merge-result-cell.excel-merge-resolved").first()).toBeVisible();
   await expect(page.locator(".excel-merge-footer .commit")).toBeEnabled();
 });
+
+test("Excel merge keeps source panes editable and supports full-cell and batch selection", async ({ page }) => {
+  await openLabScene(page, "excel-merge", ".excel-merge-panel");
+  await expect(page.locator(".excel-merge-source-grid input").first()).toBeEditable();
+  await page.locator(".excel-merge-source-grid input").first().click();
+  await expect(page.locator(".excel-merge-panel .pane-chip").filter({ hasText: /查看完整|View full/ })).toBeEnabled();
+  await page.locator(".excel-merge-panel .pane-chip").filter({ hasText: /查看完整|View full/ }).click();
+  await expect(page.locator(".excel-merge-details")).toBeVisible();
+  await page.locator(".excel-merge-details header button").click();
+  await page.locator(".excel-merge-result-grid .excel-gutter").nth(1).click();
+  await page.locator(".excel-merge-result-grid .excel-gutter").nth(2).click({ modifiers: ["Shift"] });
+  await expect(page.locator(".excel-merge-selection-tools")).toBeVisible();
+  await expect(page.locator(".excel-merge-result-grid .excel-gutter.selected")).toHaveCount(2);
+});

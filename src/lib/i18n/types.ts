@@ -1250,12 +1250,18 @@ export type Messages = {
     excelUnresolved: string;
     excelEmpty: string;
     excelConflictCell: string;
+    excelConflictRow: string;
+    excelConflictColumn: string;
     excelConflictSheet: string;
     excelConflictType: string;
     excelOperation: string;
     excelAutoMerge: string;
     excelSourcePane: string;
     excelEditableHint: string;
+    excelViewFull: string;
+    excelSelection: string;
+    excelRows: string;
+    excelColumns: string;
     result: string;
     verticalTabs: string;
     showSpace: string;

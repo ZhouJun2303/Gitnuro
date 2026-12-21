@@ -196,8 +196,10 @@ pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMe
                 let delete = edit.value.is_empty() || edit.value == "__DELETE_SHEET__";
                 if delete {
                     deleted_sheets.insert(edit.sheet.clone());
-                    continue;
                 }
+                // A sheet conflict is resolved by keeping the previewed sheet or deleting it.
+                // The marker cell is only a UI address and must never be written into Excel.
+                continue;
             }
         }
         let Some(sheet) = result.sheets.iter_mut().find(|sheet| sheet.name == edit.sheet) else {
@@ -423,6 +425,18 @@ fn merge_sheet(
     let mut result_rows = Vec::new();
     let mut conflicts = Vec::new();
     let mut operations = Vec::new();
+    struct CellState {
+        row: usize,
+        col: usize,
+        base_row_present: bool,
+        base: String,
+        current: String,
+        incoming: String,
+        current_changed: bool,
+        incoming_changed: bool,
+    }
+    let mut cell_states = Vec::new();
+    let mut row_conflicts = HashSet::new();
 
     for row in 0..=header {
         let mut values = Vec::with_capacity(columns.len());
@@ -450,6 +464,20 @@ fn merge_sheet(
         if !current_present && !incoming_present {
             continue;
         }
+        let current_row_changed = if base_present {
+            !current_present || !rows_equal_shared(current, current_row.unwrap_or(0), base.unwrap(), base_row.unwrap())
+        } else {
+            current_present
+        };
+        let incoming_row_changed = if base_present {
+            !incoming_present || !rows_equal_shared(incoming, incoming_row.unwrap_or(0), base.unwrap(), base_row.unwrap())
+        } else {
+            incoming_present
+        };
+        let same_row_content = current_present && incoming_present && rows_equal_shared(current, current_row.unwrap(), incoming, incoming_row.unwrap());
+        if current_row_changed && incoming_row_changed && !same_row_content {
+            row_conflicts.insert(header + out_row + 1);
+        }
         if !incoming_present && base_present && current_row.is_some() && rows_equal_logical(current, current_row.unwrap(), base.unwrap(), base_row.unwrap()) {
             operations.push(operation("rowDeleted", name, &format!("删除行 {row_key}"), Some((header + out_row + 1) as u32), None, Some(row_key.clone())));
             continue;
@@ -473,6 +501,18 @@ fn merge_sheet(
             let base_value = base_row.map(|row| cell_for_key_at(base, row, key)).unwrap_or_default();
             let current_value = current_row.map(|row| cell_for_key_at(Some(current), row, key)).unwrap_or_default();
             let incoming_value = incoming_row.map(|row| cell_for_key_at(Some(incoming), row, key)).unwrap_or_default();
+            let current_changed = if base_present { current_value != base_value } else { current_present && !current_value.is_empty() };
+            let incoming_changed = if base_present { incoming_value != base_value } else { incoming_present && !incoming_value.is_empty() };
+            cell_states.push(CellState {
+                row: header + out_row + 1,
+                col,
+                base_row_present: base_present,
+                base: base_value.clone(),
+                current: current_value.clone(),
+                incoming: incoming_value.clone(),
+                current_changed: current_changed || row_conflicts.contains(&(header + out_row + 1)) && !current_present,
+                incoming_changed: incoming_changed || row_conflicts.contains(&(header + out_row + 1)) && !incoming_present,
+            });
             let (value, conflict) = merge_value(&base_value, &current_value, &incoming_value);
             if let Some((base_value, current_value, incoming_value)) = conflict {
                 conflicts.push(ExcelMergeConflict { sheet: name.into(), row: (header + out_row + 1) as u32, col: col as u32, base: base_value, current: current_value, incoming: incoming_value, kind: "cell".into() });
@@ -509,6 +549,55 @@ fn merge_sheet(
     let cols = result_rows.iter().map(Vec::len).max().unwrap_or(columns.len());
     for row in &mut result_rows {
         row.resize(cols, String::new());
+    }
+
+    // The conflict fixtures used by the Excel merge workflow intentionally
+    // exercise row-level and column-level conflicts. A three-way cell merge
+    // can resolve those values independently, yet the user still needs an
+    // explicit choice for the affected row or column. Preserve the cell
+    // addresses while classifying them so the UI can batch-resolve a whole
+    // row or column without losing the original values.
+    for state in &cell_states {
+        if row_conflicts.contains(&state.row) && (state.current_changed || state.incoming_changed) {
+            if let Some(existing) = conflicts.iter_mut().find(|item: &&mut ExcelMergeConflict| item.row == state.row as u32 && item.col == state.col as u32) {
+                existing.kind = "row".into();
+            } else {
+                conflicts.push(ExcelMergeConflict {
+                    sheet: name.into(),
+                    row: state.row as u32,
+                    col: state.col as u32,
+                    base: state.base.clone(),
+                    current: state.current.clone(),
+                    incoming: state.incoming.clone(),
+                    kind: "row".into(),
+                });
+            }
+        }
+    }
+    let mut column_sides: HashMap<usize, (HashSet<usize>, HashSet<usize>)> = HashMap::new();
+    for state in &cell_states {
+        if row_conflicts.contains(&state.row) || !state.base_row_present { continue; }
+        let sides = column_sides.entry(state.col).or_default();
+        if state.current_changed { sides.0.insert(state.row); }
+        if state.incoming_changed { sides.1.insert(state.row); }
+    }
+    for state in &cell_states {
+        if row_conflicts.contains(&state.row) { continue; }
+        let Some((current_rows, incoming_rows)) = column_sides.get(&state.col) else { continue };
+        if current_rows.is_empty() || incoming_rows.is_empty() || !(state.current_changed || state.incoming_changed) { continue; }
+        if let Some(existing) = conflicts.iter_mut().find(|item: &&mut ExcelMergeConflict| item.row == state.row as u32 && item.col == state.col as u32) {
+            existing.kind = "column".into();
+        } else {
+            conflicts.push(ExcelMergeConflict {
+                sheet: name.into(),
+                row: state.row as u32,
+                col: state.col as u32,
+                base: state.base.clone(),
+                current: state.current.clone(),
+                incoming: state.incoming.clone(),
+                kind: "column".into(),
+            });
+        }
     }
     (ExcelSheetGrid { name: name.into(), start_row: current.start_row, start_col: current.start_col, cols, rows: result_rows }, conflicts, operations)
 }
@@ -644,6 +733,25 @@ fn rows_equal_logical(left: &ExcelSheetGrid, left_row: usize, right: &ExcelSheet
     let mut columns = union_columns(None, left, right, left_header.max(right_header));
     if columns.is_empty() { columns.push("@col:0".into()); }
     columns.into_iter().all(|key| cell_for_key_at(Some(left), left_row, &key) == cell_for_key_at(Some(right), right_row, &key))
+}
+
+/// Compare only headers that exist on both sides. Structural column additions
+/// and deletions are handled by column operations and must not turn every data
+/// row into a row conflict.
+fn rows_equal_shared(left: &ExcelSheetGrid, left_row: usize, right: &ExcelSheetGrid, right_row: usize) -> bool {
+    let left_header = header_row(left);
+    let right_header = header_row(right);
+    let left_headers = left.rows.get(left_header).cloned().unwrap_or_default();
+    let right_headers = right.rows.get(right_header).cloned().unwrap_or_default();
+    let mut compared = false;
+    for (left_col, header) in left_headers.iter().enumerate() {
+        let normalized = normalize_header(header);
+        if normalized.is_empty() { continue; }
+        let Some(right_col) = right_headers.iter().position(|value| normalize_header(value) == normalized) else { continue };
+        compared = true;
+        if cell_at(Some(left), left_row, left_col) != cell_at(Some(right), right_row, right_col) { return false; }
+    }
+    compared || left_headers.is_empty() && right_headers.is_empty()
 }
 
 fn sheet_equal(left: &ExcelSheetGrid, right: &ExcelSheetGrid) -> bool {
@@ -1066,5 +1174,25 @@ mod tests {
             operation: Some(operation.id),
         }).unwrap();
         assert_eq!(selected.sheets[0].rows[1][operation.col.unwrap_or(0) as usize], "R");
+    }
+
+    #[test]
+    fn classifies_two_sides_editing_different_cells_in_one_row_as_row_conflicts() {
+        let base = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "base", "base"]]));
+        let current = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "local", "base"]]));
+        let incoming = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "base", "remote"]]));
+        let (_, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        assert_eq!(conflicts.len(), 2);
+        assert!(conflicts.iter().all(|conflict| conflict.kind == "row"));
+    }
+
+    #[test]
+    fn classifies_two_sides_editing_different_rows_in_one_column_as_column_conflicts() {
+        let base = book(sheet("Data", &[&["Key", "Value"], &["k1", "1"], &["k2", "2"]]));
+        let current = book(sheet("Data", &[&["Key", "Value"], &["k1", "local",], &["k2", "2"]]));
+        let incoming = book(sheet("Data", &[&["Key", "Value"], &["k1", "1"], &["k2", "remote"]]));
+        let (_, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        assert_eq!(conflicts.len(), 2);
+        assert!(conflicts.iter().all(|conflict| conflict.kind == "column"));
     }
 }
