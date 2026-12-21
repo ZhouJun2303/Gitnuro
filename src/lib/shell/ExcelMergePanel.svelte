@@ -204,13 +204,15 @@
     if (!sourceSheet || !outputSheet) return { row, col };
     const sourceLookup = sheetLookup(sourceSheet);
     const outputLookup = sheetLookup(outputSheet);
+    const originalOutputSheet = findSheet(originalResult, outputSheet.name) ?? outputSheet;
+    const originalOutputLookup = sheetLookup(originalOutputSheet);
     let sourceRow = row;
     if (row > outputLookup.header && outputLookup.rowKeyByIndex[row]) {
       sourceRow = sourceLookup.rowByKey.get(outputLookup.rowKeyByIndex[row]) ?? -1;
     } else {
       sourceRow = Math.min(row, sourceLookup.header);
     }
-    const outputColumnKey = outputLookup.columnKeyByIndex[col] ?? `@col:${col}`;
+    const outputColumnKey = originalOutputLookup.columnKeyByIndex[col] ?? `@col:${col}`;
     return { row: sourceRow, col: sourceLookup.columnByKey.get(outputColumnKey) ?? col };
   }
 
