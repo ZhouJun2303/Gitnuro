@@ -609,37 +609,76 @@ fn header_row(sheet: &ExcelSheetGrid) -> usize {
 }
 
 fn union_columns(base: Option<&ExcelSheetGrid>, current: &ExcelSheetGrid, incoming: &ExcelSheetGrid, _header: usize) -> Vec<String> {
-    let mut columns = Vec::new();
-    for sheet in [Some(current), Some(incoming), base] {
-        let Some(sheet) = sheet else { continue };
-        let row = sheet.rows.get(header_row(sheet));
-        for index in 0..sheet.cols.max(row.map_or(0, Vec::len)) {
-            let raw = row.and_then(|row| row.get(index)).cloned().unwrap_or_default();
-            let key = normalize_header(&raw);
-            let key = if key.is_empty() { format!("@col:{index}") } else { key };
-            if !columns.contains(&key) {
-                columns.push(key);
-            }
-        }
-    }
-    columns
+    let base_keys = base.map(column_keys).unwrap_or_default();
+    let current_keys = column_keys(current);
+    let incoming_keys = column_keys(incoming);
+    ordered_union(&base_keys, &current_keys, &incoming_keys)
 }
 
 fn union_rows(base: Option<&ExcelSheetGrid>, current: &ExcelSheetGrid, incoming: &ExcelSheetGrid, _header: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    for sheet in [Some(current), Some(incoming), base] {
-        let Some(sheet) = sheet else { continue };
-        let header = header_row(sheet);
-        for row in (header + 1)..sheet.rows.len() {
+    let base_keys = base.map(row_keys).unwrap_or_default();
+    let current_keys = row_keys(current);
+    let incoming_keys = row_keys(incoming);
+    ordered_union(&base_keys, &current_keys, &incoming_keys)
+}
+
+fn column_keys(sheet: &ExcelSheetGrid) -> Vec<String> {
+    let row = sheet.rows.get(header_row(sheet));
+    (0..sheet.cols.max(row.map_or(0, Vec::len)))
+        .map(|index| {
+            let raw = row.and_then(|row| row.get(index)).cloned().unwrap_or_default();
+            let key = normalize_header(&raw);
+            if key.is_empty() { format!("@col:{index}") } else { key }
+        })
+        .collect()
+}
+
+fn row_keys(sheet: &ExcelSheetGrid) -> Vec<String> {
+    let header = header_row(sheet);
+    ((header + 1)..sheet.rows.len())
+        .map(|row| {
             let raw = sheet.rows[row].first().cloned().unwrap_or_default();
             let key = normalize_key(&raw);
-            let key = if key.is_empty() { format!("@row:{}", row.saturating_sub(header + 1)) } else { format!("{key}#{}", occurrence_before(sheet, header, row, &key)) };
-            if !rows.contains(&key) {
-                rows.push(key);
+            if key.is_empty() {
+                format!("@row:{}", row.saturating_sub(header + 1))
+            } else {
+                format!("{key}#{}", occurrence_before(sheet, header, row, &key))
             }
+        })
+        .collect()
+}
+
+/// Keep the base sequence stable and insert branch-only keys beside the next
+/// base key seen by that branch. This matches the placement users see in the
+/// two-way Excel diff when both branches add rows or columns at different spots.
+fn ordered_union(base: &[String], current: &[String], incoming: &[String]) -> Vec<String> {
+    let mut result = base.to_vec();
+    let base_keys: HashSet<&str> = base.iter().map(String::as_str).collect();
+    let mut present: HashSet<String> = result.iter().cloned().collect();
+
+    for keys in [current, incoming] {
+        for (index, key) in keys.iter().enumerate() {
+            if present.contains(key) {
+                continue;
+            }
+            let anchor = keys[index + 1..]
+                .iter()
+                .find(|candidate| base_keys.contains(candidate.as_str()))
+                .cloned();
+            let insertion = if let Some(anchor_key) = &anchor {
+                result.iter().position(|item| item == anchor_key).unwrap_or(result.len())
+            } else {
+                result
+                    .iter()
+                    .rposition(|item| base_keys.contains(item.as_str()))
+                    .map(|index| index + 1)
+                    .unwrap_or(result.len())
+            };
+            result.insert(insertion.min(result.len()), key.clone());
+            present.insert(key.clone());
         }
     }
-    rows
+    result
 }
 
 fn occurrence_before(sheet: &ExcelSheetGrid, header: usize, row: usize, key: &str) -> usize {
@@ -1101,6 +1140,77 @@ fn copy_vba_part(repo: &Path, file: &str) -> Result<Option<Vec<u8>>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordered_union_keeps_branch_insertions_next_to_base_rows() {
+        let base = ["k1", "k2", "k3", "k4", "k5", "k6"];
+        let current = ["k1", "k1-local", "k2", "k3", "k4", "k4-local", "k5", "k6"];
+        let incoming = ["k1", "k2", "k3", "k3-remote", "k4", "k5", "k6", "k6-remote"];
+        assert_eq!(
+            ordered_union(&base.map(String::from), &current.map(String::from), &incoming.map(String::from)),
+            ["k1", "k1-local", "k2", "k3", "k3-remote", "k4", "k4-local", "k5", "k6", "k6-remote"]
+                .map(String::from),
+        );
+    }
+
+    #[test]
+    fn ordered_union_preserves_order_for_two_insertions_at_one_anchor() {
+        let base = ["k1", "k2"];
+        let current = ["k1", "local-a", "local-b", "k2"];
+        let incoming = ["k1", "remote-a", "remote-b", "k2"];
+        assert_eq!(
+            ordered_union(&base.map(String::from), &current.map(String::from), &incoming.map(String::from)),
+            ["k1", "local-a", "local-b", "remote-a", "remote-b", "k2"].map(String::from),
+        );
+    }
+
+    #[test]
+    fn merge_result_uses_the_same_inserted_row_order_as_diff() {
+        let base = book(sheet(
+            "Data",
+            &[
+                &["Key", "名称"],
+                &["k1", "苹果"],
+                &["k2", "香蕉"],
+                &["k3", "橙子"],
+                &["k4", "葡萄"],
+                &["k5", "西瓜"],
+                &["k6", "草莓"],
+            ],
+        ));
+        let current = book(sheet(
+            "Data",
+            &[
+                &["Key", "名称"],
+                &["k1", "苹果"],
+                &["k1-local", "本地新增1"],
+                &["k2", "香蕉"],
+                &["k3", "橙子"],
+                &["k4", "葡萄"],
+                &["k4-local", "本地新增2"],
+                &["k5", "西瓜"],
+                &["k6", "草莓"],
+            ],
+        ));
+        let incoming = book(sheet(
+            "Data",
+            &[
+                &["Key", "名称"],
+                &["k1", "苹果"],
+                &["k2", "香蕉"],
+                &["k3", "橙子"],
+                &["k3-remote", "线上新增1"],
+                &["k4", "葡萄"],
+                &["k5", "西瓜"],
+                &["k6", "草莓"],
+                &["k6-remote", "线上新增2"],
+            ],
+        ));
+        let (merged, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        assert!(conflicts.is_empty());
+        let ids: Vec<_> = merged.sheets[0].rows.iter().skip(1).map(|row| row[0].as_str()).collect();
+        assert_eq!(ids, ["k1", "k1-local", "k2", "k3", "k3-remote", "k4", "k4-local", "k5", "k6", "k6-remote"]);
+    }
 
     fn sheet(name: &str, rows: &[&[&str]]) -> ExcelSheetGrid {
         let cols = rows.iter().map(|row| row.len()).max().unwrap_or(0);

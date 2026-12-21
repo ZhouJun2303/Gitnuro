@@ -1111,6 +1111,21 @@ fn run_prepared_output(
         return Ok((output, true));
     }
     let stderr_text = settle_stderr(&output.stderr);
+    // A read cancelled by the repository scheduler can terminate Git before it
+    // writes anything. Treat that process exit as an internal cancellation so
+    // the replaced history request does not surface a misleading "git failed"
+    // banner to the user.
+    if !output.status.success()
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+        && check_cancelled().is_err()
+    {
+        flow_command.finish(false, &output.stderr);
+        if let Some(hook) = TRACE.get() {
+            hook(args, elapsed, false, "awegit:cancelled:");
+        }
+        return Err(Error::Git("awegit:cancelled:".into()));
+    }
     // Git for Windows can exit 0 after `checkout` while leaving the locked file
     // unchanged. The unlink message is still the failure the user has to see.
     let locked = if !allow_failure && output.status.success() {

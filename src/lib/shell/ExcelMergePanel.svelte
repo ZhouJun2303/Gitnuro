@@ -6,7 +6,7 @@
   import "./ExcelMergePanel.css";
 
   type ExcelMergeConflict = { sheet: string; row: number; col: number; base: string; current: string; incoming: string; kind?: string };
-  type ExcelMergeEdit = { sheet: string; row: number; col: number; value: string; source?: string; operation?: string };
+  type ExcelMergeEdit = { sheet: string; row: number; col: number; value: string; source?: string; displaySource?: string; operation?: string };
   type ExcelMergeOperation = { id: string; kind: string; sheet: string; detail: string; row?: number; col?: number; key?: string };
   type ExcelMergePreview = {
     sessionId: string;
@@ -143,6 +143,45 @@
     return value.trim().toLowerCase().replace(/\s+/g, " ");
   }
 
+  type SheetLookup = {
+    header: number;
+    rowByKey: Map<string, number>;
+    rowKeyByIndex: string[];
+    columnByKey: Map<string, number>;
+    columnKeyByIndex: string[];
+  };
+
+  const sheetLookups = new WeakMap<object, SheetLookup>();
+
+  function sheetLookup(sheet: ExcelSheetGrid): SheetLookup {
+    const cached = sheetLookups.get(sheet);
+    if (cached) return cached;
+    const header = Math.max(0, headerRow(sheet));
+    const rowByKey = new Map<string, number>();
+    const rowKeyByIndex: string[] = [];
+    const occurrences = new Map<string, number>();
+    for (let row = header + 1; row < sheet.rows.length; row += 1) {
+      const raw = normalizedHeader(sheet.rows[row]?.[0] ?? "");
+      const occurrence = (occurrences.get(raw) ?? 0) + 1;
+      occurrences.set(raw, occurrence);
+      const key = raw ? `${raw}#${occurrence}` : `@row:${row - header - 1}`;
+      rowByKey.set(key, row);
+      rowKeyByIndex[row] = key;
+    }
+    const columnByKey = new Map<string, number>();
+    const columnKeyByIndex: string[] = [];
+    const headerValues = sheet.rows[header] ?? [];
+    for (let col = 0; col < Math.max(sheet.cols, headerValues.length); col += 1) {
+      const raw = normalizedHeader(headerValues[col] ?? "");
+      const key = raw || `@col:${col}`;
+      if (!columnByKey.has(key)) columnByKey.set(key, col);
+      columnKeyByIndex[col] = key;
+    }
+    const lookup = { header, rowByKey, rowKeyByIndex, columnByKey, columnKeyByIndex };
+    sheetLookups.set(sheet, lookup);
+    return lookup;
+  }
+
   function backendSourceForDisplay(source: "base" | "current" | "incoming") {
     if (source === "base" || preview?.baseSide !== "theirs") return source;
     return source === "current" ? "incoming" : "current";
@@ -152,72 +191,27 @@
     return source === "current" ? currentSheet : incomingSheet;
   }
 
-  function rowOccurrence(sheet: ExcelSheetGrid, row: number, header: number, key: string) {
-    let occurrence = 0;
-    for (let index = header + 1; index <= row; index += 1) {
-      if (normalizedHeader(sheet.rows[index]?.[0] ?? "") === normalizedHeader(key)) occurrence += 1;
-    }
-    return Math.max(1, occurrence);
-  }
-
-  function sourceToResultCell(source: "current" | "incoming", row: number, col: number) {
-    const sourceSheet = displayedSourceSheet(source);
-    const outputSheet = activeSheet;
-    if (!sourceSheet || !outputSheet) return { row, col };
-    const sourceHeader = Math.max(0, headerRow(sourceSheet));
-    const outputHeader = Math.max(0, headerRow(outputSheet));
-    let outputRow = row;
-    if (row > sourceHeader) {
-      const id = sourceSheet.rows[row]?.[0] ?? "";
-      if (id.trim()) {
-        const occurrence = rowOccurrence(sourceSheet, row, sourceHeader, id);
-        const matches = outputSheet.rows.findIndex((candidate, index) => index > outputHeader && normalizedHeader(candidate[0] ?? "") === normalizedHeader(id)
-          && rowOccurrence(outputSheet, index, outputHeader, id) === occurrence);
-        if (matches >= 0) outputRow = matches;
-      }
-    } else {
-      outputRow = Math.min(row, outputHeader);
-    }
-    const header = sourceSheet.rows[sourceHeader] ?? [];
-    const sourceHeaderValue = normalizedHeader(header[col] ?? "");
-    const outputHeaderRow = outputSheet.rows[outputHeader] ?? [];
-    const outputCol = sourceHeaderValue
-      ? outputHeaderRow.findIndex((value) => normalizedHeader(value) === sourceHeaderValue)
-      : -1;
-    return { row: outputRow, col: outputCol >= 0 ? outputCol : col };
-  }
-
   function sourceValueAtOutput(source: "base" | "current" | "incoming", row: number, col: number) {
     const sourceSheet = source === "base" ? baseSheet : displayedSourceSheet(source);
     if (!sourceSheet) return "";
-    if (source === "base") return cell(sourceSheet, row, col);
     const mapped = sourceToOutputCell(source, row, col);
-    return sourceValue(sourceSheet, source, mapped.row, mapped.col);
+    return source === "base" ? cell(sourceSheet, mapped.row, mapped.col) : sourceValue(sourceSheet, source, mapped.row, mapped.col);
   }
 
-  function sourceToOutputCell(source: "current" | "incoming", row: number, col: number) {
-    const sourceSheet = displayedSourceSheet(source);
+  function sourceToOutputCell(source: "base" | "current" | "incoming", row: number, col: number) {
+    const sourceSheet = source === "base" ? baseSheet : displayedSourceSheet(source);
     const outputSheet = activeSheet;
     if (!sourceSheet || !outputSheet) return { row, col };
-    const sourceHeader = Math.max(0, headerRow(sourceSheet));
-    const outputHeader = Math.max(0, headerRow(outputSheet));
+    const sourceLookup = sheetLookup(sourceSheet);
+    const outputLookup = sheetLookup(outputSheet);
     let sourceRow = row;
-    const outputId = outputSheet.rows[row]?.[0] ?? "";
-    if (row > outputHeader && outputId.trim()) {
-      const occurrence = rowOccurrence(outputSheet, row, outputHeader, outputId);
-      const found = sourceSheet.rows.findIndex((candidate, index) => index > sourceHeader && normalizedHeader(candidate[0] ?? "") === normalizedHeader(outputId)
-        && rowOccurrence(sourceSheet, index, sourceHeader, outputId) === occurrence);
-      if (found >= 0) sourceRow = found;
+    if (row > outputLookup.header && outputLookup.rowKeyByIndex[row]) {
+      sourceRow = sourceLookup.rowByKey.get(outputLookup.rowKeyByIndex[row]) ?? -1;
     } else {
-      sourceRow = Math.min(row, sourceHeader);
+      sourceRow = Math.min(row, sourceLookup.header);
     }
-    const outputHeaderRow = outputSheet.rows[outputHeader] ?? [];
-    const outputHeaderValue = normalizedHeader(outputHeaderRow[col] ?? "");
-    const sourceHeaderRow = sourceSheet.rows[sourceHeader] ?? [];
-    const sourceCol = outputHeaderValue
-      ? sourceHeaderRow.findIndex((value) => normalizedHeader(value) === outputHeaderValue)
-      : -1;
-    return { row: sourceRow, col: sourceCol >= 0 ? sourceCol : col };
+    const outputColumnKey = outputLookup.columnKeyByIndex[col] ?? `@col:${col}`;
+    return { row: sourceRow, col: sourceLookup.columnByKey.get(outputColumnKey) ?? col };
   }
 
   function sourceSheetFor(operation: ExcelMergeOperation, source: string) {
@@ -295,10 +289,10 @@
     }
   }
 
-  function setEdit(row: number, col: number, value: string, source?: string) {
+  function setEdit(row: number, col: number, value: string, source?: string, displaySource?: string) {
     const sheet = activeSheet?.name;
     if (!sheet) return;
-    edits = { ...edits, [conflictKey({ sheet, row, col })]: { sheet, row, col, value, source } };
+    edits = { ...edits, [conflictKey({ sheet, row, col })]: { sheet, row, col, value, source, displaySource } };
     rebuildResult();
   }
 
@@ -307,16 +301,17 @@
     const sheet = displayedSourceSheet(side);
     const outputSheet = activeSheet;
     if (!sheet || !outputSheet) return;
-    sourceEdits = { ...sourceEdits, [sourceEditKey(side, sheet.name, row, col)]: target.value };
-    const mapped = sourceToResultCell(side, row, col);
+    const mapped = sourceToOutputCell(side, row, col);
+    sourceEdits = { ...sourceEdits, [sourceEditKey(side, sheet.name, mapped.row, mapped.col)]: target.value };
     edits = {
       ...edits,
-      [conflictKey({ sheet: outputSheet.name, row: mapped.row, col: mapped.col })]: {
+      [conflictKey({ sheet: outputSheet.name, row, col })]: {
         sheet: outputSheet.name,
-        row: mapped.row,
-        col: mapped.col,
+        row,
+        col,
         value: target.value,
         source: backendSourceForDisplay(side),
+        displaySource: side,
       },
     };
     detailCell = { side, row, col };
@@ -348,6 +343,7 @@
           col,
           value: chooseValue(source, row, col),
           source: source === "empty" ? "empty" : backendSourceForDisplay(source),
+          displaySource: source,
         };
       }
     }
@@ -405,7 +401,7 @@
 
   function detailValue(side: "current" | "incoming" | "result", row: number, col: number) {
     if (side === "result") return cell(activeSheet, row, col);
-    return sourceValue(displayedSourceSheet(side), side, row, col);
+    return sourceValueAtOutput(side, row, col);
   }
 
   function detailReference(row: number, col: number) {
@@ -416,10 +412,10 @@
     const structural = preview?.conflicts.find((conflict) => conflict.sheet === activeSheet?.name && conflict.row === row && conflict.col === col && (conflict.current.includes("Sheet") || conflict.incoming.includes("Sheet")));
     if (structural) {
       const deleteSheet = source === "empty" || source === "current" && structural.current.includes("删除 Sheet") || source === "incoming" && structural.incoming.includes("删除 Sheet");
-      setEdit(row, col, deleteSheet ? "__DELETE_SHEET__" : "__KEEP_SHEET__", source);
+      setEdit(row, col, deleteSheet ? "__DELETE_SHEET__" : "__KEEP_SHEET__", source, source);
       return;
     }
-    setEdit(row, col, chooseValue(source, row, col), source === "empty" ? "empty" : source === "base" ? "base" : backendSourceForDisplay(source));
+    setEdit(row, col, chooseValue(source, row, col), source === "empty" ? "empty" : source === "base" ? "base" : backendSourceForDisplay(source), source);
   }
 
   function onResultInput(row: number, col: number, event: Event) {
@@ -441,6 +437,27 @@
       edits = { ...edits, [key]: { sheet: operation.sheet, row: operation.row ?? 0, col: operation.col ?? 0, value: "", source: backendSource, operation: operation.id } };
     }
     rebuildResult();
+  }
+
+  function displaySource(edit: ExcelMergeEdit | undefined) {
+    if (!edit) return "";
+    if (edit.displaySource) return edit.displaySource;
+    if (edit.source === "base" || edit.source === "empty") return edit.source;
+    if (edit.source === "current" || edit.source === "incoming") {
+      return preview?.baseSide === "theirs" ? edit.source === "current" ? "incoming" : "current" : edit.source;
+    }
+    return "";
+  }
+
+  function resultSourceClass(row: number, col: number) {
+    const edit = edits[`${activeSheet?.name ?? ""}:${row}:${col}`];
+    const source = displaySource(edit);
+    if (source === "current") return "excel-merge-result-from-current";
+    if (source === "incoming") return "excel-merge-result-from-incoming";
+    if (source === "base") return "excel-merge-result-from-base";
+    if (source === "empty") return "excel-merge-result-empty";
+    if (edit) return "excel-merge-result-manual";
+    return "";
   }
 
   function operationChoice(operation: ExcelMergeOperation) {
@@ -468,8 +485,8 @@
   function sourceClass(sheet: ExcelSheetGrid | null, row: number, col: number, side: "current" | "incoming" | "result") {
     const key = `${activeSheet?.name ?? ""}:${row}:${col}`;
     if (conflictKeys.has(key)) return side === "current" ? "excel-merge-conflict-current" : side === "incoming" ? "excel-merge-conflict-incoming" : "excel-merge-conflict-result";
-    const value = side === "result" || !sheet ? cell(sheet, row, col) : sourceValue(sheet, side, row, col);
-    const base = cell(baseSheet, row, col);
+    const value = side === "result" || !sheet ? cell(sheet, row, col) : sourceValueAtOutput(side, row, col);
+    const base = sourceValueAtOutput("base", row, col);
     if (value === base) return "";
     if (!base && value) return "added";
     if (base && !value) return "removed";
@@ -703,7 +720,7 @@
             <span class="excel-merge-decision-kind">{conflictType(conflict)}</span>
             <span class="excel-merge-decision-ref">{excelColumnName(conflict.col)}{conflict.row + 1}</span>
             <span class="excel-merge-decision-values">BASE「{titleFor(conflict.base)}」 · {shell.tr("dialog.mergeCurrent")}「{titleFor(conflict.current)}」 · {shell.tr("dialog.mergeIncoming")}「{titleFor(conflict.incoming)}」</span>
-            <div class="excel-merge-decision-actions"><button type="button" class:active={edits[conflictKey(conflict)]?.source === "base"} onclick={() => chooseSource(conflict.row, conflict.col, "base")}>BASE</button><button type="button" class:active={edits[conflictKey(conflict)]?.source === "current"} onclick={() => chooseSource(conflict.row, conflict.col, "current")}>{shell.tr("dialog.mergeCurrent")}</button><button type="button" class:active={edits[conflictKey(conflict)]?.source === "incoming"} onclick={() => chooseSource(conflict.row, conflict.col, "incoming")}>{shell.tr("dialog.mergeIncoming")}</button><button type="button" class:active={edits[conflictKey(conflict)]?.source === "empty"} onclick={() => chooseSource(conflict.row, conflict.col, "empty")}>{shell.tr("dialog.excelEmpty")}</button></div>
+            <div class="excel-merge-decision-actions"><button type="button" class:active={displaySource(edits[conflictKey(conflict)]) === "base"} onclick={() => chooseSource(conflict.row, conflict.col, "base")}>BASE</button><button type="button" class:active={displaySource(edits[conflictKey(conflict)]) === "current"} onclick={() => chooseSource(conflict.row, conflict.col, "current")}>{shell.tr("dialog.mergeCurrent")}</button><button type="button" class:active={displaySource(edits[conflictKey(conflict)]) === "incoming"} onclick={() => chooseSource(conflict.row, conflict.col, "incoming")}>{shell.tr("dialog.mergeIncoming")}</button><button type="button" class:active={displaySource(edits[conflictKey(conflict)]) === "empty"} onclick={() => chooseSource(conflict.row, conflict.col, "empty")}>{shell.tr("dialog.excelEmpty")}</button></div>
           </div>
         {/each}
         {#each activeOperations as operation (operation.id)}
@@ -722,7 +739,7 @@
           <button type="button" aria-label={shell.tr("chrome.close")} onclick={() => (detailCell = null)}>×</button>
         </header>
         <div class="excel-merge-details-grid">
-          <div><strong>BASE</strong><pre>{cell(baseSheet, detailCell.row, detailCell.col) || "—"}</pre></div>
+          <div><strong>BASE</strong><pre>{sourceValueAtOutput("base", detailCell.row, detailCell.col) || "—"}</pre></div>
           <div><strong>{shell.tr("dialog.mergeCurrent")}</strong><pre>{detailValue("current", detailCell.row, detailCell.col) || "—"}</pre></div>
           <div><strong>{shell.tr("dialog.mergeIncoming")}</strong><pre>{detailValue("incoming", detailCell.row, detailCell.col) || "—"}</pre></div>
           <div><strong>{shell.tr("dialog.result")}</strong><pre>{detailValue("result", detailCell.row, detailCell.col) || "—"}</pre></div>
@@ -746,18 +763,19 @@
   {@const totalCols = colCount}
   {@const rows = visibleRows.filter((row) => row < totalRows)}
   {@const columns = visibleColumns}
+  {@const headerGrid = side === "result" ? grid : activeSheet}
   <div class="excel-canvas" style:width={`${GUTTER + totalCols * COL_W}px`} style:height={`${HEAD_H + totalRows * ROW_H}px`}>
-    <div class="excel-head"><div class="excel-corner" style:width={`${GUTTER}px`} aria-hidden="true"></div>{#each columns as column (column)}<button class="excel-col-head" class:selected={isColumnSelected(column)} class:added={columnMarker(column) === "added"} class:removed={columnMarker(column) === "removed"} style:left={`${GUTTER + column * COL_W}px`} style:width={`${COL_W}px`} title={columnTitle(column)} onclick={(event) => toggleColumnSelection(column, event)}>{excelColumnName((grid?.startCol ?? 0) + column)}</button>{/each}</div>
+    <div class="excel-head"><div class="excel-corner" style:width={`${GUTTER}px`} aria-hidden="true"></div>{#each columns as column (column)}<button class="excel-col-head" class:selected={isColumnSelected(column)} class:added={columnMarker(column) === "added"} class:removed={columnMarker(column) === "removed"} style:left={`${GUTTER + column * COL_W}px`} style:width={`${COL_W}px`} title={columnTitle(column)} onclick={(event) => toggleColumnSelection(column, event)}>{excelColumnName((headerGrid?.startCol ?? 0) + column)}</button>{/each}</div>
     {#each rows as row (row)}
       {@const marker = rowMarker(row)}
       <div class="excel-row" class:excel-merge-row-added={marker === "added"} class:excel-merge-row-removed={marker === "removed"} class:excel-merge-row-selected={isRowSelected(row)} style:top={`${HEAD_H + row * ROW_H}px`} style:height={`${ROW_H}px`}>
-        <button class="excel-gutter" class:selected={isRowSelected(row)} class:added={marker === "added"} class:removed={marker === "removed"} style:width={`${GUTTER}px`} title={rowTitle(row)} onclick={(event) => toggleRowSelection(row, event)}>{marker === "added" ? "＋" : marker === "removed" ? "−" : (grid?.startRow ?? 0) + row + 1}</button>
+        <button class="excel-gutter" class:selected={isRowSelected(row)} class:added={marker === "added"} class:removed={marker === "removed"} style:width={`${GUTTER}px`} title={rowTitle(row)} onclick={(event) => toggleRowSelection(row, event)}>{marker === "added" ? "＋" : marker === "removed" ? "−" : (headerGrid?.startRow ?? 0) + row + 1}</button>
         {#each columns as column (column)}
-          {@const value = side === "result" ? cell(grid, row, column) : sourceValue(grid, side, row, column)}
+          {@const value = side === "result" ? cell(grid, row, column) : sourceValueAtOutput(side, row, column)}
           {@const key = `${activeSheet?.name ?? ""}:${row}:${column}`}
           {@const conflict = preview?.conflicts.find((item) => conflictKey(item) === key)}
           {#if editable}
-            <div class={`excel-cell ${side === "result" ? "excel-merge-result-cell" : "excel-merge-source-cell"} ${side === "result" ? "" : sourceClass(grid, row, column, side)}`} class:excel-merge-conflict={side === "result" && conflictKeys.has(key) && !edits[key] || side !== "result" && conflictKeys.has(key)} class:excel-merge-resolved={side === "result" && conflictKeys.has(key) && !!edits[key]} class:excel-merge-selected={detailCell?.side === side && detailCell.row === row && detailCell.col === column} style:left={`${GUTTER + column * COL_W}px`} style:width={`${COL_W}px`} title={conflict ? conflictTitle(conflict) : titleFor(value)} role="gridcell" tabindex="-1" onclick={() => openDetails(side, row, column)} onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDetails(side, row, column); } }}>
+            <div class={`excel-cell ${side === "result" ? "excel-merge-result-cell" : "excel-merge-source-cell"} ${side === "result" ? resultSourceClass(row, column) : sourceClass(grid, row, column, side)}`} class:excel-merge-conflict={side === "result" && conflictKeys.has(key) && !edits[key] || side !== "result" && conflictKeys.has(key)} class:excel-merge-resolved={side === "result" && conflictKeys.has(key) && !!edits[key]} class:excel-merge-selected={detailCell?.side === side && detailCell.row === row && detailCell.col === column} style:left={`${GUTTER + column * COL_W}px`} style:width={`${COL_W}px`} title={conflict ? conflictTitle(conflict) : titleFor(value)} role="gridcell" tabindex="-1" onclick={() => openDetails(side, row, column)} onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDetails(side, row, column); } }}>
               <input value={value} disabled={shell.mergeApplying} aria-label={`${activeSheet?.name ?? ""}!${excelColumnName(column)}${row + 1}`} oninput={(event) => side === "result" ? onResultInput(row, column, event) : onSourceInput(side, row, column, event)} />
               {#if side === "result"}<div class="excel-merge-source-actions"><button type="button" title="BASE" disabled={shell.mergeApplying} onclick={(event) => { event.stopPropagation(); chooseSource(row, column, "base"); }}>B</button><button type="button" title={shell.tr("dialog.mergeCurrent")} disabled={shell.mergeApplying} onclick={(event) => { event.stopPropagation(); chooseSource(row, column, "current"); }}>C</button><button type="button" title={shell.tr("dialog.mergeIncoming")} disabled={shell.mergeApplying} onclick={(event) => { event.stopPropagation(); chooseSource(row, column, "incoming"); }}>I</button><button type="button" title={shell.tr("dialog.excelEmpty")} disabled={shell.mergeApplying} onclick={(event) => { event.stopPropagation(); chooseSource(row, column, "empty"); }}>∅</button></div>{/if}
             </div>
