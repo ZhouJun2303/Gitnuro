@@ -9,6 +9,7 @@
   type Source = "base" | "current" | "incoming";
   type Choice = Source | "empty" | "merged";
   type Pane = "current" | "incoming" | "result";
+  type FocusVersion = Choice | "result";
   type Axis = [number | null, number | null, number | null];
   const sideIndex = { base: 0, current: 1, incoming: 2 } as const;
   const sides: Source[] = ["current", "incoming"];
@@ -58,6 +59,7 @@
   let rowAnchor = $state<number | null>(null);
   let colAnchor = $state<number | null>(null);
   let detailCell = $state<{ side: "current" | "incoming" | "result"; row: number; col: number } | null>(null);
+  let hoverFocus = $state<{ pane: Pane; version: FocusVersion; row: number; col: number } | null>(null);
   let operationEdits = $state<Record<string, ExcelMergeEdit & { source: Source | "empty" }>>({});
   let decisionPane = $state<HTMLDivElement>();
   let loadedFile = "";
@@ -141,6 +143,22 @@
   const unresolved = $derived(Array.from(pending.values()).reduce((a, b) => a + b, 0));
   const keptSheets = $derived(resultSheets.length - (preview?.operations ?? []).filter((op) => op.kind.startsWith("sheet") && isDeleted(op)).length);
   const canApply = $derived(!!preview?.result && !preview.truncated && keptSheets > 0 && !loading && unresolved === 0 && !shell.mergeApplying);
+  const focusedConflict = $derived(hoverFocus ? conflictIndex.get(`${activeSheet?.name}:${hoverFocus.row}:${hoverFocus.col}`) : undefined);
+  const focusedRegionLabel = $derived.by(() => {
+    if (!hoverFocus || !activeSheet) return shell.tr("dialog.excelHoverHint");
+    const reference = detailReference(hoverFocus.row, hoverFocus.col);
+    const conflict = focusedConflict;
+    const operation = rowOps.get(hoverFocus.row) ?? colOps.get(hoverFocus.col);
+    return `${reference} · ${conflict ? conflictType(conflict) : operation ? operationLabel(operation) : shell.tr("dialog.excelRegion")}`;
+  });
+  const focusedVersionLabel = $derived.by(() => {
+    if (!hoverFocus) return "";
+    if (hoverFocus.version === "result") return shell.tr("dialog.result");
+    return choiceLabel(hoverFocus.version);
+  });
+  const focusedSummary = $derived(hoverFocus
+    ? `${shell.tr("dialog.excelFocusedRegion")}：${focusedRegionLabel} · ${focusedVersionLabel}`
+    : shell.tr("dialog.excelHoverHint"));
 
   function findSheet(book: ExcelWorkbook | null | undefined, name: string | undefined) {
     return name ? book?.sheets.find((sheet) => sheet.name === name) ?? null : null;
@@ -148,6 +166,32 @@
 
   function conflictKey(item: Pick<ExcelMergeConflict, "sheet" | "row" | "col">) {
     return `${item.sheet}:${item.row}:${item.col}`;
+  }
+
+  function isFocusedRegion(row: number, col: number) {
+    if (!hoverFocus) return false;
+    const focus = conflictIndex.get(`${activeSheet?.name}:${hoverFocus.row}:${hoverFocus.col}`);
+    const conflict = conflictIndex.get(`${activeSheet?.name}:${row}:${col}`);
+    if (focus?.kind === "row") return conflict?.kind === "row" && conflict.row === focus.row;
+    if (focus?.kind === "column") return conflict?.kind === "column" && conflict.col === focus.col;
+    return hoverFocus.row === row && hoverFocus.col === col;
+  }
+
+  function focusCell(pane: Pane, row: number, col: number, version: FocusVersion = pane === "result" ? "result" : pane) {
+    hoverFocus = { pane, version, row, col };
+  }
+
+  function clearFocus(pane: Pane, row: number, col: number) {
+    if (hoverFocus?.pane === pane && hoverFocus.row === row && hoverFocus.col === col) hoverFocus = null;
+  }
+
+  function clearFocusRegion(row: number, col: number) {
+    if (hoverFocus?.row === row && hoverFocus.col === col) hoverFocus = null;
+  }
+
+  function focusChoice(row: number, col: number, choice: Choice) {
+    const pane: Pane = choice === "current" ? "current" : choice === "incoming" ? "incoming" : "result";
+    focusCell(pane, row, col, choice === "empty" || choice === "merged" ? "result" : choice);
   }
 
   function mapped(side: Source, row: number, col: number) {
@@ -448,6 +492,7 @@
       sourceEdits = {};
       clearSelection();
       detailCell = null;
+      hoverFocus = null;
       selectSheet(0);
       shell.mergeDirty = false;
     } catch (cause) {
@@ -489,6 +534,7 @@
     scrollLeft = 0;
     clearSelection();
     detailCell = null;
+    hoverFocus = null;
     for (const pane of [currentPane, incomingPane, resultPane]) {
       if (pane) {
         pane.scrollTop = 0;
@@ -563,7 +609,7 @@
       <nav class="merge-file-nav" aria-label={shell.tr("dialog.mergeFiles")}>
         <div class="merge-file-nav-list">
           {#each mergeFiles as entry (entry.path)}
-            <button class="merge-file-nav-item" class:active={entry.path === shell.mergeFile} type="button" aria-current={entry.path === shell.mergeFile ? "true" : undefined} onclick={() => openMergeFile(entry.path)}>
+            <button class="merge-file-nav-item" class:active={entry.path === shell.mergeFile} class:resolved={entry.kind === "resolved"} type="button" aria-current={entry.path === shell.mergeFile ? "true" : undefined} onclick={() => openMergeFile(entry.path)}>
               <span class="merge-file-nav-status" class:resolved={entry.kind === "resolved"}>{entry.kind === "resolved" ? "✓" : entry.kind === "draft" ? "✎" : "C"}</span>
               <span class="merge-file-nav-name" title={entry.path}>{entry.path}</span>
             </button>
@@ -608,6 +654,7 @@
         </div>
       {/if}
       {#if preview}<span class="excel-merge-type-summary">{activeConflicts.length ? conflictSummary() : activeOperations.some((op) => op.required) ? shell.tr("dialog.excelOperation") : shell.tr("dialog.excelAutoMerge")}</span>{/if}
+      <span class="excel-merge-focus-status" aria-live="polite" title={focusedSummary}>{focusedSummary}</span>
     </div>
   </div>
 
@@ -618,15 +665,17 @@
     <div class="merge-stage merge-loading-state" role="status"><p>{shell.tr("chrome.reading")}</p></div>
   {:else if preview?.result}
     <div class="merge-top excel-merge-top" class:columns style:--merge-split="1fr" style:--merge-rest="1fr">
-      <div class="merge-column incoming excel-merge-source-section">
+      <div class="merge-column incoming excel-merge-source-section" class:excel-merge-pane-focused={hoverFocus?.pane === "incoming"}>
+        <div class="excel-merge-pane-head"><strong>{shell.tr("dialog.mergeIncoming")}</strong><span>{focusedRegionLabel} · {focusedVersionLabel || shell.tr("dialog.mergeIncoming")}</span></div>
         {#if incomingSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={incomingPane} bind:clientHeight={paneHeight} bind:clientWidth={paneWidth} onscroll={onPaneScroll}>{@render grid(incomingSheet, "incoming")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
       </div>
-      <div class="merge-column current excel-merge-source-section">
+      <div class="merge-column current excel-merge-source-section" class:excel-merge-pane-focused={hoverFocus?.pane === "current"}>
+        <div class="excel-merge-pane-head"><strong>{shell.tr("dialog.mergeCurrent")}</strong><span>{focusedRegionLabel} · {focusedVersionLabel || shell.tr("dialog.mergeCurrent")}</span></div>
         {#if currentSheet}<div class="excel-pane excel-merge-source-grid" role="grid" tabindex="-1" bind:this={currentPane} onscroll={onPaneScroll}>{@render grid(currentSheet, "current")}</div>{:else}<p class="excel-missing">{shell.tr("chrome.excelMissingSheet")}</p>{/if}
       </div>
       {#if !columns}<div class="merge-divider" aria-hidden="true"></div>{/if}
-      <div class="merge-result-pane excel-merge-result-section">
-        <div class="merge-result-head"><span>{shell.tr("dialog.result")}</span><strong>{activeSheet?.name ?? ""}</strong><span class:excel-merge-result-status={unresolved === 0}>{unresolved > 0 ? `${unresolved} ${shell.tr("dialog.excelUnresolved")}` : shell.tr("dialog.editingAllowed")}</span></div>
+      <div class="merge-result-pane excel-merge-result-section" class:excel-merge-pane-focused={hoverFocus?.pane === "result"}>
+        <div class="merge-result-head"><span>{shell.tr("dialog.result")}</span><strong>{activeSheet?.name ?? ""}</strong><span class="excel-merge-pane-location">{focusedRegionLabel} · {focusedVersionLabel || shell.tr("dialog.result")}</span><span class:excel-merge-result-status={unresolved === 0}>{unresolved > 0 ? `${unresolved} ${shell.tr("dialog.excelUnresolved")}` : shell.tr("dialog.editingAllowed")}</span></div>
         <div class="excel-tabs" role="tablist" aria-label={shell.tr("dialog.excelSheets")}>
           {#each resultSheets as sheet, index (sheet.name)}
             <button type="button" role="tab" aria-selected={index === sheetIndex} class="excel-tab" class:active={index === sheetIndex} onclick={() => selectSheet(index)}>{sheet.name}{#if pending.has(sheet.name)}<span class="excel-merge-badge" title={shell.tr("dialog.excelUnresolved")}>{pending.get(sheet.name)}</span>{/if}</button>
@@ -637,33 +686,33 @@
     </div>
     {#if activeConflicts.length > 0 || activeOperations.length > 0}
       <div class="excel-merge-decisions" inert={loading || shell.mergeApplying} bind:this={decisionPane} aria-label={shell.tr("dialog.excelConflictType")}>
-        {#each activeOperations as op (op.id)}
+          {#each activeOperations as op (op.id)}
           {@const choice = operationChoice(op)}
-          <div class="excel-merge-decision operation" class:pending={op.required && !choice}>
+          <div class="excel-merge-decision operation" role="group" class:pending={op.required && !choice} onmouseenter={() => focusCell("result", op.row ?? 0, op.col ?? 0)} onmouseleave={() => clearFocusRegion(op.row ?? 0, op.col ?? 0)}>
             <span class="excel-merge-decision-kind">{!choice && op.required ? shell.tr("dialog.excelPending") : isDeleted(op) ? shell.tr("dialog.excelDeleted") : shell.tr("dialog.excelOperation")}</span>
             <span class="excel-merge-decision-values">{operationLabel(op)}</span>
             <div class="excel-merge-decision-actions">
-              <button type="button" class:active={!op.required && !choice} disabled={op.required && !choice} onclick={() => chooseOperation(op)}>{shell.tr(op.required ? "dialog.excelReset" : "dialog.excelAutoMerge")}</button>
+                <button type="button" class:active={!op.required && !choice} disabled={op.required && !choice} onmouseenter={() => focusCell("result", op.row ?? 0, op.col ?? 0, "result")} onclick={() => chooseOperation(op)}>{shell.tr(op.required ? "dialog.excelReset" : "dialog.excelAutoMerge")}</button>
               {#if op.required && (op.row != null || op.col != null)}
-                <button type="button" class:active={choice === "base"} onclick={() => chooseOperation(op, "base")}>BASE</button>
+                <button type="button" class:active={choice === "base"} onmouseenter={() => focusCell("result", op.row ?? 0, op.col ?? 0, "base")} onclick={() => chooseOperation(op, "base")}>BASE</button>
               {/if}
               {#each sides as side}
-                <button type="button" class:active={choice === side} onclick={() => chooseOperation(op, side)}>{choiceLabel(side)}{present(op, side) ? "" : " · " + shell.tr("dialog.excelDelete")}</button>
+                <button type="button" class:active={choice === side} onmouseenter={() => focusChoice(op.row ?? 0, op.col ?? 0, side)} onclick={() => chooseOperation(op, side)}>{choiceLabel(side)}{present(op, side) ? "" : " · " + shell.tr("dialog.excelDelete")}</button>
               {/each}
-              <button type="button" class:active={choice === "empty"} onclick={() => chooseOperation(op, "empty")}>{shell.tr("dialog.excelDelete")}</button>
+              <button type="button" class:active={choice === "empty"} onmouseenter={() => focusCell("result", op.row ?? 0, op.col ?? 0, "empty")} onclick={() => chooseOperation(op, "empty")}>{shell.tr("dialog.excelDelete")}</button>
             </div>
           </div>
         {/each}
         {#each groups as group (conflictKey(group[0]))}
           {@const first = group[0]}
           {#if group.length > 1}
-            <div class="excel-merge-decision batch">
+            <div class="excel-merge-decision batch" role="group" onmouseenter={() => focusCell("result", first.row, first.col)} onmouseleave={() => clearFocusRegion(first.row, first.col)}>
               <span class="excel-merge-decision-kind">{first.kind === "row" ? shell.tr("dialog.excelWholeRow") + " " + ((rowPositions.get(first.row) ?? first.row) + 1) : shell.tr("dialog.excelWholeColumn") + " " + excelColumnName(colPositions.get(first.col) ?? first.col)}</span>
               <span class="excel-merge-decision-values">{group.filter(decided).length}/{group.length}</span>
               <div class="excel-merge-decision-actions">
                 {#each choices as source}
                   {#if source !== "merged" || group.every(compatible)}
-                    <button type="button" class:active={group.every((c) => edits[conflictKey(c)]?.source === source)}
+                    <button type="button" class:active={group.every((c) => edits[conflictKey(c)]?.source === source)} onmouseenter={() => focusChoice(first.row, first.col, source)}
                       onclick={() => applyGroup(group, source)}>{choiceLabel(source)}</button>
                   {/if}
                 {/each}
@@ -671,7 +720,7 @@
             </div>
           {/if}
           {#each group as conflict (conflictKey(conflict))}
-            <div class="excel-merge-decision conflict" class:pending={!decided(conflict)}>
+            <div class="excel-merge-decision conflict" role="group" class:pending={!decided(conflict)} onmouseenter={() => focusCell("result", conflict.row, conflict.col)} onmouseleave={() => clearFocusRegion(conflict.row, conflict.col)}>
               <span class="excel-merge-decision-kind">{conflictType(conflict)}</span>
               <button type="button" class="excel-merge-decision-ref" onclick={() => openDetails("result", conflict.row, conflict.col)}>{detailReference(conflict.row, conflict.col).split("!").pop()}</button>
               <span class="excel-merge-decision-values" title={conflictTitle(conflict)}>BASE「{titleFor(conflict.base)}」 · {shell.tr("dialog.mergeCurrent")}「{titleFor(conflict.current)}」 · {shell.tr("dialog.mergeIncoming")}「{titleFor(conflict.incoming)}」</span>
@@ -715,7 +764,7 @@
   <div class="excel-merge-decision-actions">
     {#each choices as source}
       {#if source !== "merged" || (conflict && compatible(conflict))}
-        <button type="button" class:active={source === chosen} onclick={() => chooseSource(row, col, source)}
+      <button type="button" class:active={source === chosen} onmouseenter={() => focusChoice(row, col, source)} onclick={() => chooseSource(row, col, source)}
           disabled={source !== "empty" && source !== "merged" && !mapped(source, row, col)}>{choiceLabel(source)}</button>
       {/if}
     {/each}
@@ -758,14 +807,18 @@
           {@const coords = side === "result" ? { row: y, col: x } : mapped(side, row, col)}
           {@const value = side === "result" ? resultValue(row, col) : sourceValueAtOutput(side, row, col)}
           {#if !coords}
-            <div class="excel-cell excel-merge-absent" role="gridcell" aria-disabled="true" title={shell.tr("dialog.excelAbsent")}
+            <div class="excel-cell excel-merge-absent" class:excel-merge-focus-target={isFocusedRegion(row, col)} role="gridcell" aria-disabled="true" title={shell.tr("dialog.excelAbsent")}
+              onmouseenter={() => focusCell(side, row, col)} onmouseleave={() => clearFocus(side, row, col)}
               style:left={`${GUTTER + x * COL_W}px`} style:width={`${COL_W}px`}>—</div>
           {:else}
             <div class={`excel-cell ${side === "result" ? "excel-merge-result-cell " + resultSourceClass(row, col) : "excel-merge-source-cell " + sourceClass(row, col, side)}`}
               class:excel-merge-conflict={conflict && (side !== "result" || !decided(conflict))}
               class:excel-merge-resolved={side === "result" && conflict && decided(conflict)}
               class:excel-merge-selected={detailCell?.side === side && detailCell.row === row && detailCell.col === col}
-              style:left={`${GUTTER + x * COL_W}px`} style:width={`${COL_W}px`} title={conflict ? conflictTitle(conflict) : titleFor(value)} role="gridcell">
+              class:excel-merge-focus-target={isFocusedRegion(row, col)}
+              class:excel-merge-focus-origin={hoverFocus?.pane === side && isFocusedRegion(row, col)}
+              onmouseenter={() => focusCell(side, row, col)} onmouseleave={() => clearFocus(side, row, col)}
+              style:left={`${GUTTER + x * COL_W}px`} style:width={`${COL_W}px`} title={conflict ? conflictTitle(conflict) : titleFor(value)} role="gridcell" tabindex="-1">
               <input {value} disabled={loading || shell.mergeApplying}
                 aria-label={`${grid?.name}!${excelColumnName((grid?.startCol ?? 0) + coords.col)}${(grid?.startRow ?? 0) + coords.row + 1}`}
                 onclick={() => openDetails(side, row, col)}

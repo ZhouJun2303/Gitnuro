@@ -408,7 +408,7 @@
           <nav class="merge-file-nav" aria-label={shell.tr("dialog.mergeFiles")}>
             <div class="merge-file-nav-list">
               {#each mergeFiles as entry (entry.path)}
-                <button class="merge-file-nav-item" class:active={entry.path === shell.mergeFile} type="button" aria-current={entry.path === shell.mergeFile ? "true" : undefined} onclick={() => openMergeFile(entry.path)}>
+                <button class="merge-file-nav-item" class:active={entry.path === shell.mergeFile} class:resolved={entry.kind === "resolved"} type="button" aria-current={entry.path === shell.mergeFile ? "true" : undefined} onclick={() => openMergeFile(entry.path)}>
                   <span class="merge-file-nav-status" class:binary={entry.binary} class:resolved={entry.kind === "resolved"} title={entry.kind === "resolved" ? shell.tr("dialog.mergeResolved") : entry.kind === "draft" ? shell.tr("dialog.mergeDraftSaved") : undefined}>{entry.kind === "resolved" ? "✓" : entry.kind === "draft" ? "✎" : entry.binary ? "◆" : "C"}</span>
                   <span class="merge-file-nav-name" title={entry.path}>{entry.path}</span>
                 </button>

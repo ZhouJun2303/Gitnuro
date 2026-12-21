@@ -1279,6 +1279,9 @@ export type Messages = {
     excelSourcePane: string;
     excelEditableHint: string;
     excelViewFull: string;
+    excelHoverHint: string;
+    excelFocusedRegion: string;
+    excelRegion: string;
     excelSelection: string;
     excelRows: string;
     excelColumns: string;

@@ -15,6 +15,22 @@ test("Excel merge opens a three-way editable preview", async ({ page }) => {
   await expect(page.locator(".excel-merge-footer .commit")).toBeEnabled();
 });
 
+test("Excel merge hover links the conflict across panes and versions", async ({ page }) => {
+  await openLabScene(page, "excel-merge", ".excel-merge-panel");
+  const panel = page.locator(".excel-merge-panel");
+  const conflict = panel.locator(".excel-merge-decision.conflict").first();
+  await conflict.hover();
+  await expect(panel.locator(".excel-merge-focus-status")).toContainText(/当前定位|Focused region/);
+  await expect(panel.locator(".excel-merge-focus-target")).toHaveCount(3);
+  await conflict.locator(".excel-merge-decision-actions button").nth(1).hover();
+  await expect(panel.locator(".excel-merge-source-section.current")).toHaveClass(/excel-merge-pane-focused/);
+  await expect(panel.locator(".excel-merge-source-section.incoming")).not.toHaveClass(/excel-merge-pane-focused/);
+  await expect(panel.locator(".excel-merge-result-section")).not.toHaveClass(/excel-merge-pane-focused/);
+  await panel.locator(".merge-panel-title").hover();
+  await expect(panel.locator(".excel-merge-source-section.current")).not.toHaveClass(/excel-merge-pane-focused/);
+  await expect(panel.locator(".excel-merge-focus-status")).toContainText(/悬停单元格|Hover a cell/);
+});
+
 test("Excel merge keeps source panes editable and supports full-cell and batch selection", async ({ page }) => {
   await openLabScene(page, "excel-merge", ".excel-merge-panel");
   await expect(page.locator(".excel-merge-source-grid input").first()).toBeEditable();

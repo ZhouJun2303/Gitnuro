@@ -192,6 +192,19 @@
   color: var(--text);
 }
 
+.merge-file-nav-item.resolved {
+  border-color: color-mix(in srgb, var(--added) 55%, var(--line));
+  background: color-mix(in srgb, var(--diff-add) 42%, var(--elevated));
+  color: var(--added);
+}
+
+.merge-file-nav-item.resolved:hover,
+.merge-file-nav-item.resolved.active {
+  border-color: var(--added);
+  background: color-mix(in srgb, var(--diff-add) 66%, var(--elevated));
+  color: var(--text);
+}
+
 .merge-file-nav-status {
   display: inline-grid;
   place-items: center;
