@@ -45,7 +45,7 @@ fn xlsx(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
     );
     let mut workbook = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets>"#,
     );
     let mut relationships = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
@@ -57,7 +57,7 @@ fn xlsx(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
             r#"<Override PartName="/xl/worksheets/sheet{sheet_number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
         ));
         workbook.push_str(&format!(
-            r#"<sheet name="{}" sheetId="{sheet_number}" r:id="rId{sheet_number}"/>"#,
+            r#"<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" state="visible" name="{}" sheetId="{sheet_number}" r:id="rId{sheet_number}"/>"#,
             escape(name)
         ));
         relationships.push_str(&format!(
@@ -405,4 +405,80 @@ fn excel_merge_preview_resolves_a_cell_and_stages_the_result() {
     let bytes = fs::read(repo.path.join("book.xlsx")).unwrap();
     let parsed = parse_workbook("xlsx", &bytes).unwrap();
     assert_eq!(parsed.sheets[0].rows[1][1], "9");
+}
+
+#[test]
+fn excel_merge_keeps_typed_cells_and_sheet_namespaces_after_structural_edits() {
+    use std::io::Read;
+    let repo = repo();
+    let file = "rows.xlsx";
+    let version = |rows: &[&[&str]], msg: &str| {
+        write_book(&repo, file, &xlsx(&[("Data", rows), ("#notes", &[&["ignored"]])]));
+        repo.git(&["add", "--", file]);
+        repo.git(&["commit", "-m", msg]);
+    };
+    version(&[
+        &["Key", "Name", "Value", "Note"],
+        &["#n:1", "a", "#n:10", "one"],
+        &["#n:2", "b", "#n:20", "two"],
+        &["#n:3", "c", "#n:30", "three"],
+        &["#n:4", "d", "#n:40", "four"],
+    ], "base");
+    repo.git(&["checkout", "-b", "topic"]);
+    version(&[
+        &["Key", "Value", "Note"],
+        &["#n:1", "#n:10", "one"],
+        &["#n:2", "#n:222", "two"],
+        &["#n:4", "#n:40", "four"],
+    ], "incoming");
+    repo.git(&["checkout", "main"]);
+    version(&[
+        &["Key", "Name", "Value"],
+        &["#n:3", "local", "#n:330"],
+        &["#n:4", "d", "#n:40"],
+    ], "current");
+    assert_eq!(repo.code(&["merge", "topic"]), 1);
+    let preview = excel_merge_preview(&repo.path, file, None).unwrap();
+    assert!(preview.conflicts.is_empty());
+    assert_eq!(preview.operations.len(), 5);
+    assert!(preview.operations.iter().all(|op| op.required));
+    let result = &preview.result.as_ref().unwrap().sheets;
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].rows[2], ["2", "b", "222", "two"]);
+    assert_eq!(result[0].rows[3], ["3", "local", "330", "three"]);
+    let mut edits = vec![ExcelMergeCellEdit {
+        sheet: "Data".into(), row: 3, col: 2, value: "777".into(), source: None, operation: None,
+    }];
+    assert!(resolve_excel(&repo.path, file, &preview.session_id, &edits).is_err());
+    for op in preview.operations.iter().rev() {
+        let side = match op.key.as_deref().unwrap() {
+            "1" => "current", // absent here
+            "Name" => "empty",
+            "2" | "Note" => "incoming",
+            "3" => "current",
+            other => panic!("unexpected key {other}"),
+        };
+        edits.push(ExcelMergeCellEdit {
+            sheet: op.sheet.clone(), row: op.row.unwrap_or(0), col: op.col.unwrap_or(0),
+            value: String::new(), source: Some(side.into()), operation: Some(op.id.clone()),
+        });
+    }
+    resolve_excel(&repo.path, file, &preview.session_id, &edits).unwrap();
+    let bytes = fs::read(repo.path.join(file)).unwrap();
+    let book = parse_workbook("xlsx", &bytes).unwrap();
+    assert_eq!(book.sheets.len(), 1);
+    assert_eq!(book.sheets[0].rows, [
+        ["Key", "Value", "Note"], ["2", "222", "two"], ["3", "777", "three"], ["4", "40", "four"]
+    ]);
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut manifest = String::new();
+    archive.by_name("xl/workbook.xml").unwrap().read_to_string(&mut manifest).unwrap();
+    assert!(manifest.contains(r#"<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" state="visible""#));
+    assert!(!manifest.contains("#notes"));
+    assert!(archive.by_name("xl/worksheets/sheet2.xml").is_err());
+    let mut xml = String::new();
+    archive.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+    for (cell, number) in [("A2", 2), ("B2", 222), ("B3", 777)] {
+        assert!(xml.contains(&format!(r#"<c r="{cell}" t="n"><v>{number}</v></c>"#)));
+    }
 }

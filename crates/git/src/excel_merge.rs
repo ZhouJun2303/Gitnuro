@@ -15,7 +15,7 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::cli::{check_path, run};
-use crate::excel::{parse_workbook, read_side, ExcelSource, ExcelWorkbook, ExcelSheetGrid};
+use crate::excel::{parse_workbook, read_side, ExcelSheetGrid, ExcelSource, ExcelWorkbook};
 use crate::Error;
 
 const MAX_MERGE_BYTES: u64 = crate::excel::MAX_EXCEL_BYTES;
@@ -59,6 +59,7 @@ pub struct ExcelMergeOperation {
     pub col: Option<u32>,
     #[serde(default)]
     pub key: Option<String>,
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,6 +73,7 @@ pub struct ExcelMergePreview {
     pub result: Option<ExcelWorkbook>,
     pub conflicts: Vec<ExcelMergeConflict>,
     pub operations: Vec<ExcelMergeOperation>,
+    pub mappings: HashMap<String, SheetMapping>,
     pub truncated: bool,
 }
 
@@ -80,6 +82,8 @@ struct CachedMerge {
     repo: PathBuf,
     file: String,
     extension: String,
+    mappings: HashMap<String, SheetMapping>,
+    preferred: usize,
     fingerprint: String,
     base: Option<ExcelWorkbook>,
     current: Option<ExcelWorkbook>,
@@ -98,7 +102,10 @@ fn sessions() -> &'static Mutex<HashMap<String, CachedMerge>> {
 /// Build and cache a preview for the three conflict stages.
 pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> Result<ExcelMergePreview, Error> {
     let file = check_path(file)?;
-    let extension = file.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+    let extension = file
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
     if extension != "xlsx" && extension != "xlsm" {
         return Err(Error::Git("Excel 合并目前支持 .xlsx 和 .xlsm".into()));
     }
@@ -114,22 +121,28 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
         "theirs" | "incoming" | "remote" => "theirs".to_string(),
         _ => "ours".to_string(),
     };
-    let (result, conflicts, mut operations) = build_merge(
-        base.as_ref(),
-        current.as_ref(),
-        incoming.as_ref(),
-        &base_side,
-    );
+    let (result, conflicts, mut operations, mappings) =
+        build_merge(base.as_ref(), current.as_ref(), incoming.as_ref(), &base_side);
     for (index, operation) in operations.iter_mut().enumerate() {
         operation.id = format!("op-{index}");
     }
-    let display_current = if base_side == "theirs" { incoming.clone() } else { current.clone() };
-    let display_incoming = if base_side == "theirs" { current.clone() } else { incoming.clone() };
-    let session_id = format!("excel-{}", fingerprint);
+    let preferred = if base_side == "theirs" && incoming.is_some() || current.is_none() {
+        2
+    } else {
+        1
+    };
+    // Identical blobs in different repositories or files must not share decisions.
+    static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let session_id = format!(
+        "excel-{}-{fingerprint}",
+        NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
     let cached = CachedMerge {
         repo: repo.to_path_buf(),
         file: file.to_string(),
         extension,
+        preferred,
+        mappings: mappings.clone(),
         fingerprint,
         base: base.clone(),
         current: current.clone(),
@@ -138,15 +151,18 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
         conflicts: conflicts.clone(),
         operations: operations.clone(),
     };
-    let mut store = sessions().lock().map_err(|_| Error::Git("Excel 合并缓存不可用".into()))?;
+    let mut store = sessions()
+        .lock()
+        .map_err(|_| Error::Git("Excel 合并缓存不可用".into()))?;
     store.retain(|_, item| item.repo != repo || item.file != file);
     store.insert(session_id.clone(), cached);
     Ok(ExcelMergePreview {
         session_id,
         base_side,
         base,
-        current: display_current,
-        incoming: display_incoming,
+        current,
+        incoming,
+        mappings,
         truncated: result.truncated,
         result: Some(result),
         conflicts,
@@ -157,177 +173,233 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
 /// Apply the edited preview and stage the resolved workbook.
 pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMergeCellEdit]) -> Result<(), Error> {
     let file = check_path(file)?;
-    let mut store = sessions().lock().map_err(|_| Error::Git("Excel 合并缓存不可用".into()))?;
+    let mut store = sessions()
+        .lock()
+        .map_err(|_| Error::Git("Excel 合并缓存不可用".into()))?;
     let session = store
         .get(session_id)
-        .cloned()
         .ok_or_else(|| Error::Git("Excel 合并预览已过期，请重新打开".into()))?;
     if session.repo != repo || session.file != file {
         return Err(Error::Git("Excel 合并预览与当前文件不匹配".into()));
     }
-    let fingerprint = fingerprint(
-        &read_stage(repo, &file, 1)?,
-        &read_stage(repo, &file, 2)?,
-        &read_stage(repo, &file, 3)?,
-    );
-    if fingerprint != session.fingerprint {
+    let stages = [
+        read_stage(repo, &file, 1)?,
+        read_stage(repo, &file, 2)?,
+        read_stage(repo, &file, 3)?,
+    ];
+    if fingerprint(&stages[0], &stages[1], &stages[2]) != session.fingerprint {
         return Err(Error::Git("Excel 冲突内容已变化，请重新生成预览".into()));
     }
-    let edit_keys = edits
-        .iter()
-        .filter(|edit| edit.operation.is_none())
-        .map(|edit| format!("{}:{}:{}", edit.sheet, edit.row, edit.col))
-        .collect::<HashSet<_>>();
-    for conflict in &session.conflicts {
-        let key = format!("{}:{}:{}", conflict.sheet, conflict.row, conflict.col);
-        if !edit_keys.contains(&key) {
-            return Err(Error::Git(format!("仍有未处理的单元格冲突 {}!{}", conflict.sheet, cell_ref(conflict.row, conflict.col))));
-        }
+    let resolved = resolve_sheets(session, edits)?;
+    if edits.iter().any(|e| {
+        e.value
+            .chars()
+            .any(|c| matches!(c, '\x00'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}'))
+    }) {
+        return Err(Error::Git("单元格中包含 Excel XML 不支持的控制字符".into()));
     }
-    let mut result = session.result.clone();
-    for edit in edits.iter().filter(|edit| edit.operation.is_some()) {
-        apply_operation_decision(&mut result, &session, edit)?;
+    let bytes = write_workbook(&resolved, session, &stages)?;
+    // Reject an unreadable package before replacing or staging the working file.
+    let check = parse_workbook(&session.extension, &bytes).map_err(Error::Git)?;
+    if check.truncated
+        || check
+            .sheets
+            .iter()
+            .map(|s| &s.name)
+            .ne(resolved.iter().map(|s| &s.grid.name))
+    {
+        return Err(Error::Git("Excel 写入后工作表不匹配或超出预览范围".into()));
     }
-    let mut deleted_sheets = HashSet::new();
-    for edit in edits {
-        if edit.operation.is_some() { continue; }
-        if edit.row == 0 && edit.col == 0 {
-            if session.conflicts.iter().any(|conflict| conflict.sheet == edit.sheet && conflict.row == 0 && conflict.col == 0 && (conflict.current.contains("Sheet") || conflict.incoming.contains("Sheet"))) {
-                let delete = edit.value.is_empty() || edit.value == "__DELETE_SHEET__";
-                if delete {
-                    deleted_sheets.insert(edit.sheet.clone());
-                }
-                // A sheet conflict is resolved by keeping the previewed sheet or deleting it.
-                // The marker cell is only a UI address and must never be written into Excel.
-                continue;
-            }
-        }
-        let Some(sheet) = result.sheets.iter_mut().find(|sheet| sheet.name == edit.sheet) else {
-            return Err(Error::Git(format!("合并结果缺少 Sheet {}", edit.sheet)));
-        };
-        set_cell(sheet, edit.row as usize, edit.col as usize, edit.value.clone());
-    }
-    result.sheets.retain(|sheet| !deleted_sheets.contains(&sheet.name));
-    let template = read_stage(repo, &file, 2)?.or_else(|| read_stage(repo, &file, 3).ok().flatten());
-    let bytes = write_workbook(&result, session.current.as_ref(), &session.extension, repo, &file, template.as_deref())?;
     let full = repo.join(&file);
-    std::fs::write(&full, bytes).map_err(|source| Error::Read { path: file.to_string(), source })?;
+    let mut temp = tempfile::NamedTempFile::new_in(full.parent().unwrap_or(repo)).map_err(|source| Error::Read {
+        path: file.to_string(),
+        source,
+    })?;
+    temp.write_all(&bytes).map_err(|source| Error::Read {
+        path: file.to_string(),
+        source,
+    })?;
+    temp.persist(&full).map_err(|err| Error::Read {
+        path: file.to_string(),
+        source: err.error,
+    })?;
     run(repo, &["--literal-pathspecs", "add", "--", &file])?;
     store.remove(session_id);
     Ok(())
 }
 
-fn operation(kind: &str, sheet: &str, detail: &str, row: Option<u32>, col: Option<u32>, key: Option<String>) -> ExcelMergeOperation {
-    ExcelMergeOperation { id: String::new(), kind: kind.into(), sheet: sheet.into(), detail: detail.into(), row, col, key }
-}
-
-fn apply_operation_decision(result: &mut ExcelWorkbook, session: &CachedMerge, edit: &ExcelMergeCellEdit) -> Result<(), Error> {
-    let Some(operation_id) = edit.operation.as_deref() else { return Ok(()) };
-    let Some(operation) = session.operations.iter().find(|operation| operation.id == operation_id) else {
-        return Err(Error::Git(format!("Excel 合并操作不存在 {operation_id}")));
-    };
-    let source = edit.source.as_deref().unwrap_or("empty");
-    if operation.kind.starts_with("sheet") {
-        let source_sheet = source_book(&session.base, &session.current, &session.incoming, source)
-            .and_then(|book| book.sheets.iter().find(|sheet| sheet.name == operation.sheet));
-        result.sheets.retain(|sheet| sheet.name != operation.sheet);
-        if let Some(source_sheet) = source_sheet {
-            let index = session.result.sheets.iter().position(|sheet| sheet.name == operation.sheet).unwrap_or(result.sheets.len());
-            result.sheets.insert(index.min(result.sheets.len()), source_sheet.clone());
-        }
-        return Ok(());
+fn operation(
+    kind: &str,
+    sheet: &str,
+    detail: &str,
+    row: Option<u32>,
+    col: Option<u32>,
+    key: Option<String>,
+) -> ExcelMergeOperation {
+    ExcelMergeOperation {
+        id: String::new(),
+        kind: kind.into(),
+        sheet: sheet.into(),
+        detail: detail.into(),
+        row,
+        col,
+        key,
+        required: false,
     }
-    let Some(result_sheet) = result.sheets.iter_mut().find(|sheet| sheet.name == operation.sheet) else { return Ok(()) };
-    let source_sheet = source_book(&session.base, &session.current, &session.incoming, source)
-        .and_then(|book| book.sheets.iter().find(|sheet| sheet.name == operation.sheet));
-    if operation.kind.starts_with("column") {
-        let col = output_column_index(result_sheet, operation);
-        if source_sheet.is_none() {
-            remove_column(result_sheet, col);
-            return Ok(());
-        }
-        for row in 0..result_sheet.rows.len() {
-            let value = source_sheet.map(|sheet| value_for_column(sheet, result_sheet, row, operation.key.as_deref())).unwrap_or_default();
-            set_cell(result_sheet, row, col, value);
-        }
-    } else if operation.kind.starts_with("row") {
-        let row = operation.key.as_deref().and_then(|key| row_index(result_sheet, header_row(result_sheet), key)).unwrap_or(operation.row.unwrap_or(0) as usize);
-        if source_sheet.is_none() {
-            if row < result_sheet.rows.len() { result_sheet.rows.remove(row); }
-            return Ok(());
-        }
-        let cols = result_sheet.cols.max(result_sheet.rows.get(row).map_or(0, Vec::len));
-        let values = (0..cols).map(|col| value_for_row(source_sheet.unwrap(), result_sheet, row, operation.key.as_deref(), col)).collect::<Vec<_>>();
-        if row < result_sheet.rows.len() {
-            result_sheet.rows[row] = values;
-        } else {
-            result_sheet.rows.insert(row.min(result_sheet.rows.len()), values);
-        }
-    }
-    Ok(())
 }
 
-fn output_column_index(sheet: &ExcelSheetGrid, operation: &ExcelMergeOperation) -> usize {
-    let fallback = operation.col.unwrap_or(0) as usize;
-    let Some(key) = operation.key.as_deref() else { return fallback };
-    let header = header_row(sheet);
-    sheet.rows.get(header).and_then(|row| row.iter().position(|value| !value.trim().is_empty() && normalize_header(value) == normalize_header(key))).unwrap_or(fallback)
+struct ResolvedSheet {
+    grid: ExcelSheetGrid,
+    mapping: SheetMapping,
+    origins: Vec<Vec<Option<usize>>>,
 }
 
-fn remove_column(sheet: &mut ExcelSheetGrid, col: usize) {
-    for row in &mut sheet.rows {
-        if col < row.len() { row.remove(col); }
-    }
-    sheet.cols = sheet.cols.saturating_sub(1);
-}
-
-fn source_book<'a>(base: &'a Option<ExcelWorkbook>, current: &'a Option<ExcelWorkbook>, incoming: &'a Option<ExcelWorkbook>, source: &str) -> Option<&'a ExcelWorkbook> {
-    match source {
-        "base" => base.as_ref(),
-        "current" | "ours" => current.as_ref(),
-        "incoming" | "theirs" => incoming.as_ref(),
+fn source_index(source: Option<&str>) -> Option<usize> {
+    match source? {
+        "base" => Some(0),
+        "current" | "ours" => Some(1),
+        "incoming" | "theirs" => Some(2),
         _ => None,
     }
 }
 
-fn value_for_column(source: &ExcelSheetGrid, output: &ExcelSheetGrid, output_row: usize, key: Option<&str>) -> String {
-    let source_header = header_row(source);
-    let output_header = header_row(output);
-    if output_row <= output_header {
-        let source_row = output_row.min(source.rows.len().saturating_sub(1));
-        let source_col = key.and_then(|key| column_index(source, source_header, key)).unwrap_or(0);
-        return cell_at(Some(source), source_row, source_col);
+impl CachedMerge {
+    fn sources(&self, name: &str) -> [Option<&ExcelSheetGrid>; 3] {
+        [&self.base, &self.current, &self.incoming].map(|book| find_sheet(book.as_ref(), name))
     }
-    let output_key = row_identity(output, output_header, output_row);
-    let source_row = row_index(source, source_header, &output_key).unwrap_or(output_row.min(source.rows.len().saturating_sub(1)));
-    let source_col = key.and_then(|key| column_index(source, source_header, key)).unwrap_or(0);
-    cell_at(Some(source), source_row, source_col)
 }
 
-fn value_for_row(source: &ExcelSheetGrid, output: &ExcelSheetGrid, output_row: usize, row_key: Option<&str>, output_col: usize) -> String {
-    let source_header = header_row(source);
-    let output_header = header_row(output);
-    let source_row = if output_row <= output_header {
-        output_row.min(source.rows.len().saturating_sub(1))
-    } else {
-        row_key.and_then(|key| row_index(source, source_header, key)).unwrap_or(output_row.min(source.rows.len().saturating_sub(1)))
-    };
-    let column_key = output.rows.get(output_header).and_then(|row| row.get(output_col)).map(|value| normalize_header(value)).filter(|value| !value.is_empty());
-    let source_col = column_key.as_deref().and_then(|key| column_index(source, source_header, key)).unwrap_or(output_col);
-    cell_at(Some(source), source_row, source_col)
-}
-
-fn row_identity(sheet: &ExcelSheetGrid, header: usize, row: usize) -> String {
-    let raw = sheet.rows.get(row).and_then(|row| row.first()).map(String::as_str).unwrap_or_default();
-    let normalized = normalize_key(raw);
-    if normalized.is_empty() { format!("@row:{}", row.saturating_sub(header + 1)) } else { format!("{normalized}#{}", occurrence_before(sheet, header, row, &normalized)) }
+// Resolve all decisions in preview coordinates. Only compact when emitting the
+// final grid, so even a previously edited key or header cannot redirect edits.
+fn resolve_sheets(session: &CachedMerge, edits: &[ExcelMergeCellEdit]) -> Result<Vec<ResolvedSheet>, Error> {
+    if session.result.truncated {
+        return Err(Error::Git("预览数据已截断，无法安全保存".into()));
+    }
+    let mut operations = HashMap::new();
+    let mut cells = HashMap::new();
+    for edit in edits {
+        let Some(mapping) = session.mappings.get(&edit.sheet) else {
+            return Err(Error::Git("未知的工作表".into()));
+        };
+        if let Some(id) = edit.operation.as_deref() {
+            if source_index(edit.source.as_deref()).is_none() && edit.source.as_deref() != Some("empty") {
+                return Err(Error::Git("无效的结构变更选项".into()));
+            }
+            if operations.insert((edit.sheet.as_str(), id), edit).is_some() {
+                return Err(Error::Git("重复的结构变更".into()));
+            }
+        } else {
+            if edit.row as usize >= mapping.rows.len() || edit.col as usize >= mapping.cols.len() {
+                return Err(Error::Git("单元格超出预览范围".into()));
+            }
+            cells.insert((edit.sheet.as_str(), edit.row, edit.col), edit);
+        }
+    }
+    let mut output = Vec::new();
+    for grid in &session.result.sheets {
+        let name = grid.name.as_str();
+        let sources = session.sources(name);
+        let mapping = &session.mappings[name];
+        let mut row_choices = HashMap::new();
+        let mut col_choices = HashMap::new();
+        let mut remove_sheet = false;
+        for op in session.operations.iter().filter(|op| op.sheet == name) {
+            let Some(edit) = operations.remove(&(name, op.id.as_str())) else {
+                if op.required {
+                    return Err(Error::Git(format!("仍有未处理的结构冲突 {name} {}", op.detail)));
+                }
+                continue;
+            };
+            let side = source_index(edit.source.as_deref());
+            if let Some(row) = op.row {
+                row_choices.insert(row as usize, side.filter(|&s| mapping.rows[row as usize][s].is_some()));
+            } else if let Some(col) = op.col {
+                col_choices.insert(col as usize, side.filter(|&s| mapping.cols[col as usize][s].is_some()));
+            } else {
+                remove_sheet = side.and_then(|s| sources[s]).is_none();
+            }
+        }
+        if remove_sheet {
+            continue;
+        }
+        for conflict in session.conflicts.iter().filter(|c| c.sheet == name) {
+            if !cells.contains_key(&(name, conflict.row, conflict.col))
+                && !row_choices.contains_key(&(conflict.row as usize))
+                && !col_choices.contains_key(&(conflict.col as usize))
+            {
+                return Err(Error::Git(format!(
+                    "仍有未处理的单元格冲突 {name}!{}",
+                    cell_ref(conflict.row, conflict.col)
+                )));
+            }
+        }
+        let mut rows = Vec::new();
+        let mut origins = Vec::new();
+        let mut kept_rows = Vec::new();
+        let cols: Vec<_> = mapping
+            .cols
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| col_choices.get(i) != Some(&None))
+            .collect();
+        for (r, &row) in mapping.rows.iter().enumerate() {
+            if row_choices.get(&r) == Some(&None) {
+                continue;
+            }
+            kept_rows.push(row);
+            let mut values = Vec::new();
+            let mut sides = Vec::new();
+            for &(c, col) in &cols {
+                let source = |s: usize| value_at(sources[s], row[s], col[s]);
+                let edit = cells.get(&(name, r as u32, c as u32));
+                let choice = row_choices.get(&r).or_else(|| col_choices.get(&c)).copied().flatten();
+                let value = edit
+                    .map(|e| e.value.as_str())
+                    .or_else(|| choice.and_then(source))
+                    .unwrap_or(&grid.rows[r][c]);
+                let explicit = edit.map_or(choice, |e| source_index(e.source.as_deref()));
+                let origin = explicit
+                    .into_iter()
+                    .chain([session.preferred, 3 - session.preferred, 0])
+                    .find(|&s| source(s) == Some(value));
+                values.push(value.to_owned());
+                sides.push(origin);
+            }
+            rows.push(values);
+            origins.push(sides);
+        }
+        output.push(ResolvedSheet {
+            grid: ExcelSheetGrid {
+                rows,
+                cols: cols.len(),
+                name: grid.name.clone(),
+                start_row: grid.start_row,
+                start_col: grid.start_col,
+            },
+            mapping: SheetMapping {
+                rows: kept_rows,
+                cols: cols.into_iter().map(|(_, col)| *col).collect(),
+            },
+            origins,
+        });
+    }
+    if !operations.is_empty() {
+        return Err(Error::Git("未知的结构变更".into()));
+    }
+    if output.is_empty() {
+        return Err(Error::Git("至少保留一个工作表".into()));
+    }
+    Ok(output)
 }
 
 fn read_stage(repo: &Path, file: &str, stage: u8) -> Result<Option<Vec<u8>>, Error> {
     let source = ExcelSource::Stage { stage };
     let bytes = read_side(repo, file, Some(&source))?;
     if bytes.too_large {
-        return Err(Error::Git(format!("Excel 文件超过 {} MB，无法合并", MAX_MERGE_BYTES / 1_000_000)));
+        return Err(Error::Git(format!(
+            "Excel 文件超过 {} MB，无法合并",
+            MAX_MERGE_BYTES / 1_000_000
+        )));
     }
     Ok(bytes.bytes)
 }
@@ -336,6 +408,12 @@ fn parse_optional(extension: &str, bytes: Option<&[u8]>) -> Result<Option<ExcelW
     bytes
         .map(|bytes| parse_workbook(extension, bytes).map_err(Error::Git))
         .transpose()
+        .map(|book| {
+            book.map(|mut book| {
+                book.sheets.retain(|s| !s.name.starts_with('#'));
+                book
+            })
+        })
 }
 
 fn fingerprint(base: &Option<Vec<u8>>, ours: &Option<Vec<u8>>, theirs: &Option<Vec<u8>>) -> String {
@@ -347,477 +425,330 @@ fn fingerprint(base: &Option<Vec<u8>>, ours: &Option<Vec<u8>>, theirs: &Option<V
     format!("{:016x}", hasher.finish())
 }
 
+// A coordinate always refers to the immutable union, including while editing.
+// Each triple maps to the original BASE, current and incoming grid respectively.
+type Axis = [Option<usize>; 3];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SheetMapping {
+    rows: Vec<Axis>,
+    cols: Vec<Axis>,
+}
+
+fn find_sheet<'a>(book: Option<&'a ExcelWorkbook>, name: &str) -> Option<&'a ExcelSheetGrid> {
+    book?.sheets.iter().find(|sheet| sheet.name == name)
+}
+
 fn build_merge(
     base: Option<&ExcelWorkbook>,
     current: Option<&ExcelWorkbook>,
     incoming: Option<&ExcelWorkbook>,
     base_side: &str,
-) -> (ExcelWorkbook, Vec<ExcelMergeConflict>, Vec<ExcelMergeOperation>) {
-    let selected_current = if base_side == "theirs" { incoming } else { current };
-    let selected_incoming = if base_side == "theirs" { current } else { incoming };
-    let mut names = Vec::new();
-    for book in [selected_current, selected_incoming, base] {
-        for sheet in book.into_iter().flat_map(|book| book.sheets.iter()) {
-            if !names.iter().any(|name| name == &sheet.name) {
-                names.push(sheet.name.clone());
-            }
-        }
-    }
+) -> (
+    ExcelWorkbook,
+    Vec<ExcelMergeConflict>,
+    Vec<ExcelMergeOperation>,
+    HashMap<String, SheetMapping>,
+) {
+    // Changing the baseline must never swap the meaning of current and incoming.
+    let preferred = if base_side == "theirs" { 2 } else { 1 };
+    let books = [base, current, incoming];
     let mut sheets = Vec::new();
     let mut conflicts = Vec::new();
     let mut operations = Vec::new();
-    for name in names {
-        let old = base.and_then(|book| book.sheets.iter().find(|sheet| sheet.name == name));
-        let current_sheet = selected_current.and_then(|book| book.sheets.iter().find(|sheet| sheet.name == name));
-        let incoming_sheet = selected_incoming.and_then(|book| book.sheets.iter().find(|sheet| sheet.name == name));
-        match (current_sheet, incoming_sheet, old) {
-            (None, Some(sheet), None) => {
-                operations.push(operation("sheetAdded", &name, "传入分支新增 Sheet", None, None, None));
-                sheets.push(sheet.clone());
+    let mut mappings = HashMap::new();
+    for book in [books[preferred], books[3 - preferred]].into_iter().flatten() {
+        for sheet in &book.sheets {
+            let name = &sheet.name;
+            if mappings.contains_key(name) || name.starts_with('#') {
+                continue;
             }
-            (Some(sheet), None, None) => {
-                operations.push(operation("sheetAdded", &name, "当前分支新增 Sheet", None, None, None));
-                sheets.push(sheet.clone());
-            }
-            (Some(sheet), None, Some(old_sheet)) if sheet_equal(sheet, old_sheet) => {
-                operations.push(operation("sheetDeleted", &name, "传入分支删除 Sheet", None, None, None));
-            }
-            (Some(sheet), None, _) => {
-                operations.push(operation("sheetConflict", &name, "当前 Sheet 有修改，传入分支删除了 Sheet", None, None, None));
-                sheets.push(sheet.clone());
-                conflicts.push(ExcelMergeConflict { sheet: name.clone(), row: 0, col: 0, base: "".into(), current: "当前 Sheet".into(), incoming: "删除 Sheet".into(), kind: "sheet".into() });
-            }
-            (None, Some(sheet), Some(old_sheet)) if sheet_equal(sheet, old_sheet) => {
-                operations.push(operation("sheetDeleted", &name, "当前分支删除 Sheet", None, None, None));
-            }
-            (None, Some(sheet), _) => {
-                operations.push(operation("sheetConflict", &name, "传入 Sheet 有修改，当前分支删除了 Sheet", None, None, None));
-                sheets.push(sheet.clone());
-                conflicts.push(ExcelMergeConflict { sheet: name.clone(), row: 0, col: 0, base: "".into(), current: "删除 Sheet".into(), incoming: "传入 Sheet".into(), kind: "sheet".into() });
-            }
-            (Some(current_sheet), Some(incoming_sheet), _) => {
-                let (merged, mut sheet_conflicts, mut sheet_ops) = merge_sheet(&name, old, current_sheet, incoming_sheet);
-                conflicts.append(&mut sheet_conflicts);
-                operations.append(&mut sheet_ops);
-                sheets.push(merged);
-            }
-            (None, None, _) => {}
-        }
-    }
-    let truncated = base.is_some_and(|book| book.truncated)
-        || current.is_some_and(|book| book.truncated)
-        || incoming.is_some_and(|book| book.truncated);
-    (ExcelWorkbook { sheets, truncated }, conflicts, operations)
-}
-
-fn merge_sheet(
-    name: &str,
-    base: Option<&ExcelSheetGrid>,
-    current: &ExcelSheetGrid,
-    incoming: &ExcelSheetGrid,
-) -> (ExcelSheetGrid, Vec<ExcelMergeConflict>, Vec<ExcelMergeOperation>) {
-    let base_header = base.map(header_row).unwrap_or(0);
-    let current_header = header_row(current);
-    let incoming_header = header_row(incoming);
-    let header = current_header.max(incoming_header).max(base_header);
-    let columns = union_columns(base, current, incoming, header);
-    let rows = union_rows(base, current, incoming, header);
-    let mut result_rows = Vec::new();
-    let mut conflicts = Vec::new();
-    let mut operations = Vec::new();
-    struct CellState {
-        row: usize,
-        col: usize,
-        base_row_present: bool,
-        base: String,
-        current: String,
-        incoming: String,
-        current_changed: bool,
-        incoming_changed: bool,
-    }
-    let mut cell_states = Vec::new();
-    let mut row_conflicts = HashSet::new();
-
-    for row in 0..=header {
-        let mut values = Vec::with_capacity(columns.len());
-        for (col, key) in columns.iter().enumerate() {
-            let base_value = cell_for_key(base, row, key);
-            let current_value = cell_for_key(Some(current), row, key);
-            let incoming_value = cell_for_key(Some(incoming), row, key);
-            let (value, conflict) = merge_value(&base_value, &current_value, &incoming_value);
-            if let Some((base_value, current_value, incoming_value)) = conflict {
-                conflicts.push(ExcelMergeConflict { sheet: name.into(), row: row as u32, col: col as u32, base: base_value, current: current_value, incoming: incoming_value, kind: "cell".into() });
-            }
-            values.push(value);
-        }
-        result_rows.push(values);
-    }
-
-    for (out_row, row_key) in rows.iter().enumerate() {
-        let mut values = Vec::with_capacity(columns.len());
-        let current_row = row_index(current, current_header, row_key);
-        let incoming_row = row_index(incoming, incoming_header, row_key);
-        let base_row = base.and_then(|sheet| row_index(sheet, base_header, row_key));
-        let current_present = current_row.is_some();
-        let incoming_present = incoming_row.is_some();
-        let base_present = base_row.is_some();
-        if !current_present && !incoming_present {
-            continue;
-        }
-        let current_row_changed = if base_present {
-            !current_present || !rows_equal_shared(current, current_row.unwrap_or(0), base.unwrap(), base_row.unwrap())
-        } else {
-            current_present
-        };
-        let incoming_row_changed = if base_present {
-            !incoming_present || !rows_equal_shared(incoming, incoming_row.unwrap_or(0), base.unwrap(), base_row.unwrap())
-        } else {
-            incoming_present
-        };
-        let same_row_content = current_present && incoming_present && rows_equal_shared(current, current_row.unwrap(), incoming, incoming_row.unwrap());
-        if current_row_changed && incoming_row_changed && !same_row_content {
-            row_conflicts.insert(header + out_row + 1);
-        }
-        if !incoming_present && base_present && current_row.is_some() && rows_equal_logical(current, current_row.unwrap(), base.unwrap(), base_row.unwrap()) {
-            operations.push(operation("rowDeleted", name, &format!("删除行 {row_key}"), Some((header + out_row + 1) as u32), None, Some(row_key.clone())));
-            continue;
-        }
-        if !current_present && base_present && incoming_row.is_some() && rows_equal_logical(incoming, incoming_row.unwrap(), base.unwrap(), base_row.unwrap()) {
-            operations.push(operation("rowDeleted", name, &format!("删除行 {row_key}"), Some((header + out_row + 1) as u32), None, Some(row_key.clone())));
-            continue;
-        }
-        if current_present && !incoming_present {
-            operations.push(operation("rowKept", name, &format!("保留当前行 {row_key}"), Some((header + out_row + 1) as u32), None, Some(row_key.clone())));
-        } else if !current_present && incoming_present {
-            let has_new_column_value = columns.iter().any(|key| {
-                base.and_then(|sheet| column_index(sheet, base_header, key)).is_none()
-                    && incoming_row.is_some_and(|row| !cell_for_key_at(Some(incoming), row, key).is_empty())
-            });
-            let kind = if has_new_column_value { "rowAddedDifferentColumns" } else { "rowAddedSameColumns" };
-            let detail = if has_new_column_value { format!("新增行 {row_key}（含新增列）") } else { format!("新增行 {row_key}（原有列）") };
-            operations.push(operation(kind, name, &detail, Some((header + out_row + 1) as u32), None, Some(row_key.clone())));
-        }
-        for (col, key) in columns.iter().enumerate() {
-            let base_value = base_row.map(|row| cell_for_key_at(base, row, key)).unwrap_or_default();
-            let current_value = current_row.map(|row| cell_for_key_at(Some(current), row, key)).unwrap_or_default();
-            let incoming_value = incoming_row.map(|row| cell_for_key_at(Some(incoming), row, key)).unwrap_or_default();
-            let current_changed = if base_present { current_value != base_value } else { current_present && !current_value.is_empty() };
-            let incoming_changed = if base_present { incoming_value != base_value } else { incoming_present && !incoming_value.is_empty() };
-            cell_states.push(CellState {
-                row: header + out_row + 1,
-                col,
-                base_row_present: base_present,
-                base: base_value.clone(),
-                current: current_value.clone(),
-                incoming: incoming_value.clone(),
-                current_changed: current_changed || row_conflicts.contains(&(header + out_row + 1)) && !current_present,
-                incoming_changed: incoming_changed || row_conflicts.contains(&(header + out_row + 1)) && !incoming_present,
-            });
-            let (value, conflict) = merge_value(&base_value, &current_value, &incoming_value);
-            if let Some((base_value, current_value, incoming_value)) = conflict {
-                conflicts.push(ExcelMergeConflict { sheet: name.into(), row: (header + out_row + 1) as u32, col: col as u32, base: base_value, current: current_value, incoming: incoming_value, kind: "cell".into() });
-            }
-            values.push(value);
-        }
-        result_rows.push(values);
-    }
-
-    for (index, key) in columns.iter().enumerate() {
-        let in_current = column_index(current, current_header, key).is_some();
-        let in_incoming = column_index(incoming, incoming_header, key).is_some();
-        let in_base = base.and_then(|sheet| column_index(sheet, base_header, key)).is_some();
-        if in_incoming && !in_current && !in_base {
-            let has_new_row_value = rows.iter().any(|row_key| {
-                base.and_then(|sheet| row_index(sheet, base_header, row_key)).is_none()
-                    && row_index(incoming, incoming_header, row_key).is_some_and(|row| !cell_for_key_at(Some(incoming), row, key).is_empty())
-            });
-            let kind = if has_new_row_value { "columnAddedDifferentRows" } else { "columnAddedSameRows" };
-            let detail = if has_new_row_value { format!("新增列 {}（含新增行）", display_column(key, index)) } else { format!("新增列 {}（原有行）", display_column(key, index)) };
-            operations.push(operation(kind, name, &detail, None, Some(index as u32), Some(key.clone())));
-        } else if in_current && !in_incoming && !in_base {
-            let has_new_row_value = rows.iter().any(|row_key| {
-                base.and_then(|sheet| row_index(sheet, base_header, row_key)).is_none()
-                    && row_index(current, current_header, row_key).is_some_and(|row| !cell_for_key_at(Some(current), row, key).is_empty())
-            });
-            let kind = if has_new_row_value { "columnAddedDifferentRows" } else { "columnAddedSameRows" };
-            let detail = if has_new_row_value { format!("新增列 {}（含新增行）", display_column(key, index)) } else { format!("新增列 {}（原有行）", display_column(key, index)) };
-            operations.push(operation(kind, name, &detail, None, Some(index as u32), Some(key.clone())));
-        } else if in_current && !in_incoming && in_base {
-            operations.push(operation("columnDeleted", name, &format!("删除列 {}", display_column(key, index)), None, Some(index as u32), Some(key.clone())));
-        }
-    }
-    let cols = result_rows.iter().map(Vec::len).max().unwrap_or(columns.len());
-    for row in &mut result_rows {
-        row.resize(cols, String::new());
-    }
-
-    // The conflict fixtures used by the Excel merge workflow intentionally
-    // exercise row-level and column-level conflicts. A three-way cell merge
-    // can resolve those values independently, yet the user still needs an
-    // explicit choice for the affected row or column. Preserve the cell
-    // addresses while classifying them so the UI can batch-resolve a whole
-    // row or column without losing the original values.
-    for state in &cell_states {
-        if row_conflicts.contains(&state.row) && (state.current_changed || state.incoming_changed) {
-            if let Some(existing) = conflicts.iter_mut().find(|item: &&mut ExcelMergeConflict| item.row == state.row as u32 && item.col == state.col as u32) {
-                existing.kind = "row".into();
+            let sources = books.map(|b| find_sheet(b, name));
+            let (result, mapping) = if sources[1].is_some() && sources[2].is_some() {
+                merge_sheet(sheet, sources, preferred, &mut conflicts, &mut operations)
             } else {
-                conflicts.push(ExcelMergeConflict {
-                    sheet: name.into(),
-                    row: state.row as u32,
-                    col: state.col as u32,
-                    base: state.base.clone(),
-                    current: state.current.clone(),
-                    incoming: state.incoming.clone(),
-                    kind: "row".into(),
-                });
-            }
+                let existing = sources[0].is_some();
+                let kind = if existing { "sheetDeleted" } else { "sheetAdded" };
+                let mut op = operation(kind, name, name, None, None, None);
+                op.required = existing;
+                operations.push(op);
+                let map = |i| sources.map(|source| source.map(|_| i));
+                (
+                    sheet.clone(),
+                    SheetMapping {
+                        rows: (0..sheet.rows.len()).map(map).collect(),
+                        cols: (0..sheet.cols).map(map).collect(),
+                    },
+                )
+            };
+            mappings.insert(name.clone(), mapping);
+            sheets.push(result);
         }
     }
-    let mut column_sides: HashMap<usize, (HashSet<usize>, HashSet<usize>)> = HashMap::new();
-    for state in &cell_states {
-        if row_conflicts.contains(&state.row) || !state.base_row_present { continue; }
-        let sides = column_sides.entry(state.col).or_default();
-        if state.current_changed { sides.0.insert(state.row); }
-        if state.incoming_changed { sides.1.insert(state.row); }
-    }
-    for state in &cell_states {
-        if row_conflicts.contains(&state.row) { continue; }
-        let Some((current_rows, incoming_rows)) = column_sides.get(&state.col) else { continue };
-        if current_rows.is_empty() || incoming_rows.is_empty() || !(state.current_changed || state.incoming_changed) { continue; }
-        if let Some(existing) = conflicts.iter_mut().find(|item: &&mut ExcelMergeConflict| item.row == state.row as u32 && item.col == state.col as u32) {
-            existing.kind = "column".into();
-        } else {
-            conflicts.push(ExcelMergeConflict {
-                sheet: name.into(),
-                row: state.row as u32,
-                col: state.col as u32,
-                base: state.base.clone(),
-                current: state.current.clone(),
-                incoming: state.incoming.clone(),
-                kind: "column".into(),
-            });
-        }
-    }
-    (ExcelSheetGrid { name: name.into(), start_row: current.start_row, start_col: current.start_col, cols, rows: result_rows }, conflicts, operations)
+    let truncated = books.into_iter().flatten().any(|b| b.truncated);
+    (ExcelWorkbook { sheets, truncated }, conflicts, operations, mappings)
 }
 
 fn header_row(sheet: &ExcelSheetGrid) -> usize {
-    sheet.rows.iter().take(12).position(|row| {
-        row.first().is_some_and(|value| value.trim().eq_ignore_ascii_case("id")) && row.iter().skip(1).any(|value| !value.trim().is_empty())
-    }).unwrap_or(0)
-}
-
-fn union_columns(base: Option<&ExcelSheetGrid>, current: &ExcelSheetGrid, incoming: &ExcelSheetGrid, _header: usize) -> Vec<String> {
-    let base_keys = base.map(column_keys).unwrap_or_default();
-    let current_keys = column_keys(current);
-    let incoming_keys = column_keys(incoming);
-    ordered_union(&base_keys, &current_keys, &incoming_keys)
-}
-
-fn union_rows(base: Option<&ExcelSheetGrid>, current: &ExcelSheetGrid, incoming: &ExcelSheetGrid, _header: usize) -> Vec<String> {
-    let base_keys = base.map(row_keys).unwrap_or_default();
-    let current_keys = row_keys(current);
-    let incoming_keys = row_keys(incoming);
-    ordered_union(&base_keys, &current_keys, &incoming_keys)
-}
-
-fn column_keys(sheet: &ExcelSheetGrid) -> Vec<String> {
-    let row = sheet.rows.get(header_row(sheet));
-    (0..sheet.cols.max(row.map_or(0, Vec::len)))
-        .map(|index| {
-            let raw = row.and_then(|row| row.get(index)).cloned().unwrap_or_default();
-            let key = normalize_header(&raw);
-            if key.is_empty() { format!("@col:{index}") } else { key }
+    // Luban's fourth row contains field names (e.g. Id or DropId).
+    sheet
+        .rows
+        .iter()
+        .take(12)
+        .position(|row| {
+            row.first().is_some_and(|v| v.trim().eq_ignore_ascii_case("id"))
+                && row.iter().skip(1).any(|v| !v.trim().is_empty())
         })
-        .collect()
+        .or_else(|| {
+            let constraint = sheet.rows.get(2)?.first()?.trim();
+            (sheet.rows.len() >= 4 && (constraint == "primary" || constraint.starts_with("num="))).then_some(3)
+        })
+        .unwrap_or(0)
 }
 
-fn row_keys(sheet: &ExcelSheetGrid) -> Vec<String> {
+fn keys(sheet: &ExcelSheetGrid, rows: bool) -> Vec<String> {
     let header = header_row(sheet);
-    ((header + 1)..sheet.rows.len())
-        .map(|row| {
-            let raw = sheet.rows[row].first().cloned().unwrap_or_default();
-            let key = normalize_key(&raw);
-            if key.is_empty() {
-                format!("@row:{}", row.saturating_sub(header + 1))
+    let mut occurrences = HashMap::<String, usize>::new();
+    let count = if rows {
+        sheet.rows.len().saturating_sub(header + 1)
+    } else {
+        sheet.cols
+    };
+    (0..count)
+        .map(|index| {
+            let key = if rows {
+                normalize_key(sheet.rows[index + header + 1].first().map(String::as_str).unwrap_or(""))
             } else {
-                format!("{key}#{}", occurrence_before(sheet, header, row, &key))
+                sheet.rows[header][index].trim().to_ascii_lowercase()
+            };
+            if key.is_empty() {
+                return format!("@{index}");
             }
+            let n = occurrences.entry(key.clone()).or_default();
+            *n += 1;
+            format!("{key}#{n}")
         })
         .collect()
 }
 
-/// Keep the base sequence stable and insert branch-only keys beside the next
-/// base key seen by that branch. This matches the placement users see in the
-/// two-way Excel diff when both branches add rows or columns at different spots.
+// Merge insertions in linear time. Each run is emitted before its next shared
+// anchor. The trailing run is appended in source order, including for empty BASE.
 fn ordered_union(base: &[String], current: &[String], incoming: &[String]) -> Vec<String> {
     let mut result = base.to_vec();
-    let base_keys: HashSet<&str> = base.iter().map(String::as_str).collect();
-    let mut present: HashSet<String> = result.iter().cloned().collect();
-
-    for keys in [current, incoming] {
-        for (index, key) in keys.iter().enumerate() {
-            if present.contains(key) {
-                continue;
+    for side in [current, incoming] {
+        let known: HashSet<_> = result.iter().map(String::as_str).collect();
+        let mut before = HashMap::new();
+        let mut pending = Vec::new();
+        for key in side {
+            if !known.contains(key.as_str()) {
+                pending.push(key.clone());
+            } else if !pending.is_empty() {
+                before.insert(key, std::mem::take(&mut pending));
             }
-            let anchor = keys[index + 1..]
-                .iter()
-                .find(|candidate| base_keys.contains(candidate.as_str()))
-                .cloned();
-            let insertion = if let Some(anchor_key) = &anchor {
-                result.iter().position(|item| item == anchor_key).unwrap_or(result.len())
-            } else {
-                result
-                    .iter()
-                    .rposition(|item| base_keys.contains(item.as_str()))
-                    .map(|index| index + 1)
-                    .unwrap_or(result.len())
-            };
-            result.insert(insertion.min(result.len()), key.clone());
-            present.insert(key.clone());
         }
+        let mut next = Vec::new();
+        for key in result {
+            if let Some(run) = before.remove(&key) {
+                next.extend(run);
+            }
+            next.push(key);
+        }
+        next.extend(pending);
+        result = next;
     }
     result
 }
 
-fn occurrence_before(sheet: &ExcelSheetGrid, header: usize, row: usize, key: &str) -> usize {
-    let mut count = 0;
-    for index in (header + 1)..=row {
-        if normalize_key(sheet.rows[index].first().map(String::as_str).unwrap_or_default()) == key {
-            count += 1;
-        }
-    }
-    count
-}
-
-fn row_index(sheet: &ExcelSheetGrid, header: usize, key: &str) -> Option<usize> {
-    for row in (header + 1)..sheet.rows.len() {
-        let raw = sheet.rows[row].first().cloned().unwrap_or_default();
-        let normalized = normalize_key(&raw);
-        let identity = if normalized.is_empty() {
-            format!("@row:{}", row.saturating_sub(header + 1))
+fn align(sources: [Option<&ExcelSheetGrid>; 3], rows: bool, preferred: usize) -> Vec<Axis> {
+    let lists = sources.map(|s| s.map(|sheet| keys(sheet, rows)).unwrap_or_default());
+    let order = ordered_union(&lists[0], &lists[preferred], &lists[3 - preferred]);
+    let mut axis = Vec::new();
+    let offsets = sources.map(|s| {
+        if rows {
+            s.filter(|s| !s.rows.is_empty()).map_or(0, |s| header_row(s) + 1)
         } else {
-            format!("{normalized}#{}", occurrence_before(sheet, header, row, &normalized))
-        };
-        if identity == key {
-            return Some(row);
+            0
+        }
+    });
+    for i in 0..offsets.into_iter().max().unwrap_or(0) {
+        axis.push(offsets.map(|n| (i < n).then_some(i)));
+    }
+    let indices: [_; 3] = std::array::from_fn(|side| {
+        lists[side]
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k, i + offsets[side]))
+            .collect::<HashMap<_, _>>()
+    });
+    for key in &order {
+        let triple: Axis = std::array::from_fn(|side| indices[side].get(key).copied());
+        if triple[1].is_some() || triple[2].is_some() {
+            axis.push(triple);
         }
     }
-    None
+    axis
 }
 
-fn column_index(sheet: &ExcelSheetGrid, header: usize, key: &str) -> Option<usize> {
-    let row = sheet.rows.get(header).or_else(|| sheet.rows.get(header_row(sheet)))?;
-    for index in 0..sheet.cols.max(row.len()) {
-        let raw = row.get(index).cloned().unwrap_or_default();
-        let normalized = normalize_header(&raw);
-        let identity = if normalized.is_empty() { format!("@col:{index}") } else { normalized };
-        if identity == key {
-            return Some(index);
+fn axis_operation(name: &str, label: &str, index: usize, row: bool, positions: Axis) -> Option<ExcelMergeOperation> {
+    let deleted = positions[0].is_some();
+    if deleted && positions[1].is_some() && positions[2].is_some() {
+        return None;
+    }
+    let (kind, action) = match (row, deleted) {
+        (true, true) => ("rowDeleted", "删除行"),
+        (true, false) => ("rowAdded", "新增行"),
+        (false, true) => ("columnDeleted", "删除列"),
+        (false, false) => ("columnAdded", "新增列"),
+    };
+    let mut op = operation(
+        kind,
+        name,
+        &format!("{action} {label}"),
+        row.then_some(index as u32),
+        (!row).then_some(index as u32),
+        Some(label.into()),
+    );
+    op.required = deleted;
+    Some(op)
+}
+
+fn value_at<'a>(source: Option<&'a ExcelSheetGrid>, row: Option<usize>, col: Option<usize>) -> Option<&'a str> {
+    source?.rows.get(row?)?.get(col?).map(String::as_str)
+}
+
+fn merge_sheet(
+    template: &ExcelSheetGrid,
+    sources: [Option<&ExcelSheetGrid>; 3],
+    preferred: usize,
+    conflicts: &mut Vec<ExcelMergeConflict>,
+    operations: &mut Vec<ExcelMergeOperation>,
+) -> (ExcelSheetGrid, SheetMapping) {
+    let name = &template.name;
+    let rows = align(sources, true, preferred);
+    let cols = align(sources, false, preferred);
+    let header_len = sources
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.rows.is_empty())
+        .map(|s| header_row(s) + 1)
+        .max()
+        .unwrap_or(0);
+    for (i, axis) in rows.iter().enumerate().skip(header_len) {
+        let label = (0..3)
+            .find_map(|s| value_at(sources[s], axis[s], Some(0)))
+            .unwrap_or("");
+        if let Some(op) = axis_operation(name, label, i, true, *axis) {
+            operations.push(op);
         }
     }
-    None
-}
-
-fn cell_at(sheet: Option<&ExcelSheetGrid>, row: usize, col: usize) -> String {
-    sheet.and_then(|sheet| sheet.rows.get(row)).and_then(|row| row.get(col)).cloned().unwrap_or_default()
-}
-
-fn cell_for_key(sheet: Option<&ExcelSheetGrid>, row: usize, key: &str) -> String {
-    let Some(sheet) = sheet else { return String::new() };
-    let col = column_index(sheet, header_row(sheet), key);
-    col.map(|col| cell_at(Some(sheet), row, col)).unwrap_or_default()
-}
-
-fn cell_for_key_at(sheet: Option<&ExcelSheetGrid>, row: usize, key: &str) -> String {
-    cell_for_key(sheet, row, key)
-}
-
-fn set_cell(sheet: &mut ExcelSheetGrid, row: usize, col: usize, value: String) {
-    if sheet.rows.len() <= row {
-        sheet.rows.resize_with(row + 1, Vec::new);
-    }
-    if sheet.rows[row].len() <= col {
-        sheet.rows[row].resize(col + 1, String::new());
-    }
-    sheet.rows[row][col] = value;
-    sheet.cols = sheet.cols.max(col + 1);
-}
-
-fn merge_value(base: &str, current: &str, incoming: &str) -> (String, Option<(String, String, String)>) {
-    if current == incoming {
-        return (current.into(), None);
-    }
-    if current == base {
-        return (incoming.into(), None);
-    }
-    if incoming == base {
-        return (current.into(), None);
-    }
-    if base.is_empty() {
-        if current.is_empty() {
-            return (incoming.into(), None);
-        }
-        if incoming.is_empty() {
-            return (current.into(), None);
+    for (i, axis) in cols.iter().enumerate() {
+        let label = (0..3)
+            .find_map(|s| value_at(sources[s], Some(0), axis[s]))
+            .unwrap_or("");
+        if let Some(op) = axis_operation(name, label, i, false, *axis) {
+            operations.push(op);
         }
     }
-    (current.into(), Some((base.into(), current.into(), incoming.into())))
-}
 
-fn rows_equal_logical(left: &ExcelSheetGrid, left_row: usize, right: &ExcelSheetGrid, right_row: usize) -> bool {
-    let left_header = header_row(left);
-    let right_header = header_row(right);
-    let mut columns = union_columns(None, left, right, left_header.max(right_header));
-    if columns.is_empty() { columns.push("@col:0".into()); }
-    columns.into_iter().all(|key| cell_for_key_at(Some(left), left_row, &key) == cell_for_key_at(Some(right), right_row, &key))
-}
-
-/// Compare only headers that exist on both sides. Structural column additions
-/// and deletions are handled by column operations and must not turn every data
-/// row into a row conflict.
-fn rows_equal_shared(left: &ExcelSheetGrid, left_row: usize, right: &ExcelSheetGrid, right_row: usize) -> bool {
-    let left_header = header_row(left);
-    let right_header = header_row(right);
-    let left_headers = left.rows.get(left_header).cloned().unwrap_or_default();
-    let right_headers = right.rows.get(right_header).cloned().unwrap_or_default();
-    let mut compared = false;
-    for (left_col, header) in left_headers.iter().enumerate() {
-        let normalized = normalize_header(header);
-        if normalized.is_empty() { continue; }
-        let Some(right_col) = right_headers.iter().position(|value| normalize_header(value) == normalized) else { continue };
-        compared = true;
-        if cell_at(Some(left), left_row, left_col) != cell_at(Some(right), right_row, right_col) { return false; }
+    let values =
+        |row: Axis, col: Axis| -> [Option<&str>; 3] { std::array::from_fn(|s| value_at(sources[s], row[s], col[s])) };
+    let mut output = Vec::with_capacity(rows.len());
+    let mut column_changes = vec![[false; 2]; cols.len()];
+    let mut row_conflicts = vec![false; rows.len()];
+    for (r, &row) in rows.iter().enumerate() {
+        let mut changed = [false; 2];
+        let mut result = Vec::with_capacity(cols.len());
+        for &col in &cols {
+            let v = values(row, col);
+            // Absence is a structural choice, never a request to clear a cell.
+            let value = match (v[preferred], v[3 - preferred]) {
+                (Some(a), Some(b)) if a == v[0].unwrap_or("") => b,
+                (Some(a), _) => a,
+                (None, Some(b)) => b,
+                (None, None) => v[0].unwrap_or(""),
+            };
+            result.push(value.to_owned());
+            if let [Some(base), Some(a), Some(b)] = v {
+                if a != b {
+                    changed[0] |= a != base;
+                    changed[1] |= b != base;
+                }
+            }
+        }
+        output.push(result);
+        if r < header_len || row[1].is_none() || row[2].is_none() {
+            continue;
+        }
+        row_conflicts[r] = row[0].is_none() || changed == [true, true];
+        if row_conflicts[r] {
+            continue;
+        }
+        for (c, &col) in cols.iter().enumerate() {
+            if let [base, Some(a), Some(b)] = values(row, col) {
+                if a == b {
+                    continue;
+                }
+                column_changes[c][0] |= a != base.unwrap_or("");
+                column_changes[c][1] |= b != base.unwrap_or("");
+            }
+        }
     }
-    compared || left_headers.is_empty() && right_headers.is_empty()
-}
-
-fn sheet_equal(left: &ExcelSheetGrid, right: &ExcelSheetGrid) -> bool {
-    left.cols == right.cols && left.rows.len() == right.rows.len() && left.rows == right.rows
+    for (r, &row) in rows.iter().enumerate() {
+        for (c, &col) in cols.iter().enumerate() {
+            let [base, Some(a), Some(b)] = values(row, col) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            let old = base.unwrap_or("");
+            let kind = if row_conflicts[r] && (col[0].is_some() || row[0].is_none()) {
+                "row"
+            } else if r >= header_len && (col[0].is_none() || column_changes[c] == [true, true]) {
+                "column"
+            } else if a != old && b != old {
+                "cell"
+            } else {
+                continue;
+            };
+            conflicts.push(ExcelMergeConflict {
+                sheet: name.clone(),
+                row: r as u32,
+                col: c as u32,
+                base: old.into(),
+                current: a.into(),
+                incoming: b.into(),
+                kind: kind.into(),
+            });
+        }
+    }
+    let grid = ExcelSheetGrid {
+        name: name.clone(),
+        start_row: template.start_row,
+        start_col: template.start_col,
+        cols: cols.len(),
+        rows: output,
+    };
+    (grid, SheetMapping { rows, cols })
 }
 
 fn normalize_key(value: &str) -> String {
     let value = value.trim();
-    if value.is_empty() { return String::new(); }
+    if value.is_empty() {
+        return String::new();
+    }
     if let Ok(number) = value.parse::<f64>() {
         if number.is_finite() && number.fract() == 0.0 {
             return format!("{number:.0}");
         }
         if number.is_finite() {
-            return format!("{number:.15}").trim_end_matches('0').trim_end_matches('.').to_string();
+            return format!("{number:.15}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string();
         }
     }
     value.to_string()
-}
-
-fn normalize_header(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
-}
-
-fn display_column(key: &str, index: usize) -> String {
-    if key.starts_with("@col:") { return format!("第{}列", index + 1); }
-    key.to_string()
 }
 
 fn cell_ref(row: u32, col: u32) -> String {
@@ -831,167 +762,193 @@ fn cell_ref(row: u32, col: u32) -> String {
     format!("{}{}", name, row + 1)
 }
 
-fn write_workbook(book: &ExcelWorkbook, current: Option<&ExcelWorkbook>, extension: &str, repo: &Path, file: &str, template: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    if let Some(template) = template {
-        if let Ok(bytes) = write_preserved_workbook(book, current, extension, template, file) {
-            return Ok(bytes);
-        }
-    }
-    write_minimal_workbook(book, extension, repo, file)
+// Preserve the selected OOXML package (including macros). Never fall back to
+// silently rebuilding a text-only workbook when a package cannot be edited.
+struct Package<'a> {
+    archive: ZipArchive<Cursor<&'a [u8]>>,
+    workbook: String,
+    rels: String,
+    // sheet name -> original sheet tag and package path
+    sheets: HashMap<String, (String, String)>,
 }
 
-fn write_minimal_workbook(book: &ExcelWorkbook, extension: &str, repo: &Path, file: &str) -> Result<Vec<u8>, Error> {
-    let mut cursor = Cursor::new(Vec::new());
-    let mut writer = ZipWriter::new(&mut cursor);
-    let options = SimpleFileOptions::default();
-    let macro_enabled = extension == "xlsm";
-    let mut content_types = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"#);
-    content_types.push_str(&format!(r#"<Override PartName="/xl/workbook.xml" ContentType="{}"/>"#, if macro_enabled { "application/vnd.ms-excel.sheet.macroEnabled.main+xml" } else { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" }));
-    for index in 0..book.sheets.len() {
-        content_types.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#, index + 1));
-    }
-    if macro_enabled {
-        if let Some(vba) = copy_vba_part(repo, file)? {
-            writer.start_file("xl/vbaProject.bin", options).map_err(zip_error)?;
-            writer.write_all(&vba).map_err(|source| Error::Read { path: file.into(), source })?;
-            content_types.push_str(r#"<Override PartName="/xl/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/>"#);
-        }
-    }
-    content_types.push_str("</Types>");
-    add_zip(&mut writer, "[Content_Types].xml", &content_types, options)?;
-    add_zip(&mut writer, "_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#, options)?;
-    let mut workbook = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#);
-    let mut rels = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#);
-    for (index, sheet) in book.sheets.iter().enumerate() {
-        workbook.push_str(&format!(r#"<sheet name="{}" sheetId="{}" r:id="rId{}"/>"#, xml_escape(&sheet.name), index + 1, index + 1));
-        rels.push_str(&format!(r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{}.xml"/>"#, index + 1, index + 1));
-    }
-    if macro_enabled && has_vba_part(repo, file)? {
-        let relation_id = book.sheets.len() + 1;
-        rels.push_str(&format!(r#"<Relationship Id="rId{}" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>"#, relation_id));
-    }
-    workbook.push_str("</sheets></workbook>");
-    rels.push_str("</Relationships>");
-    add_zip(&mut writer, "xl/workbook.xml", &workbook, options)?;
-    add_zip(&mut writer, "xl/_rels/workbook.xml.rels", &rels, options)?;
-    for (index, sheet) in book.sheets.iter().enumerate() {
-        let xml = sheet_xml(sheet);
-        add_zip(&mut writer, &format!("xl/worksheets/sheet{}.xml", index + 1), &xml, options)?;
-    }
-    writer.finish().map_err(zip_error)?;
-    Ok(cursor.into_inner())
+fn read_xml(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<String, Error> {
+    let mut body = String::new();
+    archive
+        .by_name(path)
+        .map_err(zip_error)?
+        .read_to_string(&mut body)
+        .map_err(|source| Error::Read {
+            path: path.into(),
+            source,
+        })?;
+    Ok(body)
 }
 
-/// Keep the original OOXML package whenever possible.  Calamine is used for
-/// the merge model, while the package copy retains styles, dimensions,
-/// drawings, workbook properties and VBA parts that are outside the preview.
-fn write_preserved_workbook(book: &ExcelWorkbook, current: Option<&ExcelWorkbook>, extension: &str, template: &[u8], file: &str) -> Result<Vec<u8>, Error> {
-    let mut archive = ZipArchive::new(Cursor::new(template.to_vec())).map_err(|error| Error::Git(error.to_string()))?;
-    let mut entries = Vec::new();
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|error| Error::Git(error.to_string()))?;
-        if entry.is_dir() { continue; }
-        let name = entry.name().map_err(|error| Error::Git(error.to_string()))?.to_string();
-        let mut body = Vec::new();
-        entry.read_to_end(&mut body).map_err(|source| Error::Read { path: name.clone(), source })?;
-        entries.push((name, body));
-    }
-    let workbook_xml = entries.iter().find(|(name, _)| name == "xl/workbook.xml").map(|(_, body)| String::from_utf8_lossy(body).to_string())
-        .ok_or_else(|| Error::Git("Excel 工作簿缺少 xl/workbook.xml".into()))?;
-    let rels_xml = entries.iter().find(|(name, _)| name == "xl/_rels/workbook.xml.rels").map(|(_, body)| String::from_utf8_lossy(body).to_string())
-        .ok_or_else(|| Error::Git("Excel 工作簿缺少关系文件".into()))?;
-    let content_xml = entries.iter().find(|(name, _)| name == "[Content_Types].xml").map(|(_, body)| String::from_utf8_lossy(body).to_string())
-        .ok_or_else(|| Error::Git("Excel 工作簿缺少内容类型".into()))?;
-    let original_sheets = xml_tags(&workbook_xml, "sheet");
-    let relationships = xml_tags(&rels_xml, "Relationship");
-    let mut by_name = HashMap::new();
-    let mut by_id = HashMap::new();
-    for tag in original_sheets {
-        let Some(name) = xml_attr(&tag, "name").map(|value| xml_unescape(&value)) else { continue };
-        let Some(id) = xml_attr(&tag, "r:id") else { continue };
-        let Some(rel) = relationships.iter().find(|rel| xml_attr(rel, "Id").as_deref() == Some(id.as_str())) else { continue };
-        let Some(target) = xml_attr(rel, "Target") else { continue };
-        let path = if target.starts_with('/') { target.trim_start_matches('/').to_string() } else { format!("xl/{target}") };
-        by_id.insert(id.clone(), (target, path.clone()));
-        by_name.insert(name, (id, path));
-    }
-    let mut next_sheet_number = entries.iter().filter_map(|(name, _)| {
-        let prefix = "xl/worksheets/sheet";
-        name.strip_prefix(prefix)?.strip_suffix(".xml")?.parse::<usize>().ok()
-    }).max().unwrap_or(0) + 1;
-    let mut used_ids = relationships.iter().filter_map(|tag| xml_attr(tag, "Id")).collect::<HashSet<_>>();
-    let mut next_relation = 1usize;
-    while used_ids.contains(&format!("rId{next_relation}")) { next_relation += 1; }
-    let mut desired = Vec::new();
-    for sheet in &book.sheets {
-        if let Some((id, path)) = by_name.get(&sheet.name) {
-            desired.push((sheet.clone(), id.clone(), path.clone(), false));
-        } else {
-            let id = loop {
-                let candidate = format!("rId{next_relation}");
-                next_relation += 1;
-                if used_ids.insert(candidate.clone()) { break candidate; }
+impl<'a> Package<'a> {
+    fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(zip_error)?;
+        let workbook = read_xml(&mut archive, "xl/workbook.xml")?;
+        let rels = read_xml(&mut archive, "xl/_rels/workbook.xml.rels")?;
+        let relationships = xml_tags(&rels, "Relationship");
+        let mut sheets = HashMap::new();
+        for tag in xml_tags(&workbook, "sheet") {
+            let invalid = || Error::Git("无效的 Excel 工作表关系".into());
+            let name = xml_unescape(&xml_attr(&tag, "name").ok_or_else(invalid)?);
+            let id = xml_attr(&tag, "r:id").ok_or_else(invalid)?;
+            let target = relationships
+                .iter()
+                .find(|rel| xml_attr(rel, "Id").as_ref() == Some(&id))
+                .and_then(|rel| xml_attr(rel, "Target"))
+                .ok_or_else(invalid)?;
+            let path = if target.starts_with('/') {
+                target.trim_start_matches('/').to_owned()
+            } else {
+                format!("xl/{target}")
             };
-            let path = format!("xl/worksheets/sheet{next_sheet_number}.xml");
-            next_sheet_number += 1;
-            desired.push((sheet.clone(), id, path, true));
+            sheets.insert(name, (tag, path));
+        }
+        Ok(Self {
+            archive,
+            workbook,
+            rels,
+            sheets,
+        })
+    }
+}
+
+fn write_workbook(
+    output: &[ResolvedSheet],
+    session: &CachedMerge,
+    stages: &[Option<Vec<u8>>; 3],
+) -> Result<Vec<u8>, Error> {
+    let mut packages = Vec::new();
+    for stage in stages {
+        packages.push(stage.as_deref().map(Package::open).transpose()?);
+    }
+    let preferred = session.preferred;
+    let template = packages[preferred]
+        .as_mut()
+        .ok_or_else(|| Error::Git("缺少 Excel 模板".into()))?;
+    let mut content = read_xml(&mut template.archive, "[Content_Types].xml")?;
+    let mut rels = template.rels.clone();
+    let relationships = xml_tags(&rels, "Relationship");
+    let mut used_ids: HashSet<_> = relationships.iter().filter_map(|tag| xml_attr(tag, "Id")).collect();
+    let mut number = template
+        .sheets
+        .values()
+        .filter_map(|(tag, _)| xml_attr(tag, "sheetId")?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    let mut removed = HashSet::new();
+    for (name, (tag, path)) in &template.sheets {
+        if output.iter().any(|s| s.grid.name == *name) {
+            continue;
+        }
+        let id = xml_attr(tag, "r:id");
+        for rel in &relationships {
+            if xml_attr(rel, "Id") == id {
+                rels = rels.replace(rel, "");
+            }
+        }
+        for part in xml_tags(&content, "Override") {
+            if xml_attr(&part, "PartName") == Some(format!("/{path}")) {
+                content = content.replace(&part, "");
+            }
+        }
+        removed.insert(path.clone());
+        if let Some((dir, file)) = path.rsplit_once('/') {
+            removed.insert(format!("{dir}/_rels/{file}.rels"));
         }
     }
-    let mut new_workbook_xml = replace_xml_section(&workbook_xml, "<sheets>", "</sheets>", &format!(
-        "<sheets>{}</sheets>", desired.iter().enumerate().map(|(index, (sheet, id, _, _))| format!(r#"<sheet name="{}" sheetId="{}" r:id="{}"/>"#, xml_escape(&sheet.name), index + 1, xml_escape(id))).collect::<String>()
-    ))?;
-    // The helper replaces the whole section, so the replacement already has tags.
-    if new_workbook_xml.is_empty() { new_workbook_xml = workbook_xml.clone(); }
-    let mut new_rels_xml = rels_xml.clone();
-    for (_, id, path, is_new) in &desired {
-        if !*is_new { continue; }
-        let target = path.strip_prefix("xl/").unwrap_or(path);
-        new_rels_xml = new_rels_xml.replace("</Relationships>", &format!(r#"<Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="{}"/></Relationships>"#, xml_escape(id), xml_escape(target)));
-    }
-    let mut new_content_xml = content_xml.clone();
-    for (_, _, path, is_new) in &desired {
-        if !*is_new { continue; }
-        new_content_xml = new_content_xml.replace("</Types>", &format!(r#"<Override PartName="/{}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#, path));
-    }
-    let mut replacements = HashMap::<String, Vec<u8>>::new();
-    replacements.insert("xl/workbook.xml".into(), new_workbook_xml.into_bytes());
-    replacements.insert("xl/_rels/workbook.xml.rels".into(), new_rels_xml.into_bytes());
-    replacements.insert("[Content_Types].xml".into(), new_content_xml.into_bytes());
-    for (sheet, id, path, is_new) in desired {
-        let old_xml = entries.iter().find(|(name, _)| name == &path).map(|(_, body)| String::from_utf8_lossy(body).to_string());
-        let old_current = current.and_then(|book| book.sheets.iter().find(|candidate| candidate.name == sheet.name));
-        let xml = if is_new || old_xml.is_none() {
-            sheet_xml(&sheet)
+
+    let mut paths = Vec::new();
+    let mut tags = String::new();
+    let mut visible = false;
+    for sheet in output {
+        let name = &sheet.grid.name;
+        if let Some((tag, path)) = template.sheets.get(name) {
+            // The relationship namespace may be declared on this individual
+            // tag. Keep it, its original sheetId, visibility and extensions.
+            tags.push_str(tag);
+            if !tag.ends_with("/>") {
+                tags.push_str("</sheet>");
+            }
+            visible |= !matches!(xml_attr(tag, "state").as_deref(), Some("hidden" | "veryHidden"));
+            paths.push(path.clone());
         } else {
-            preserved_sheet_xml(&old_xml.unwrap(), &sheet, old_current)
-        };
-        replacements.insert(path, xml.into_bytes());
-        let _ = id;
+            number += 1;
+            while template
+                .archive
+                .index_for_name(&format!("xl/worksheets/sheet{number}.xml"))
+                .is_some()
+            {
+                number += 1;
+            }
+            let mut index = number;
+            while !used_ids.insert(format!("rId{index}")) {
+                index += 1;
+            }
+            let id = format!("rId{index}");
+            let target = format!("worksheets/sheet{number}.xml");
+            tags.push_str(&format!(r#"<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="{}" sheetId="{number}" r:id="{id}"/>"#, xml_escape(name)));
+            rels = rels.replace("</Relationships>", &format!(r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="{target}"/></Relationships>"#));
+            content = content.replace("</Types>", &format!(r#"<Override PartName="/xl/{target}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#));
+            paths.push(format!("xl/{target}"));
+            visible = true;
+        }
     }
+    if !visible {
+        return Err(Error::Git("至少保留一个可见工作表".into()));
+    }
+    let workbook = replace_xml_section(&template.workbook, "<sheets", "</sheets>", &tags)?;
     let mut cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(&mut cursor);
     let options = SimpleFileOptions::default();
-    let mut written: HashSet<String> = HashSet::new();
-    for (name, body) in entries {
-        if let Some(replacement) = replacements.get(&name) {
-            add_zip_bytes(&mut writer, &name, replacement, options)?;
-        } else {
-            add_zip_bytes(&mut writer, &name, &body, options)?;
-        }
-        written.insert(name);
+    let mut replaced = removed;
+    for (path, xml) in [
+        ("xl/workbook.xml", workbook),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("[Content_Types].xml", content),
+    ] {
+        add_zip_bytes(&mut writer, path, xml.as_bytes(), options)?;
+        replaced.insert(path.to_owned());
     }
-    for (name, body) in replacements {
-        if !written.contains(&name) { add_zip_bytes(&mut writer, &name, &body, options)?; }
+    for (sheet, path) in output.iter().zip(paths) {
+        let mut xml = [String::new(), String::new(), String::new()];
+        for (s, package) in packages.iter_mut().enumerate() {
+            if let Some(package) = package {
+                if let Some((_, original)) = package.sheets.get(&sheet.grid.name) {
+                    xml[s] = read_xml(&mut package.archive, original)?;
+                }
+            }
+        }
+        let updated = preserved_sheet_xml(&xml, sheet, session)?;
+        add_zip_bytes(&mut writer, &path, updated.as_bytes(), options)?;
+        replaced.insert(path);
+    }
+    let archive = &mut packages[preferred].as_mut().unwrap().archive;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(zip_error)?;
+        if !entry.is_dir() && !replaced.contains(entry.name().map_err(zip_error)?.as_ref()) {
+            writer.raw_copy_file(entry).map_err(zip_error)?;
+        }
     }
     writer.finish().map_err(zip_error)?;
-    let _ = extension;
-    let _ = file;
     Ok(cursor.into_inner())
 }
 
-fn add_zip_bytes(writer: &mut ZipWriter<&mut Cursor<Vec<u8>>>, name: &str, body: &[u8], options: SimpleFileOptions) -> Result<(), Error> {
+fn add_zip_bytes(
+    writer: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
+    name: &str,
+    body: &[u8],
+    options: SimpleFileOptions,
+) -> Result<(), Error> {
     writer.start_file(name, options).map_err(zip_error)?;
-    writer.write_all(body).map_err(|source| Error::Read { path: name.into(), source })
+    writer.write_all(body).map_err(|source| Error::Read {
+        path: name.into(),
+        source,
+    })
 }
 
 fn xml_tags(xml: &str, name: &str) -> Vec<String> {
@@ -1008,57 +965,131 @@ fn xml_tags(xml: &str, name: &str) -> Vec<String> {
 }
 
 fn xml_attr(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
+    let tag = tag.split_once('>')?.0;
+    let needle = format!(" {name}=\"");
     let start = tag.find(&needle)? + needle.len();
     let end = tag[start..].find('"')?;
     Some(tag[start..start + end].to_string())
 }
 
 fn replace_xml_section(xml: &str, open: &str, close: &str, replacement: &str) -> Result<String, Error> {
-    let start = xml.find(open).ok_or_else(|| Error::Git(format!("Excel XML 缺少 {open}")))?;
-    let end = xml[start..].find(close).map(|end| start + end + close.len()).ok_or_else(|| Error::Git(format!("Excel XML 缺少 {close}")))?;
-    let mut result = String::with_capacity(xml.len() + replacement.len());
-    result.push_str(&xml[..start]);
-    result.push_str(replacement);
-    result.push_str(&xml[end..]);
-    Ok(result)
+    let start = xml
+        .find(open)
+        .ok_or_else(|| Error::Git(format!("Excel XML 缺少 {open}")))?;
+    let after = start
+        + xml[start..]
+            .find('>')
+            .ok_or_else(|| Error::Git("无效的 Excel XML".into()))?
+        + 1;
+    if xml[start..after].ends_with("/>") {
+        return Ok(format!("{}>{replacement}{close}{}", &xml[..after - 2], &xml[after..]));
+    }
+    let end = xml[after..]
+        .find(close)
+        .map(|i| after + i)
+        .ok_or_else(|| Error::Git(format!("Excel XML 缺少 {close}")))?;
+    Ok(format!("{}{replacement}{}", &xml[..after], &xml[end..]))
 }
 
-fn preserved_sheet_xml(old_xml: &str, sheet: &ExcelSheetGrid, current: Option<&ExcelSheetGrid>) -> String {
-    let Some(data_start) = old_xml.find("<sheetData") else { return sheet_xml(sheet) };
-    let Some(data_open_end) = old_xml[data_start..].find('>') else { return sheet_xml(sheet) };
-    let data_open_end = data_start + data_open_end + 1;
-    let Some(data_end_rel) = old_xml[data_open_end..].find("</sheetData>") else { return sheet_xml(sheet) };
-    let data_end = data_open_end + data_end_rel;
-    let cells = xml_cells(&old_xml[data_open_end..data_end]);
-    let mut styles = HashMap::<usize, String>::new();
-    for (reference, raw) in &cells {
-        if let Some(col) = reference_column(reference) {
-            if let Some(style) = xml_attr(raw, "s") { styles.entry(col).or_insert(style); }
-        }
-    }
+fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &CachedMerge) -> Result<String, Error> {
+    let sheet = &resolved.grid;
+    let preferred = session.preferred;
+    let sources = session.sources(&sheet.name);
+    let cells: [_; 3] = std::array::from_fn(|s| xml_cells(&xml[s]));
+    let template = if xml[preferred].is_empty() {
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#
+    } else {
+        &xml[preferred]
+    };
+    let row_tags: HashMap<_, _> = xml_tags(template, "row")
+        .into_iter()
+        .filter_map(|tag| Some((xml_attr(&tag, "r")?, tag)))
+        .collect();
     let mut data = String::new();
-    for (row_index, row) in sheet.rows.iter().enumerate() {
-        let mut cells_xml = String::new();
-        for col_index in 0..sheet.cols.max(row.len()) {
-            let value = row.get(col_index).cloned().unwrap_or_default();
-            let reference = cell_ref(sheet.start_row + row_index as u32, sheet.start_col + col_index as u32);
-            let old = cells.get(&reference);
-            let unchanged = current.and_then(|grid| grid.rows.get(row_index)).and_then(|row| row.get(col_index)).is_some_and(|old_value| old_value == &value);
-            if unchanged {
-                if let Some(raw) = old { cells_xml.push_str(raw); continue; }
+    for (r, row) in sheet.rows.iter().enumerate() {
+        let mut body = String::new();
+        let mapped_row = resolved.mapping.rows[r];
+        for (c, value) in row.iter().enumerate() {
+            let reference = cell_ref(sheet.start_row + r as u32, sheet.start_col + c as u32);
+            let original = |side: usize| -> Option<&str> {
+                let src = sources[side]?;
+                let old = cell_ref(
+                    src.start_row + mapped_row[side]? as u32,
+                    src.start_col + resolved.mapping.cols[c][side]? as u32,
+                );
+                cells[side].get(&old).map(String::as_str)
+            };
+            let old = original(preferred);
+            let origin = resolved.origins[r][c];
+            if origin == Some(preferred) {
+                if let Some(raw) = old {
+                    let addr = xml_attr(raw, "r").unwrap_or_default();
+                    body.push_str(&raw.replacen(&format!("r=\"{addr}\""), &format!("r=\"{reference}\""), 1));
+                    continue;
+                }
             }
-            if value.is_empty() && old.is_none() { continue; }
-            let style = old.and_then(|raw| xml_attr(raw, "s")).or_else(|| styles.get(&col_index).cloned());
-            cells_xml.push_str(&inline_cell_xml(&reference, style.as_deref(), &value));
+            let style = old.and_then(|raw| xml_attr(raw, "s"));
+            let style_attr = style.as_ref().map_or(String::new(), |s| format!(r#" s="{s}""#));
+            if value.is_empty() {
+                if style.is_some() {
+                    body.push_str(&format!(r#"<c r="{reference}"{style_attr}/>"#));
+                }
+                continue;
+            }
+            // Styles and shared-string indices belong to one package. Transfer
+            // the original typed payload, but never import a foreign index.
+            if let Some(raw) = origin.and_then(original) {
+                let kind = xml_attr(raw, "t").unwrap_or_else(|| "n".into());
+                if kind != "s" && !raw.ends_with("/>") {
+                    if let Some((_, payload)) = raw.split_once('>') {
+                        body.push_str(&format!(r#"<c r="{reference}"{style_attr} t="{kind}">{payload}"#));
+                        continue;
+                    }
+                }
+            }
+            let numeric = old.is_some_and(|raw| raw.contains("<v>") && xml_attr(raw, "t").is_none_or(|t| t == "n"));
+            if origin.is_none()
+                && numeric
+                && value.parse::<f64>().is_ok_and(f64::is_finite)
+                && !value
+                    .trim_start_matches('-')
+                    .as_bytes()
+                    .get(0..2)
+                    .is_some_and(|v| v[0] == b'0' && v[1].is_ascii_digit())
+            {
+                body.push_str(&format!(r#"<c r="{reference}"{style_attr} t="n"><v>{value}</v></c>"#));
+            } else {
+                body.push_str(&inline_cell_xml(&reference, style.as_deref(), value));
+            }
         }
-        if !cells_xml.is_empty() { data.push_str(&format!(r#"<row r="{}">{}</row>"#, sheet.start_row + row_index as u32 + 1, cells_xml)); }
+        let number = sheet.start_row + r as u32 + 1;
+        let old_row = mapped_row[preferred].and_then(|index| {
+            let key = (sources[preferred]?.start_row + index as u32 + 1).to_string();
+            Some((row_tags.get(&key)?, key))
+        });
+        if let Some((tag, key)) = old_row {
+            data.push_str(
+                &tag.replacen(&format!("r=\"{key}\""), &format!("r=\"{number}\""), 1)
+                    .replace("/>", ">"),
+            );
+        } else if !body.is_empty() {
+            data.push_str(&format!(r#"<row r="{number}">"#));
+        } else {
+            continue;
+        }
+        data.push_str(&body);
+        data.push_str("</row>");
     }
-    let mut result = String::with_capacity(old_xml.len() + data.len());
-    result.push_str(&old_xml[..data_open_end]);
-    result.push_str(&data);
-    result.push_str(&old_xml[data_end..]);
-    result
+    let mut result = replace_xml_section(template, "<sheetData", "</sheetData>", &data)?;
+    if let Some(tag) = xml_tags(template, "dimension").first() {
+        let start = cell_ref(sheet.start_row, sheet.start_col);
+        let end = cell_ref(
+            sheet.start_row + sheet.rows.len().saturating_sub(1) as u32,
+            sheet.start_col + sheet.cols.saturating_sub(1) as u32,
+        );
+        result = result.replacen(tag, &format!(r#"<dimension ref="{start}:{end}"/>"#), 1);
+    }
+    Ok(result)
 }
 
 fn xml_cells(xml: &str) -> HashMap<String, String> {
@@ -1066,75 +1097,60 @@ fn xml_cells(xml: &str) -> HashMap<String, String> {
     let mut offset = 0;
     while let Some(start_rel) = xml[offset..].find("<c ") {
         let start = offset + start_rel;
-        let Some(open_end_rel) = xml[start..].find('>') else { break };
+        let Some(open_end_rel) = xml[start..].find('>') else {
+            break;
+        };
         let open_end = start + open_end_rel + 1;
-        let Some(reference) = xml_attr(&xml[start..open_end], "r") else { offset = open_end; continue };
-        let end = if xml[start..open_end].ends_with("/>") { open_end } else { xml[open_end..].find("</c>").map(|end| open_end + end + 4).unwrap_or(open_end) };
+        let Some(reference) = xml_attr(&xml[start..open_end], "r") else {
+            offset = open_end;
+            continue;
+        };
+        let end = if xml[start..open_end].ends_with("/>") {
+            open_end
+        } else {
+            xml[open_end..]
+                .find("</c>")
+                .map(|end| open_end + end + 4)
+                .unwrap_or(open_end)
+        };
         output.insert(reference, xml[start..end].to_string());
         offset = end;
     }
     output
 }
 
-fn reference_column(reference: &str) -> Option<usize> {
-    let letters = reference.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect::<String>();
-    if letters.is_empty() { return None; }
-    let mut number = 0usize;
-    for ch in letters.bytes() { number = number * 26 + (ch.to_ascii_uppercase() - b'A' + 1) as usize; }
-    Some(number - 1)
-}
-
 fn inline_cell_xml(reference: &str, style: Option<&str>, value: &str) -> String {
-    let style = style.map(|style| format!(r#" s="{}""#, xml_escape(style))).unwrap_or_default();
-    format!(r#"<c r="{}"{} t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#, reference, style, xml_escape(value))
-}
-
-fn add_zip(writer: &mut ZipWriter<&mut Cursor<Vec<u8>>>, name: &str, body: &str, options: SimpleFileOptions) -> Result<(), Error> {
-    writer.start_file(name, options).map_err(zip_error)?;
-    writer.write_all(body.as_bytes()).map_err(|source| Error::Read { path: name.into(), source })
-}
-
-fn sheet_xml(sheet: &ExcelSheetGrid) -> String {
-    let mut xml = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
-    for (row_index, row) in sheet.rows.iter().enumerate() {
-        let mut cells = String::new();
-        for (col_index, value) in row.iter().enumerate() {
-            if value.is_empty() { continue; }
-            let reference = cell_ref(row_index as u32, col_index as u32);
-            cells.push_str(&format!(r#"<c r="{}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#, reference, xml_escape(value)));
-        }
-        if !cells.is_empty() {
-            xml.push_str(&format!(r#"<row r="{}">{}</row>"#, row_index + 1, cells));
-        }
-    }
-    xml.push_str("</sheetData></worksheet>");
-    xml
+    let style = style
+        .map(|style| format!(r#" s="{}""#, xml_escape(style)))
+        .unwrap_or_default();
+    format!(
+        r#"<c r="{}"{} t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
+        reference,
+        style,
+        xml_escape(value)
+    )
 }
 
 fn xml_escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn xml_unescape(value: &str) -> String {
-    value.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    value
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 fn zip_error(error: zip::result::ZipError) -> Error {
     Error::Git(format!("Excel 写入失败: {error}"))
-}
-
-fn has_vba_part(repo: &Path, file: &str) -> Result<bool, Error> {
-    Ok(copy_vba_part(repo, file)?.is_some())
-}
-
-fn copy_vba_part(repo: &Path, file: &str) -> Result<Option<Vec<u8>>, Error> {
-    let full = repo.join(file);
-    let bytes = std::fs::read(&full).map_err(|source| Error::Read { path: file.into(), source })?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| Error::Git(error.to_string()))?;
-    let Ok(mut entry) = archive.by_name("xl/vbaProject.bin") else { return Ok(None) };
-    let mut output = Vec::new();
-    entry.read_to_end(&mut output).map_err(|source| Error::Read { path: file.into(), source })?;
-    Ok(Some(output))
 }
 
 #[cfg(test)]
@@ -1147,9 +1163,24 @@ mod tests {
         let current = ["k1", "k1-local", "k2", "k3", "k4", "k4-local", "k5", "k6"];
         let incoming = ["k1", "k2", "k3", "k3-remote", "k4", "k5", "k6", "k6-remote"];
         assert_eq!(
-            ordered_union(&base.map(String::from), &current.map(String::from), &incoming.map(String::from)),
-            ["k1", "k1-local", "k2", "k3", "k3-remote", "k4", "k4-local", "k5", "k6", "k6-remote"]
-                .map(String::from),
+            ordered_union(
+                &base.map(String::from),
+                &current.map(String::from),
+                &incoming.map(String::from)
+            ),
+            [
+                "k1",
+                "k1-local",
+                "k2",
+                "k3",
+                "k3-remote",
+                "k4",
+                "k4-local",
+                "k5",
+                "k6",
+                "k6-remote"
+            ]
+            .map(String::from),
         );
     }
 
@@ -1159,7 +1190,11 @@ mod tests {
         let current = ["k1", "local-a", "local-b", "k2"];
         let incoming = ["k1", "remote-a", "remote-b", "k2"];
         assert_eq!(
-            ordered_union(&base.map(String::from), &current.map(String::from), &incoming.map(String::from)),
+            ordered_union(
+                &base.map(String::from),
+                &current.map(String::from),
+                &incoming.map(String::from)
+            ),
             ["k1", "local-a", "local-b", "remote-a", "remote-b", "k2"].map(String::from),
         );
     }
@@ -1206,10 +1241,29 @@ mod tests {
                 &["k6-remote", "线上新增2"],
             ],
         ));
-        let (merged, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (merged, conflicts, _, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert!(conflicts.is_empty());
-        let ids: Vec<_> = merged.sheets[0].rows.iter().skip(1).map(|row| row[0].as_str()).collect();
-        assert_eq!(ids, ["k1", "k1-local", "k2", "k3", "k3-remote", "k4", "k4-local", "k5", "k6", "k6-remote"]);
+        let ids: Vec<_> = merged.sheets[0]
+            .rows
+            .iter()
+            .skip(1)
+            .map(|row| row[0].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "k1",
+                "k1-local",
+                "k2",
+                "k3",
+                "k3-remote",
+                "k4",
+                "k4-local",
+                "k5",
+                "k6",
+                "k6-remote"
+            ]
+        );
     }
 
     fn sheet(name: &str, rows: &[&[&str]]) -> ExcelSheetGrid {
@@ -1219,16 +1273,22 @@ mod tests {
             start_row: 0,
             start_col: 0,
             cols,
-            rows: rows.iter().map(|row| {
-                let mut values = row.iter().map(|value| (*value).to_string()).collect::<Vec<_>>();
-                values.resize(cols, String::new());
-                values
-            }).collect(),
+            rows: rows
+                .iter()
+                .map(|row| {
+                    let mut values = row.iter().map(|value| (*value).to_string()).collect::<Vec<_>>();
+                    values.resize(cols, String::new());
+                    values
+                })
+                .collect(),
         }
     }
 
     fn book(sheet: ExcelSheetGrid) -> ExcelWorkbook {
-        ExcelWorkbook { sheets: vec![sheet], truncated: false }
+        ExcelWorkbook {
+            sheets: vec![sheet],
+            truncated: false,
+        }
     }
 
     #[test]
@@ -1236,7 +1296,7 @@ mod tests {
         let base = book(sheet("Data", &[&["id", "value"], &["a", "1"]]));
         let current = book(sheet("Data", &[&["id", "note", "value"], &["a", "from-current", "1"]]));
         let incoming = book(sheet("Data", &[&["id", "value"], &["a", "2"]]));
-        let (merged, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (merged, conflicts, _, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert!(conflicts.is_empty());
         assert_eq!(merged.sheets[0].rows[0], vec!["id", "note", "value"]);
         assert_eq!(merged.sheets[0].rows[1], vec!["a", "from-current", "2"]);
@@ -1245,12 +1305,17 @@ mod tests {
     #[test]
     fn current_only_sheet_is_added_without_a_conflict() {
         let base = book(sheet("Data", &[&["id"], &["a"]]));
-        let current = ExcelWorkbook { sheets: vec![sheet("Data", &[&["id"], &["a"]]), sheet("New", &[&["id"], &["n"]])], truncated: false };
+        let current = ExcelWorkbook {
+            sheets: vec![sheet("Data", &[&["id"], &["a"]]), sheet("New", &[&["id"], &["n"]])],
+            truncated: false,
+        };
         let incoming = base.clone();
-        let (merged, conflicts, operations) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (merged, conflicts, operations, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert!(conflicts.is_empty());
         assert!(merged.sheets.iter().any(|sheet| sheet.name == "New"));
-        assert!(operations.iter().any(|operation| operation.kind == "sheetAdded" && operation.sheet == "New"));
+        assert!(operations
+            .iter()
+            .any(|operation| operation.kind == "sheetAdded" && operation.sheet == "New"));
     }
 
     #[test]
@@ -1258,14 +1323,23 @@ mod tests {
         let base = book(sheet("Data", &[&["id", "value"], &["a", "1"]]));
         let current = book(sheet("Data", &[&["id", "value", "local"], &["a", "1", "L"]]));
         let incoming = book(sheet("Data", &[&["id", "value", "remote"], &["a", "1", "R"]]));
-        let (result, conflicts, mut operations) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (result, conflicts, mut operations, mappings) =
+            build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert!(conflicts.is_empty());
-        for (index, operation) in operations.iter_mut().enumerate() { operation.id = format!("op-{index}"); }
-        let operation = operations.iter().find(|operation| operation.key.as_deref() == Some("remote")).unwrap().clone();
+        for (index, operation) in operations.iter_mut().enumerate() {
+            operation.id = format!("op-{index}");
+        }
+        let operation = operations
+            .iter()
+            .find(|operation| operation.key.as_deref() == Some("remote"))
+            .unwrap()
+            .clone();
         let session = CachedMerge {
             repo: PathBuf::new(),
             file: String::new(),
             extension: "xlsx".into(),
+            preferred: 1,
+            mappings,
             fingerprint: String::new(),
             base: Some(base),
             current: Some(current),
@@ -1274,16 +1348,19 @@ mod tests {
             conflicts: Vec::new(),
             operations,
         };
-        let mut selected = result;
-        apply_operation_decision(&mut selected, &session, &ExcelMergeCellEdit {
-            sheet: "Data".into(),
-            row: 0,
-            col: operation.col.unwrap_or(0),
-            value: String::new(),
-            source: Some("incoming".into()),
-            operation: Some(operation.id),
-        }).unwrap();
-        assert_eq!(selected.sheets[0].rows[1][operation.col.unwrap_or(0) as usize], "R");
+        let selected = resolve_sheets(
+            &session,
+            &[ExcelMergeCellEdit {
+                sheet: "Data".into(),
+                row: 0,
+                col: operation.col.unwrap_or(0),
+                value: String::new(),
+                source: Some("incoming".into()),
+                operation: Some(operation.id),
+            }],
+        )
+        .unwrap();
+        assert_eq!(selected[0].grid.rows[1][operation.col.unwrap_or(0) as usize], "R");
     }
 
     #[test]
@@ -1291,7 +1368,7 @@ mod tests {
         let base = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "base", "base"]]));
         let current = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "local", "base"]]));
         let incoming = book(sheet("Data", &[&["Key", "Name", "Note"], &["k1", "base", "remote"]]));
-        let (_, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (_, conflicts, _, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert_eq!(conflicts.len(), 2);
         assert!(conflicts.iter().all(|conflict| conflict.kind == "row"));
     }
@@ -1299,10 +1376,95 @@ mod tests {
     #[test]
     fn classifies_two_sides_editing_different_rows_in_one_column_as_column_conflicts() {
         let base = book(sheet("Data", &[&["Key", "Value"], &["k1", "1"], &["k2", "2"]]));
-        let current = book(sheet("Data", &[&["Key", "Value"], &["k1", "local",], &["k2", "2"]]));
+        let current = book(sheet("Data", &[&["Key", "Value"], &["k1", "local"], &["k2", "2"]]));
         let incoming = book(sheet("Data", &[&["Key", "Value"], &["k1", "1"], &["k2", "remote"]]));
-        let (_, conflicts, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        let (_, conflicts, _, _) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
         assert_eq!(conflicts.len(), 2);
         assert!(conflicts.iter().all(|conflict| conflict.kind == "column"));
+    }
+
+    #[test]
+    fn identical_insertions_do_not_generate_cell_conflicts_or_reverse_tail_columns() {
+        let base = book(sheet("Data", &[&["Key", "Name"], &["1", "A"]]));
+        let current = book(sheet(
+            "Data",
+            &[
+                &["Key", "Name", "Bonus", "Note"],
+                &["1", "A", "10", "equal"],
+                &["2", "new", "20", "left"],
+                &["3", "same", "30", "same"],
+            ],
+        ));
+        let incoming = book(sheet(
+            "Data",
+            &[
+                &["Key", "Name", "Bonus", "Note"],
+                &["1", "A", "11", "equal"],
+                &["2", "new", "20", "right"],
+                &["3", "same", "30", "same"],
+            ],
+        ));
+        for side in ["ours", "theirs"] {
+            let (result, conflicts, ops, _) = build_merge(Some(&base), Some(&current), Some(&incoming), side);
+            assert_eq!(result.sheets[0].rows[0], ["Key", "Name", "Bonus", "Note"]);
+            assert_eq!(ops.len(), 4);
+            assert!(ops.iter().all(|op| !op.required));
+            assert_eq!(
+                conflicts
+                    .iter()
+                    .map(|c| (c.row, c.col, c.kind.as_str()))
+                    .collect::<Vec<_>>(),
+                [(1, 2, "column"), (2, 3, "row")]
+            );
+            assert_eq!(conflicts[0].current, "10");
+            assert_eq!(conflicts[0].incoming, "11");
+            assert_eq!(result.sheets[0].rows[1][2], if side == "ours" { "10" } else { "11" });
+        }
+    }
+
+    #[test]
+    fn luban_mapping_preserves_all_four_header_rows_and_missing_axes() {
+        let base = book(sheet(
+            "Drop",
+            &[
+                &["编号", "数量", "备注"],
+                &["int", "int", "string"],
+                &["primary", "", ""],
+                &["DropId", "Count", "Note"],
+                &["2002", "1", "a"],
+                &["2003", "2", "b"],
+            ],
+        ));
+        let current = book(sheet(
+            "Drop",
+            &[
+                &["编号", "数量"],
+                &["int", "int"],
+                &["primary", ""],
+                &["DropId", "Count"],
+                &["2003", "22"],
+            ],
+        ));
+        let incoming = book(sheet(
+            "Drop",
+            &[
+                &["编号", "数量", "备注"],
+                &["int", "int", "string"],
+                &["primary", "", ""],
+                &["DropId", "Count", "Note"],
+                &["2002", "11", "a"],
+            ],
+        ));
+        let (result, conflicts, ops, maps) = build_merge(Some(&base), Some(&current), Some(&incoming), "ours");
+        assert!(conflicts.is_empty());
+        assert_eq!(ops.len(), 3);
+        assert!(ops.iter().all(|op| op.required));
+        assert_eq!(maps["Drop"].rows[4], [Some(4), None, Some(4)]);
+        assert_eq!(maps["Drop"].rows[5], [Some(5), Some(4), None]);
+        assert_eq!(maps["Drop"].cols[2], [Some(2), None, Some(2)]);
+        let rows = &result.sheets[0].rows;
+        assert_eq!(rows[..4], base.sheets[0].rows[..4]);
+        assert_eq!(rows[4], ["2002", "11", "a"]);
+        assert_eq!(rows[5], ["2003", "22", "b"]);
     }
 }

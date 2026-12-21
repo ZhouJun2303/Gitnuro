@@ -28,3 +28,79 @@ test("Excel merge keeps source panes editable and supports full-cell and batch s
   await expect(page.locator(".excel-merge-selection-tools")).toBeVisible();
   await expect(page.locator(".excel-merge-result-grid .excel-gutter.selected")).toHaveCount(2);
 });
+
+for (const theme of ["apple", "light", "dark"] as const) {
+  test(`Excel merge protects edits on reload and baseline switch (${theme})`, async ({ page }) => {
+    await openLabScene(page, "excel-merge", ".excel-merge-panel", { theme, locale: theme === "light" ? "en" : "zh" });
+    const panel = page.locator(".excel-merge-panel");
+    const input = panel.locator(".excel-merge-result-cell.excel-merge-conflict input").first();
+    await input.click();
+    await expect(panel.locator(".excel-merge-details")).toBeVisible();
+    await expect(panel.locator(".merge-count")).toHaveText("0/1");
+    await expect(panel.locator(".excel-merge-source-actions")).toHaveCount(0);
+    const result = panel.locator('.excel-merge-result-grid [aria-label="Data!B2"]');
+    await result.fill("manual edit");
+    await panel.locator(".excel-merge-details header button").click();
+    for (const button of [panel.locator(".excel-merge-controls .pane-chip").first(), panel.locator(".excel-group button").last()]) {
+      await button.click();
+      await expect(page.locator("[data-confirm]")).toBeVisible();
+      await page.locator("[data-dialog-cancel]").click();
+      await expect(result).toHaveValue("manual edit");
+      await expect(panel.locator(".merge-count")).toHaveText("1/1");
+    }
+    await panel.locator(".excel-group button").last().click();
+    await page.locator("[data-confirm] .commit").click();
+    await expect(panel.locator(".merge-count")).toHaveText("0/1");
+    await expect(result).toHaveValue("10");
+    await expect(panel.locator('.current [aria-label="Data!B2"]')).toHaveValue("20");
+    await expect(panel.locator('.incoming [aria-label="Data!B2"]')).toHaveValue("10");
+  });
+}
+
+test("Excel merge keeps logical addresses across deletion and tracks pending sheets", async ({ page }) => {
+  const grid = (name: string, rows: string[][]) => ({ name, startCol: 0, startRow: 0, cols: rows[0].length, rows });
+  const data = (b: string, c: string) => grid("Data", [["Key", "Name", "Note"], ["a", b, c]]);
+  const drop = (rows: string[][]) => grid("Drop", [["Key", "Value"], ...rows]);
+  const book = (...sheets: ReturnType<typeof grid>[]) => ({ sheets, truncated: false });
+  const base = book(data("A", "B"), drop([["1", "one"], ["2", "two"], ["3", "three"]]));
+  const current = book(data("left", "B"), drop([["2", "two"], ["3", "three"]]));
+  const incoming = book(data("A", "right"), drop([["1", "edited"], ["2", "two"], ["3", "three"]]));
+  const axis = (n: number) => Array.from({ length: n }, (_, i) => [i, i, i]);
+  await page.route("**/__lab/invoke", async (route) => {
+    if (route.request().postDataJSON()?.cmd !== "excel_merge_preview") return route.fallback();
+    await route.fulfill({ json: { ok: true, value: {
+      sessionId: "test", baseSide: "ours", base, current, incoming, truncated: false,
+      result: book(data("left", "right"), incoming.sheets[1]),
+      mappings: {
+        Data: { rows: axis(2), cols: axis(3) },
+        Drop: { rows: [[0, 0, 0], [1, null, 1], [2, 1, 2], [3, 2, 3]], cols: axis(2) },
+      },
+      operations: [{ id: "op-0", kind: "rowDeleted", row: 1, sheet: "Drop", key: "1", required: true }],
+      conflicts: [1, 2].map((col) => ({
+        sheet: "Data", row: 1, col, kind: "row", base: base.sheets[0].rows[1][col],
+        current: current.sheets[0].rows[1][col], incoming: incoming.sheets[0].rows[1][col],
+      })),
+    } } });
+  });
+  await openLabScene(page, "excel-merge", ".excel-merge-panel", { locale: "zh" });
+  const panel = page.locator(".excel-merge-panel");
+  const result = panel.locator(".excel-merge-result-grid");
+  await expect(panel.locator(".excel-merge-badge")).toHaveText(["2", "1"]);
+  await panel.locator(".keep-compatible").click();
+  await expect(panel.locator(".merge-count")).toHaveText("2/3");
+  await expect(result.locator("input")).toHaveCount(6);
+  await expect(result.locator('[aria-label="Data!B2"]')).toHaveValue("left");
+  await expect(result.locator('[aria-label="Data!C2"]')).toHaveValue("right");
+  await panel.getByText("下一处未处理", { exact: true }).click();
+  await expect(panel.locator(".current .excel-merge-absent")).toHaveCount(2);
+  await result.locator('[aria-label="Drop!B3"]').fill("manual");
+  await panel.locator(".operation").getByText("删除", { exact: true }).click();
+  await expect(result.locator(".excel-row")).toHaveCount(3);
+  await expect(result.locator('[aria-label="Drop!B2"]')).toHaveValue("manual");
+  await expect(result.locator('[aria-label="Drop!B3"]')).toHaveValue("three");
+  await expect(panel.locator(".merge-count")).toHaveText("3/3");
+  await expect(panel.locator(".excel-merge-footer .commit")).toBeEnabled();
+  await panel.locator(".operation").getByText("重置", { exact: true }).click();
+  await expect(result.locator('[aria-label="Drop!B3"]')).toHaveValue("manual");
+  await expect(panel.locator(".merge-count")).toHaveText("2/3");
+});
