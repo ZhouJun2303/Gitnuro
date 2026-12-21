@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { getShell } from "./context";
   import { invoke } from "../perf";
   import { excelColumnName, type ExcelSheetGrid, type ExcelWorkbook } from "../excel";
@@ -62,6 +62,7 @@
   let hoverFocus = $state<{ pane: Pane; version: FocusVersion; row: number; col: number } | null>(null);
   let operationEdits = $state<Record<string, ExcelMergeEdit & { source: Source | "empty" }>>({});
   let decisionPane = $state<HTMLDivElement>();
+  let panel = $state<HTMLDivElement | null>(null);
   let loadedFile = "";
   let generation = 0;
   let scrollFrame = 0;
@@ -69,6 +70,11 @@
   onDestroy(() => {
     generation++;
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  });
+
+  onMount(() => {
+    panel?.addEventListener("wheel", onFileNavWheel, { capture: true, passive: false });
+    return () => panel?.removeEventListener("wheel", onFileNavWheel, true);
   });
 
   function readColumnsLayout() {
@@ -578,6 +584,17 @@
     node.scrollTop = nextTop;
   }
 
+  function onFileNavWheel(event: WheelEvent) {
+    const node = (event.target as HTMLElement | null)?.closest<HTMLElement>(".merge-file-nav-list");
+    if (!node || node.scrollWidth <= node.clientWidth) return;
+    const delta = Math.abs(event.deltaX) >= Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    const next = Math.max(0, Math.min(node.scrollWidth - node.clientWidth, node.scrollLeft + delta));
+    if (next === node.scrollLeft) return;
+    event.preventDefault();
+    node.scrollLeft = next;
+  }
+
   async function apply() {
     if (!preview || !canApply) return;
     const ok = await shell.applyExcelMerge(preview.sessionId, [...Object.values(operationEdits), ...Object.values(edits)]);
@@ -604,7 +621,7 @@
   });
 </script>
 
-<div class="merge-panel standalone excel-merge-panel" data-layer="text-merge" role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1">
+<div class="merge-panel standalone excel-merge-panel" data-layer="text-merge" bind:this={panel} role="dialog" aria-modal="false" aria-label={shell.tr("dialog.mergeTitle")} tabindex="-1">
   <header class="merge-panel-title">
     <strong>{shell.tr("dialog.mergeTitle")}</strong>
     <span class="merge-title-file"><span class="merge-mark sheet">XLSX</span><span title={shell.mergeFile}>{shell.mergeFile}</span></span>
