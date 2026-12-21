@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
-use crate::cli::{check_path, run};
-use crate::excel::{parse_workbook, read_side, ExcelSheetGrid, ExcelSource, ExcelWorkbook};
+use crate::cli::{check_path, run, run_stdin};
+use crate::excel::{parse_workbook, ExcelSheetGrid, ExcelWorkbook};
 use crate::Error;
 
 const MAX_MERGE_BYTES: u64 = crate::excel::MAX_EXCEL_BYTES;
@@ -111,13 +111,11 @@ pub fn excel_merge_preview(repo: &Path, file: &str, base_side: Option<&str>) -> 
         return Err(Error::Git("Excel 合并目前支持 .xlsx 和 .xlsm".into()));
     }
 
-    let base_bytes = read_stage(repo, &file, 1)?;
-    let ours_bytes = read_stage(repo, &file, 2)?;
-    let theirs_bytes = read_stage(repo, &file, 3)?;
-    let fingerprint = fingerprint(&base_bytes, &ours_bytes, &theirs_bytes);
-    let base = parse_optional(&extension, base_bytes.as_deref())?;
-    let current = parse_optional(&extension, ours_bytes.as_deref())?;
-    let incoming = parse_optional(&extension, theirs_bytes.as_deref())?;
+    let stages = read_stages(repo, &file)?;
+    let fingerprint = fingerprint(&stages[0], &stages[1], &stages[2]);
+    let base = parse_optional(&extension, stages[0].as_deref())?;
+    let current = parse_optional(&extension, stages[1].as_deref())?;
+    let incoming = parse_optional(&extension, stages[2].as_deref())?;
     let base_side = match base_side.unwrap_or("ours").to_ascii_lowercase().as_str() {
         "theirs" | "incoming" | "remote" => "theirs".to_string(),
         _ => "ours".to_string(),
@@ -187,11 +185,7 @@ pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMe
         }
         session
     };
-    let stages = [
-        read_stage(repo, &file, 1)?,
-        read_stage(repo, &file, 2)?,
-        read_stage(repo, &file, 3)?,
-    ];
+    let stages = read_stages(repo, &file)?;
     if fingerprint(&stages[0], &stages[1], &stages[2]) != session.fingerprint {
         return Err(Error::Git("Excel 冲突内容已变化，请重新生成预览".into()));
     }
@@ -459,16 +453,93 @@ fn resolve_sheets(session: &CachedMerge, edits: &[ExcelMergeCellEdit]) -> Result
     Ok(output)
 }
 
-fn read_stage(repo: &Path, file: &str, stage: u8) -> Result<Option<Vec<u8>>, Error> {
-    let source = ExcelSource::Stage { stage };
-    let bytes = read_side(repo, file, Some(&source))?;
-    if bytes.too_large {
-        return Err(Error::Git(format!(
-            "Excel 文件超过 {} MB，无法合并",
-            MAX_MERGE_BYTES / 1_000_000
-        )));
+// Check all three blobs together, then fetch only the stages within the merge
+// limit. This keeps large-file rejection cheap and avoids one Git process per stage.
+fn read_stages(repo: &Path, file: &str) -> Result<[Option<Vec<u8>>; 3], Error> {
+    let specs = [
+        format!(":1:{file}"),
+        format!(":2:{file}"),
+        format!(":3:{file}"),
+    ];
+    let mut input = String::new();
+    for spec in &specs {
+        input.push_str(spec);
+        input.push('\n');
     }
-    Ok(bytes.bytes)
+    let checked = run_stdin(repo, &["cat-file", "--batch-check"], input.as_bytes())?;
+    let mut sizes = [None; 3];
+    let mut lines = checked.stdout.split(|byte| *byte == b'\n');
+    for (index, size) in sizes.iter_mut().enumerate() {
+        let Some(line) = lines.next() else {
+            return Err(Error::Git("无法读取 Excel 冲突阶段".into()));
+        };
+        let mut fields = line.split(|byte| *byte == b' ');
+        let _object = fields.next();
+        let kind = fields.next().unwrap_or_default();
+        if kind == b"missing" {
+            continue;
+        }
+        if kind != b"blob" {
+            return Err(Error::Git(format!("Excel 冲突阶段 {} 不是文件", index + 1)));
+        }
+        let Some(raw_size) = fields.next() else {
+            return Err(Error::Git("无法读取 Excel 文件大小".into()));
+        };
+        let size_bytes = raw_size.strip_suffix(b"\r").unwrap_or(raw_size);
+        let size_value = std::str::from_utf8(size_bytes)
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .ok_or_else(|| Error::Git("无法读取 Excel 文件大小".into()))?;
+        if size_value > MAX_MERGE_BYTES {
+            return Err(Error::Git(format!(
+                "Excel 文件超过 {} MB，无法合并",
+                MAX_MERGE_BYTES / 1_000_000
+            )));
+        }
+        *size = Some(size_value as usize);
+    }
+    let requested: Vec<_> = sizes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, size)| size.map(|_| index))
+        .collect();
+    if requested.is_empty() {
+        return Ok([None, None, None]);
+    }
+    let mut input = String::new();
+    for &index in &requested {
+        input.push_str(&specs[index]);
+        input.push('\n');
+    }
+    let output = run_stdin(repo, &["cat-file", "--batch"], input.as_bytes())?;
+    let mut result = [None, None, None];
+    let mut offset = 0usize;
+    for index in requested {
+        let header_end = output.stdout[offset..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|relative| offset + relative)
+            .ok_or_else(|| Error::Git("无法读取 Excel 冲突阶段".into()))?;
+        let header = &output.stdout[offset..header_end];
+        let mut fields = header.split(|byte| *byte == b' ');
+        let _object = fields.next();
+        let kind = fields.next().unwrap_or_default();
+        let size = fields
+            .next()
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or_else(|| Error::Git("无法读取 Excel 文件大小".into()))?;
+        let body_start = header_end + 1;
+        let body_end = body_start
+            .checked_add(size)
+            .ok_or_else(|| Error::Git("Excel 文件大小无效".into()))?;
+        if kind != b"blob" || body_end >= output.stdout.len() {
+            return Err(Error::Git("无法读取 Excel 冲突阶段".into()));
+        }
+        result[index] = Some(output.stdout[body_start..body_end].to_vec());
+        offset = body_end + 1;
+    }
+    Ok(result)
 }
 
 fn parse_optional(extension: &str, bytes: Option<&[u8]>) -> Result<Option<ExcelWorkbook>, Error> {
@@ -1042,24 +1113,46 @@ fn add_zip_bytes(
 }
 
 fn xml_tags(xml: &str, name: &str) -> Vec<String> {
+    xml_tags_ref(xml, name)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn xml_tags_ref<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     let needle = format!("<{name} ");
     let mut output = Vec::new();
     let mut offset = 0;
     while let Some(start) = xml[offset..].find(&needle) {
         let start = offset + start;
         let Some(end) = xml[start..].find('>') else { break };
-        output.push(xml[start..start + end + 1].to_string());
+        output.push(&xml[start..start + end + 1]);
         offset = start + end + 1;
     }
     output
 }
 
-fn xml_attr(tag: &str, name: &str) -> Option<String> {
+fn xml_attr_ref<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let tag = tag.split_once('>')?.0;
-    let needle = format!(" {name}=\"");
-    let start = tag.find(&needle)? + needle.len();
-    let end = tag[start..].find('"')?;
-    Some(tag[start..start + end].to_string())
+    let mut offset = 0;
+    while let Some(relative) = tag[offset..].find(name) {
+        let start = offset + relative;
+        let before = start.checked_sub(1).and_then(|index| tag.as_bytes().get(index));
+        let value_start = start + name.len();
+        if before.is_some_and(|byte| byte.is_ascii_whitespace())
+            && tag[value_start..].starts_with("=\"")
+        {
+            let value_start = value_start + 2;
+            let end = tag[value_start..].find('"')?;
+            return Some(&tag[value_start..value_start + end]);
+        }
+        offset = value_start;
+    }
+    None
+}
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    xml_attr_ref(tag, name).map(str::to_owned)
 }
 
 fn replace_xml_section(xml: &str, open: &str, close: &str, replacement: &str) -> Result<String, Error> {
@@ -1111,9 +1204,9 @@ fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &Ca
             .iter()
             .enumerate()
             .all(|(index, axis)| axis[preferred] == Some(index));
-    let row_tags: HashMap<_, _> = xml_tags(template, "row")
+    let row_tags: HashMap<_, _> = xml_tags_ref(template, "row")
         .into_iter()
-        .filter_map(|tag| Some((xml_attr(&tag, "r")?, tag)))
+        .filter_map(|tag| Some((xml_attr_ref(tag, "r")?, tag)))
         .collect();
     let mut data = String::new();
     for (r, row) in sheet.rows.iter().enumerate() {
@@ -1123,21 +1216,25 @@ fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &Ca
             let reference = cell_ref(sheet.start_row + r as u32, sheet.start_col + c as u32);
             let original = |side: usize| -> Option<&str> {
                 let src = sources[side]?;
-                let old = cell_ref(
+                let old = cell_key_at(
                     src.start_row + mapped_row[side]? as u32,
                     src.start_col + resolved.mapping.cols[c][side]? as u32,
                 );
-                cells[side].get(&old).map(String::as_str)
+                cells[side].get(&old).copied()
             };
             let old = original(preferred);
             let origin = resolved.origins[r][c];
             let origin_raw = origin.and_then(original);
             if origin == Some(preferred) {
                 if let Some(raw) = old {
-                    let addr = xml_attr(raw, "r").unwrap_or_default();
+                    let addr = xml_attr_ref(raw, "r").unwrap_or_default();
                     let has_formula = raw_cell_has_formula(raw);
                     if !has_formula || (layout_stable && addr == reference) {
-                        body.push_str(&raw.replacen(&format!("r=\"{addr}\""), &format!("r=\"{reference}\""), 1));
+                        if addr == reference {
+                            body.push_str(raw);
+                        } else {
+                            body.push_str(&raw.replacen(&format!("r=\"{addr}\""), &format!("r=\"{reference}\""), 1));
+                        }
                         continue;
                     }
                 }
@@ -1185,7 +1282,7 @@ fn preserved_sheet_xml(xml: &[String; 3], resolved: &ResolvedSheet, session: &Ca
         let old_row = template_side.and_then(|side| {
             let index = mapped_row[side]?;
             let key = (sources[side]?.start_row + index as u32 + 1).to_string();
-            Some((row_tags.get(&key)?, key))
+            Some((row_tags.get(key.as_str())?, key))
         });
         if let Some((tag, key)) = old_row {
             let mut row_tag = tag
@@ -1315,7 +1412,9 @@ fn sanitize_foreign_sheet_xml(xml: &str) -> String {
     map_xml_open_tags(&result, "pageSetup", |tag| strip_xml_attribute(tag, "r:id"))
 }
 
-fn xml_cells(xml: &str) -> HashMap<String, String> {
+// Keep cell XML borrowed from the package so a large sheet is not duplicated
+// in a second String for every cell during a merge write.
+fn xml_cells(xml: &str) -> HashMap<u64, &str> {
     let mut output = HashMap::new();
     let mut offset = 0;
     while let Some(start_rel) = xml[offset..].find("<c ") {
@@ -1324,7 +1423,11 @@ fn xml_cells(xml: &str) -> HashMap<String, String> {
             break;
         };
         let open_end = start + open_end_rel + 1;
-        let Some(reference) = xml_attr(&xml[start..open_end], "r") else {
+        let Some(reference) = xml_attr_ref(&xml[start..open_end], "r") else {
+            offset = open_end;
+            continue;
+        };
+        let Some(reference) = cell_key(reference) else {
             offset = open_end;
             continue;
         };
@@ -1336,10 +1439,53 @@ fn xml_cells(xml: &str) -> HashMap<String, String> {
                 .map(|end| open_end + end + 4)
                 .unwrap_or(open_end)
         };
-        output.insert(reference, xml[start..end].to_string());
+        output.insert(reference, &xml[start..end]);
         offset = end;
     }
     output
+}
+
+fn cell_key(reference: &str) -> Option<u64> {
+    let bytes = reference.as_bytes();
+    let mut index = 0;
+    if bytes.first() == Some(&b'$') {
+        index += 1;
+    }
+    let mut column = 0u32;
+    let mut letters = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let upper = byte.to_ascii_uppercase();
+        if !upper.is_ascii_uppercase() {
+            break;
+        }
+        column = column.checked_mul(26)?.checked_add((upper - b'A' + 1) as u32)?;
+        index += 1;
+        letters += 1;
+    }
+    if letters == 0 {
+        return None;
+    }
+    if bytes.get(index) == Some(&b'$') {
+        index += 1;
+    }
+    let mut row = 0u32;
+    let mut digits = 0;
+    while let Some(&byte) = bytes.get(index) {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        row = row.checked_mul(10)?.checked_add((byte - b'0') as u32)?;
+        index += 1;
+        digits += 1;
+    }
+    if digits == 0 || row == 0 || column == 0 {
+        return None;
+    }
+    Some(((row - 1) as u64) << 32 | (column - 1) as u64)
+}
+
+fn cell_key_at(row: u32, column: u32) -> u64 {
+    (row as u64) << 32 | column as u64
 }
 
 fn inline_cell_xml(reference: &str, style: Option<&str>, value: &str) -> String {

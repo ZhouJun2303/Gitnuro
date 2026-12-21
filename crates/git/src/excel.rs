@@ -238,7 +238,8 @@ where
                 truncated = true;
                 break;
             }
-            let mut values: Vec<String> = row.iter().take(MAX_COLS).map(cell_text).collect();
+            let mut values = Vec::with_capacity(row.len().min(MAX_COLS));
+            values.extend(row.iter().take(MAX_COLS).map(cell_text));
             if row.len() > MAX_COLS {
                 truncated = true;
             }
