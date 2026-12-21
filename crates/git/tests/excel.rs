@@ -621,3 +621,36 @@ fn excel_merge_drops_formula_when_layout_moves() {
     assert!(!xml.contains("<f"));
     assert!(xml.contains(r#"<c r="B3" t="n"><v>3</v></c>"#));
 }
+
+#[test]
+fn excel_merge_can_resolve_delete_modify_by_deleting_the_file() {
+    let repo = repo();
+    write_book(&repo, "book.xlsx", &xlsx(&[("Data", &[&["id", "value"], &["a", "1"]])]));
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "base"]);
+    repo.git(&["checkout", "-b", "topic"]);
+    repo.git(&["rm", "book.xlsx"]);
+    repo.git(&["commit", "-m", "delete"]);
+    repo.git(&["checkout", "main"]);
+    write_book(&repo, "book.xlsx", &xlsx(&[("Data", &[&["id", "value"], &["a", "2"]])]));
+    repo.git(&["add", "--", "book.xlsx"]);
+    repo.git(&["commit", "-m", "modify"]);
+    assert_eq!(repo.code(&["merge", "topic"]), 1);
+    let preview = excel_merge_preview(&repo.path, "book.xlsx", Some("ours")).unwrap();
+    let edits = preview
+        .operations
+        .iter()
+        .map(|operation| ExcelMergeCellEdit {
+            sheet: operation.sheet.clone(),
+            row: 0,
+            col: 0,
+            value: String::new(),
+            source: Some("empty".into()),
+            operation: Some(operation.id.clone()),
+        })
+        .collect::<Vec<_>>();
+    resolve_excel(&repo.path, "book.xlsx", &preview.session_id, &edits).unwrap();
+    assert!(!repo.path.join("book.xlsx").exists());
+    assert!(repo.output(&["ls-files", "-u"]).is_empty());
+    assert!(repo.output(&["diff", "--cached", "--name-status"]).contains("D\tbook.xlsx"));
+}

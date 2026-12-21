@@ -148,7 +148,17 @@
   });
   const unresolved = $derived(Array.from(pending.values()).reduce((a, b) => a + b, 0));
   const keptSheets = $derived(resultSheets.length - (preview?.operations ?? []).filter((op) => op.kind.startsWith("sheet") && isDeleted(op)).length);
-  const canApply = $derived(!!preview?.result && !preview.truncated && keptSheets > 0 && !loading && unresolved === 0 && !shell.mergeApplying);
+  const deleteFile = $derived.by(() => {
+    if (!preview || (preview.current && preview.incoming)) return false;
+    const sheetOperations = preview.operations.filter((op) => op.kind.startsWith("sheet"));
+    return resultSheets.length > 0
+      && sheetOperations.length === resultSheets.length
+      && resultSheets.every((sheet) => {
+        const operation = sheetOperations.find((op) => op.sheet === sheet.name);
+        return !!operation && isDeleted(operation);
+      });
+  });
+  const canApply = $derived(!!preview?.result && !preview.truncated && (keptSheets > 0 || deleteFile) && !loading && unresolved === 0 && !shell.mergeApplying);
   const focusedConflict = $derived(hoverFocus ? conflictIndex.get(`${activeSheet?.name}:${hoverFocus.row}:${hoverFocus.col}`) : undefined);
   const focusedRegionLabel = $derived.by(() => {
     if (!hoverFocus || !activeSheet) return shell.tr("dialog.excelHoverHint");

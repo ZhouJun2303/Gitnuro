@@ -510,6 +510,16 @@ function mergeReadFailure(shell: ShellState, error: unknown) {
   return shell.message(error) || shell.tr("error.cancelled");
 }
 
+function excelConflictPathsMatch(file: string, view: ConflictView) {
+  // Excel merge reads all three stages under one path. Rename conflicts need
+  // the regular file-side resolver because their stages use different paths.
+  const paths = [view.basePath, view.oursPath, view.theirsPath]
+    .filter((path): path is string => !!path)
+    .map((path) => path.replaceAll("\\", "/"));
+  const current = file.replaceAll("\\", "/");
+  return paths.every((path) => path === current);
+}
+
 export async function openTextMerge(shell: ShellState, file: string) {
     if (shell.inApp() && shell.standalone !== "merge") {
       try {
@@ -578,7 +588,8 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
       };
     }
     const excelName = file.toLowerCase();
-    if (shell.mode === "live" && view?.binary && (excelName.endsWith(".xlsx") || excelName.endsWith(".xlsm"))) {
+    if (shell.mode === "live" && view?.binary && excelConflictPathsMatch(file, view)
+      && (excelName.endsWith(".xlsx") || excelName.endsWith(".xlsm"))) {
       showExcelMerge(shell, file);
       return;
     }

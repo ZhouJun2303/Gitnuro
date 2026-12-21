@@ -201,6 +201,19 @@ pub fn resolve_excel(repo: &Path, file: &str, session_id: &str, edits: &[ExcelMe
     {
         return Err(Error::Git("单元格中包含 Excel XML 不支持的控制字符".into()));
     }
+    // A delete/modify conflict can resolve to a file deletion after every
+    // visible sheet is rejected. Git must stage that deletion instead of
+    // trying to write an empty workbook.
+    if resolved.is_empty() {
+        if session.current.is_none() || session.incoming.is_none() {
+            run(repo, &["--literal-pathspecs", "rm", "-f", "--", &file])?;
+            if let Ok(mut store) = sessions().lock() {
+                store.remove(session_id);
+            }
+            return Ok(());
+        }
+        return Err(Error::Git("至少保留一个工作表".into()));
+    }
     let bytes = write_workbook(&resolved, &session, &stages)?;
     // Reject an unreadable package before replacing or staging the working file.
     let check = parse_workbook(&session.extension, &bytes).map_err(Error::Git)?;
@@ -442,9 +455,6 @@ fn resolve_sheets(session: &CachedMerge, edits: &[ExcelMergeCellEdit]) -> Result
     }
     if !operations.is_empty() {
         return Err(Error::Git("未知的结构变更".into()));
-    }
-    if output.is_empty() {
-        return Err(Error::Git("至少保留一个工作表".into()));
     }
     Ok(output)
 }
