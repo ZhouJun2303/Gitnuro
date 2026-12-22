@@ -1,12 +1,12 @@
 {
-    "appVersion": "2.1.8",
-    "notes":  "✨ 新功能\n\n· 新增仓库统计，默认分析全部历史，可按日期、作者和时区筛选\n· 支持对比两个本地仓库，并拖动月度图表定位严重加班月份\n· 统计包含提交热力图、功能模块和文件热点等视图\n· 新增好工作指数，给出综合作息评分\n· 新增个人疲劳信号，可按贡献者查看\n· 统计时区支持作者当地时间或固定时区切换\n· 作息评分按晚间提交频率调整\n· 作息评分展示近 90 天变化\n· 仓库标签页右键菜单新增统计入口\n· 支持右键将所选文件导出为补丁\n· 支持直接拖入补丁文件进行导入\n· 克隆新增“大仓库模式”，分批下载并支持断线续传\n\n⚡ 体验优化\n\n· 克隆和推送按阶段显示实时进度与速度\n· 优化经典白色和黑色主题，提高对比度、柔化高亮并改善长列表阅读\n· 优化大仓库批量操作，减少界面卡顿\n· AI 合并与解决冲突会检查正式发布兼容性\n· 未安装 Git LFS 时显示提示并禁用相关操作\n· 终端设置按系统显示选项并自动识别 Git Bash\n\n🐛 问题修复\n\n· 修复克隆和推送进度显示停在 66% 的问题\n· 修复丢弃暂存修改时可能丢失后续改动的问题\n· 修复按行暂存或丢弃可能改错行的问题\n· 修复正式安装包混入试验台和开发内容的问题\n· 修复外部工具找不到可用 Git 的问题\n· 修复无法正确匹配失效工作树路径的问题\n· 修复切回默认终端后仍使用旧命令的问题\n· 修复 macOS 上默认终端和编辑器无法打开的问题\n· 修复 AI 解决冲突时 Aider 自动提交更改的问题\n· 修复未安装 OpenSSH 时生成 SSH 密钥提示不清的问题",
-    "appCode":  53,
-    "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.7/AweGit_2.1.7_x64-setup.exe",
+    "appVersion":  "2.1.8",
+    "notes":  "✨ 新功能\n\n· 支持 Excel 文件冲突合并与可编辑预览\n· 支持按行列和工作表处理 Excel 合并冲突\n· Excel 合并冲突区域支持联动高亮\n· 新建仓库默认创建 main 分支和初始提交\n\n⚡ 体验优化\n\n· 优化大文件 Excel 合并的处理速度\n· 优化 Excel 合并冲突导航和大表渲染\n· 优化 Excel 合并的编辑与冲突选择\n· 大文件 Excel 合并前增加确认提示\n· 支持合并标签页滚轮滚动并优化悬停与选中效果\n· 提升大仓库批量暂存和取消暂存的速度\n\n🐛 问题修复\n\n· 修复部分克隆仓库远程列表为空的问题\n· 修复 Excel 三方合并保存后文件损坏或结构错位\n· 修复 Excel 合并中删除与重命名冲突的处理\n· 修复 Excel 合并冲突处理与预览交互的问题\n· 修复 Excel 合并来源列映射不稳定的问题\n· 修复 Excel 合并视图未对齐的问题\n· 修复取消读取 Excel 合并内容时报错\n· 修复大仓库批量暂存压缩目录时丢失隐藏改动\n· 修复新建空仓库时分支列表不显示当前分支",
+    "appCode":  54,
+    "downloadUrl":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.8/AweGit_2.1.8_x64-setup.exe",
     "downloads":  {
                       "windows":  {
-                                      "url":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.7/AweGit_2.1.7_x64-setup.exe",
-                                      "sha256":  "13b1695ff3320ab3110bdd5c18274727ddc8d2eafaf8ab922ba78d765e5f5e51"
+                                      "url":  "https://github.com/ZhouJun2303/Gitnuro/releases/download/v2.1.8/AweGit_2.1.8_x64-setup.exe",
+                                      "sha256":  "5cabe509e66d956a46ce2401cabc6031953ebf5412a0692c753d0f5b06e06527"
                                   },
                       "macos":  ""
                   }
