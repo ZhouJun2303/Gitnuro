@@ -32,7 +32,7 @@ AweGit 是 Windows 和 macOS 上的 Git 客户端，基于 Gitnuro 修改。界�
 
 安装包发布在 [GitHub Releases](https://github.com/ZhouJun2303/Gitnuro/releases)，版本清单是 `release` 分支根目录的 `latest.json`。
 
-- **Windows**：NSIS 的 `AweGit_2.1.7_x64-setup.exe` 和 `AweGit_2.1.7_x64_en-US.msi`。当前版本是 2.1.7，安装包自带 MinGit 2.56.0，日常操作不需要另装 Git。
+- **Windows**：NSIS 的 `AweGit_2.1.8_x64-setup.exe` 和 `AweGit_2.1.8_x64_en-US.msi`。当前版本是 2.1.8，安装包自带 MinGit 2.56.0，日常操作不需要另装 Git。
 - **macOS**：磁盘镜像在 `target/release/bundle` 或 Releases。使用系统 Git，不打包 MinGit；没有 Developer ID 签名时需要在系统设置中允许打开。
 - 使用 LFS 仓库时请另装 Git LFS。生成 SSH 密钥需要 OpenSSH 的 `ssh-keygen`。AI 合并和 AI 解决冲突需要在「偏好设置 → 集成」检测已安装的 Agent。两项功能的内置提示词都会检查分发兼容性，已有自定义模板会保留。
 - **设置**：Windows 在 `%APPDATA%\AweGit\settings.json`，macOS 在 `~/Library/Application Support/AweGit/settings.json`。API key、代理密码和各平台 token 放在系统凭据库。
@@ -102,7 +102,7 @@ Workspaces, diffs, history, merges, and agents live in one window. Text, spreads
 
 Packages are published on [GitHub Releases](https://github.com/ZhouJun2303/Gitnuro/releases). The version manifest is `latest.json` at the root of the `release` branch.
 
-- **Windows**: the NSIS `AweGit_2.1.7_x64-setup.exe` and `AweGit_2.1.7_x64_en-US.msi`. The current version is 2.1.6, and the installer bundles MinGit 2.56.0, so no separate Git installation is needed.
+- **Windows**: the NSIS `AweGit_2.1.8_x64-setup.exe` and `AweGit_2.1.8_x64_en-US.msi`. The current version is 2.1.6, and the installer bundles MinGit 2.56.0, so no separate Git installation is needed.
 - **macOS**: the disk image is under `target/release/bundle` or on Releases. macOS uses the system Git and does not bundle MinGit. Without a Developer ID the build is unsigned, so macOS asks you to allow it in System Settings.
 - Install Git LFS for repositories that use it. Generating SSH keys requires OpenSSH's `ssh-keygen`. For AI merge and conflict resolution, detect an installed agent in Preferences → Integration. Both built-in prompts ask the agent to check distribution compatibility. Existing custom templates are preserved.
 - **Settings**: `%APPDATA%\AweGit\settings.json` on Windows and `~/Library/Application Support/AweGit/settings.json` on macOS. API keys, proxy passwords, and per-platform tokens go to the OS credential store.
