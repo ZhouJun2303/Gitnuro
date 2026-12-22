@@ -40,6 +40,16 @@
   white-space: nowrap;
 }
 
+.excel-merge-focus-mode {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: var(--radius-pill);
+  color: var(--accent);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .excel-merge-selection-tools {
   display: inline-flex;
   align-items: center;
@@ -95,6 +105,34 @@
   overflow: auto;
   border-top: 1px solid var(--line);
   background: var(--chrome);
+}
+
+.excel-merge-decision-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 3px 8px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-head);
+}
+.excel-merge-decision-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.excel-merge-decision-tabs button:hover,
+.excel-merge-decision-tabs button.active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
 }
 
 .excel-merge-details {

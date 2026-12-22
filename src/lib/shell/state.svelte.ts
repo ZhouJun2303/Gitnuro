@@ -463,6 +463,7 @@ export class ShellState {
     onboarding: "seen",
     recoveryNotice: "",
     showConflictPreview: false,
+    excelMergeFocusMode: true,
     sizeWarningTotalMb: 10,
     sizeWarningFileMb: 5,
   };

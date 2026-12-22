@@ -1262,6 +1262,8 @@ export type Messages = {
     excelConflictColumn: string;
     excelConflictSheet: string;
     excelConflictType: string;
+    excelConflictTab: string;
+    excelColumnBatchTab: string;
     excelOperation: string;
     excelKeepMerged: string;
     excelKeepSheet: string;
@@ -1479,6 +1481,8 @@ export type Messages = {
     wholeFile: string;
     showConflictPreview: string;
     showConflictPreviewHint: string;
+    excelMergeFocusMode: string;
+    excelMergeFocusModeHint: string;
     prefSecSizeWarning: string;
     sizeWarningTotal: string;
     sizeWarningFile: string;

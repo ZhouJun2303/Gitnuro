@@ -428,6 +428,9 @@ pub struct Settings {
     /// Off by default: a large file stalls the window while that text is split and painted.
     #[serde(default)]
     pub show_conflict_preview: bool,
+    /// Focus large Excel merge sheets on conflict columns and a small context region.
+    #[serde(default = "default_true")]
+    pub excel_merge_focus_mode: bool,
     /// Warn when the staged content of the next commit is larger than this many MiB. Zero turns the warning off.
     #[serde(default = "size_warning_total_default")]
     pub size_warning_total_mb: f32,
@@ -832,6 +835,7 @@ impl Default for Settings {
             features_intro: features_intro_seen(),
             onboarding: onboarding_seen(),
             show_conflict_preview: false,
+            excel_merge_focus_mode: true,
             size_warning_total_mb: size_warning_total_default(),
             size_warning_file_mb: size_warning_file_default(),
         }
@@ -1859,6 +1863,13 @@ mod tests {
         assert!(Settings::default().excel_auto_save_on_pull);
         assert!(serde_json::from_str::<Settings>(r#"{}"#).unwrap().excel_auto_save_on_pull);
         assert!(!serde_json::from_str::<Settings>(r#"{"excelAutoSaveOnPull":false}"#).unwrap().excel_auto_save_on_pull);
+    }
+
+    #[test]
+    fn excel_merge_focus_mode_defaults_on_and_can_be_disabled() {
+        assert!(Settings::default().excel_merge_focus_mode);
+        assert!(serde_json::from_str::<Settings>(r#"{}"#).unwrap().excel_merge_focus_mode);
+        assert!(!serde_json::from_str::<Settings>(r#"{"excelMergeFocusMode":false}"#).unwrap().excel_merge_focus_mode);
     }
 
     #[test]

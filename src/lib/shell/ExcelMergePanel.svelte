@@ -8,6 +8,7 @@
 
   type Source = "base" | "current" | "incoming";
   type Choice = Source | "empty" | "merged";
+  type DecisionTab = "conflicts" | "columns";
   type Pane = "current" | "incoming" | "result";
   type FocusVersion = Choice | "result";
   type Axis = [number | null, number | null, number | null];
@@ -37,6 +38,9 @@
   const GUTTER = 52;
   const HEAD_H = 24;
   const OVERSCAN = 8;
+  const FOCUS_CONTEXT_ROWS = 6;
+  const FOCUS_CONTEXT_COLUMNS = 4;
+  const FOCUS_CELL_THRESHOLD = 50_000;
   let baseline = $state<"ours" | "theirs">("ours");
   let columns = $state(readColumnsLayout());
   let preview = $state.raw<ExcelMergePreview | null>(null);
@@ -61,6 +65,7 @@
   let detailCell = $state<{ side: "current" | "incoming" | "result"; row: number; col: number } | null>(null);
   let hoverFocus = $state<{ pane: Pane; version: FocusVersion; row: number; col: number } | null>(null);
   let operationEdits = $state<Record<string, ExcelMergeEdit & { source: Source | "empty" }>>({});
+  let decisionTab = $state<DecisionTab>("conflicts");
   let decisionPane = $state<HTMLDivElement>();
   let panel = $state<HTMLDivElement | null>(null);
   let loadedFile = "";
@@ -104,14 +109,41 @@
     }
     return { rows, cols, sheet };
   });
+  const conflictIndex = $derived(new Map((preview?.conflicts ?? []).map((c) => [conflictKey(c), c])));
+  const activeConflicts = $derived((preview?.conflicts ?? []).filter((c) => c.sheet === activeSheet?.name && !hidden.rows.has(c.row) && !hidden.cols.has(c.col)));
   // Grid positions can change. Selections, edits and decisions always use the
   // immutable union indices from the preview, including after a key is edited.
   const rowIds = $derived((mapping?.rows ?? []).flatMap((_, i) => hidden.rows.has(i) ? [] : [i]));
   const colIds = $derived((mapping?.cols ?? []).flatMap((_, i) => hidden.cols.has(i) ? [] : [i]));
+  const fullRowCount = $derived(rowIds.length);
+  const fullColCount = $derived(colIds.length);
+  const compactGrid = $derived(
+    shell.settings.excelMergeFocusMode
+      && (fullRowCount * fullColCount >= FOCUS_CELL_THRESHOLD || fullRowCount >= 2_000 || fullColCount >= 250),
+  );
+  const displayColIds = $derived.by(() => {
+    if (!compactGrid) return colIds;
+    const keep = new Set<number>(colIds.slice(0, FOCUS_CONTEXT_COLUMNS));
+    for (const conflict of activeConflicts) keep.add(conflict.col);
+    for (const operation of activeOperations) if (operation.col != null) keep.add(operation.col);
+    return colIds.filter((id) => keep.has(id));
+  });
+  const displayRowIds = $derived.by(() => {
+    if (!compactGrid) return rowIds;
+    const keep = new Set<number>(rowIds.slice(0, FOCUS_CONTEXT_ROWS));
+    for (const conflict of activeConflicts) {
+      // A column conflict is represented once per changed row. Drawing every
+      // one defeats the compact view, while the whole-column tab still exposes
+      // the complete decision.
+      if (conflict.kind !== "column") keep.add(conflict.row);
+    }
+    for (const operation of activeOperations) if (operation.row != null) keep.add(operation.row);
+    return rowIds.filter((id) => keep.has(id));
+  });
   const rowPositions = $derived(new Map(rowIds.map((id, i) => [id, i + (activeSheet?.startRow ?? 0)])));
   const colPositions = $derived(new Map(colIds.map((id, i) => [id, i + (activeSheet?.startCol ?? 0)])));
-  const rowCount = $derived(rowIds.length);
-  const colCount = $derived(colIds.length);
+  const rowCount = $derived(displayRowIds.length);
+  const colCount = $derived(displayColIds.length);
   const visibleRows = $derived.by(() => {
     const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
     const end = Math.min(rowCount, Math.ceil((scrollTop + Math.max(paneHeight, resultHeight)) / ROW_H) + OVERSCAN);
@@ -123,8 +155,6 @@
     const end = Math.min(colCount, Math.ceil((bodyLeft + Math.max(paneWidth, resultWidth)) / COL_W) + 2);
     return Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index);
   });
-  const conflictIndex = $derived(new Map((preview?.conflicts ?? []).map((c) => [conflictKey(c), c])));
-  const activeConflicts = $derived((preview?.conflicts ?? []).filter((c) => c.sheet === activeSheet?.name && !hidden.rows.has(c.row) && !hidden.cols.has(c.col)));
   const required = $derived((preview?.operations ?? []).filter((op) => op.required));
   const total = $derived((preview?.conflicts.length ?? 0) + required.length);
   const covered = $derived.by(() => {
@@ -315,6 +345,21 @@
     }
     return Array.from(groups.values());
   });
+  const columnGroups = $derived(groups.filter((group) => group[0]?.kind === "column"));
+  const bulkOperations = $derived(activeOperations.filter((operation) => operation.col != null));
+  const bulkAvailable = $derived(columnGroups.length > 0 || bulkOperations.length > 0);
+  const hasConflictTabContent = $derived(activeOperations.some((operation) => operation.col == null) || groups.some((group) => group[0]?.kind !== "column"));
+  const visibleDecisionTab = $derived<DecisionTab>(
+    decisionTab === "columns" && bulkAvailable
+      ? "columns"
+      : decisionTab === "conflicts" && (hasConflictTabContent || !bulkAvailable)
+        ? "conflicts"
+        : bulkAvailable ? "columns" : "conflicts",
+  );
+  const bulkPending = $derived(
+    columnGroups.reduce((count, group) => count + group.filter((conflict) => !decided(conflict)).length, 0)
+      + bulkOperations.filter((operation) => operation.required && !operationChoice(operation)).length,
+  );
 
   function applySourceToSelection(source: Source | "empty") {
     const sheet = activeSheet?.name;
@@ -742,6 +787,7 @@
         </div>
       {/if}
       {#if preview}<span class="excel-merge-type-summary">{activeConflicts.length ? conflictSummary() : activeOperations.some((op) => op.required) ? shell.tr("dialog.excelOperation") : shell.tr("dialog.excelAutoMerge")}</span>{/if}
+      {#if compactGrid}<span class="excel-merge-focus-mode" title={shell.tr("dialog.excelMergeFocusModeHint")}>{shell.tr("dialog.excelMergeFocusMode")}</span>{/if}
       <span class="excel-merge-focus-status" aria-live="polite" title={focusedSummary}>{focusedSummary}</span>
     </div>
     {#if loading}
@@ -793,7 +839,18 @@
     </div>
     {#if activeConflicts.length > 0 || activeOperations.length > 0}
       <div class="excel-merge-decisions" inert={loading || shell.mergeApplying} bind:this={decisionPane} aria-label={shell.tr("dialog.excelConflictType")}>
-          {#each activeOperations as op (op.id)}
+        {#if bulkAvailable}
+          <div class="excel-merge-decision-tabs" role="tablist" aria-label={shell.tr("dialog.excelConflictType")}>
+            <button type="button" role="tab" aria-selected={visibleDecisionTab === "conflicts"} class:active={visibleDecisionTab === "conflicts"} onclick={() => (decisionTab = "conflicts")}>
+              {shell.tr("dialog.excelConflictTab")}
+            </button>
+            <button type="button" role="tab" aria-selected={visibleDecisionTab === "columns"} class:active={visibleDecisionTab === "columns"} onclick={() => (decisionTab = "columns")}>
+              {shell.tr("dialog.excelColumnBatchTab")}
+              {#if bulkPending}<span class="excel-merge-badge">{bulkPending}</span>{/if}
+            </button>
+          </div>
+        {/if}
+        {#each (visibleDecisionTab === "columns" ? bulkOperations : activeOperations.filter((operation) => operation.col == null)) as op (op.id)}
           {@const choice = operationChoice(op)}
           <div class="excel-merge-decision operation" role="group" class:pending={op.required && !choice} onmouseenter={() => focusCell("result", op.row ?? 0, op.col ?? 0)} onmouseleave={() => clearFocusRegion(op.row ?? 0, op.col ?? 0)}>
             <span class="excel-merge-decision-kind">{!choice && op.required ? shell.tr("dialog.excelPending") : isDeleted(op) ? shell.tr("dialog.excelDeleted") : shell.tr("dialog.excelOperation")}</span>
@@ -810,9 +867,9 @@
             </div>
           </div>
         {/each}
-        {#each groups as group (conflictKey(group[0]))}
+        {#each (visibleDecisionTab === "columns" ? columnGroups : groups.filter((group) => group[0]?.kind !== "column")) as group (conflictKey(group[0]))}
           {@const first = group[0]}
-          {#if group.length > 1}
+          {#if group.length > 1 || (visibleDecisionTab === "columns" && first.kind === "column")}
             <div class="excel-merge-decision batch" role="group" onmouseenter={() => focusCell("result", first.row, first.col)} onmouseleave={() => clearFocusRegion(first.row, first.col)}>
               <span class="excel-merge-decision-kind">{first.kind === "row" ? shell.tr("dialog.excelWholeRow") + " " + ((rowPositions.get(first.row) ?? first.row) + 1) : shell.tr("dialog.excelWholeColumn") + " " + excelColumnName(colPositions.get(first.col) ?? first.col)}</span>
               <span class="excel-merge-decision-values">{group.filter(decided).length}/{group.length}</span>
@@ -826,14 +883,16 @@
               </div>
             </div>
           {/if}
-          {#each group as conflict (conflictKey(conflict))}
-            <div class="excel-merge-decision conflict" role="group" class:pending={!decided(conflict)} onmouseenter={() => focusCell("result", conflict.row, conflict.col)} onmouseleave={() => clearFocusRegion(conflict.row, conflict.col)}>
-              <span class="excel-merge-decision-kind">{conflictType(conflict)}</span>
-              <button type="button" class="excel-merge-decision-ref" onclick={() => openDetails("result", conflict.row, conflict.col)}>{detailReference(conflict.row, conflict.col).split("!").pop()}</button>
-              <span class="excel-merge-decision-values" title={conflictTitle(conflict)}>BASE「{titleFor(conflict.base)}」 · {shell.tr("dialog.mergeCurrent")}「{titleFor(conflict.current)}」 · {shell.tr("dialog.mergeIncoming")}「{titleFor(conflict.incoming)}」</span>
-              {@render actions(conflict.row, conflict.col)}
-            </div>
-          {/each}
+          {#if visibleDecisionTab !== "columns"}
+            {#each group as conflict (conflictKey(conflict))}
+              <div class="excel-merge-decision conflict" role="group" class:pending={!decided(conflict)} onmouseenter={() => focusCell("result", conflict.row, conflict.col)} onmouseleave={() => clearFocusRegion(conflict.row, conflict.col)}>
+                <span class="excel-merge-decision-kind">{conflictType(conflict)}</span>
+                <button type="button" class="excel-merge-decision-ref" onclick={() => openDetails("result", conflict.row, conflict.col)}>{detailReference(conflict.row, conflict.col).split("!").pop()}</button>
+                <span class="excel-merge-decision-values" title={conflictTitle(conflict)}>BASE「{titleFor(conflict.base)}」 · {shell.tr("dialog.mergeCurrent")}「{titleFor(conflict.current)}」 · {shell.tr("dialog.mergeIncoming")}「{titleFor(conflict.incoming)}」</span>
+                {@render actions(conflict.row, conflict.col)}
+              </div>
+            {/each}
+          {/if}
         {/each}
       </div>
     {/if}
@@ -879,17 +938,19 @@
 {/snippet}
 
 {#snippet grid(grid: ExcelSheetGrid | null, side: Pane)}
-  {@const totalRows = paneLength(rowIds, mapping?.rows, side)}
-  {@const totalCols = paneLength(colIds, mapping?.cols, side)}
+  {@const totalRows = paneLength(displayRowIds, mapping?.rows, side)}
+  {@const totalCols = paneLength(displayColIds, mapping?.cols, side)}
   {@const rows = visibleRows.filter((i) => i < totalRows)}
   {@const columns = visibleColumns.filter((i) => i < totalCols)}
   <div class="excel-canvas" style:width={`${GUTTER + totalCols * COL_W}px`} style:height={`${HEAD_H + totalRows * ROW_H}px`}>
     <div class="excel-head">
       <div class="excel-corner" style:width={`${GUTTER}px`} aria-hidden="true"></div>
-      {#each columns as x (colIds[x])}
-        {@const col = colIds[x]}
+      {#each columns as x (displayColIds[x])}
+        {@const col = displayColIds[x]}
         {@const op = colOps.get(col)}
-        {@const pos = side === "result" ? x : mapping?.cols[col][sideIndex[side]]}
+        {@const pos = side === "result"
+          ? compactGrid ? (colPositions.get(col) ?? col) - (activeSheet?.startCol ?? 0) : x
+          : mapping?.cols[col][sideIndex[side]]}
         <button class="excel-col-head" class:selected={isColumnSelected(col)} class:added={op && !op.required} class:removed={pos == null}
           style:left={`${GUTTER + x * COL_W}px`} style:width={`${COL_W}px`} disabled={pos == null}
           title={op ? operationLabel(op) : shell.tr("dialog.excelWholeColumn")} onclick={(event) => toggleColumnSelection(col, event)}>
@@ -897,21 +958,28 @@
         </button>
       {/each}
     </div>
-    {#each rows as y (rowIds[y])}
-      {@const row = rowIds[y]}
+    {#each rows as y (displayRowIds[y])}
+      {@const row = displayRowIds[y]}
       {@const op = rowOps.get(row)}
-      {@const pos = side === "result" ? y : mapping?.rows[row][sideIndex[side]]}
+      {@const pos = side === "result"
+        ? compactGrid ? (rowPositions.get(row) ?? row) - (activeSheet?.startRow ?? 0) : y
+        : mapping?.rows[row][sideIndex[side]]}
       <div class="excel-row" class:excel-merge-row-added={op && !op.required} class:excel-merge-row-removed={pos == null} class:excel-merge-row-selected={isRowSelected(row)}
         style:top={`${HEAD_H + y * ROW_H}px`} style:height={`${ROW_H}px`}>
         <button class="excel-gutter" class:selected={isRowSelected(row)} style:width={`${GUTTER}px`} disabled={pos == null}
           title={op ? operationLabel(op) : shell.tr("dialog.excelWholeRow")} onclick={(event) => toggleRowSelection(row, event)}>
           {pos == null ? "—" : (grid?.startRow ?? 0) + pos + 1}
         </button>
-        {#each columns as x (colIds[x])}
-          {@const col = colIds[x]}
+        {#each columns as x (displayColIds[x])}
+          {@const col = displayColIds[x]}
           {@const key = `${activeSheet?.name}:${row}:${col}`}
           {@const conflict = conflictIndex.get(key)}
-          {@const coords = side === "result" ? { row: y, col: x } : mapped(side, row, col)}
+          {@const coords = side === "result"
+            ? {
+                row: (rowPositions.get(row) ?? row) - (activeSheet?.startRow ?? 0),
+                col: (colPositions.get(col) ?? col) - (activeSheet?.startCol ?? 0),
+              }
+            : mapped(side, row, col)}
           {@const value = side === "result" ? resultValue(row, col) : sourceValueAtOutput(side, row, col)}
           {#if !coords}
             <div class="excel-cell excel-merge-absent" class:excel-merge-focus-target={isFocusedRegion(row, col)} role="gridcell" aria-disabled="true" title={shell.tr("dialog.excelAbsent")}

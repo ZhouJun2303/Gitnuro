@@ -156,3 +156,59 @@ test("Excel merge accepts merged result and resets added rows on BASE selection"
   await expect(resultGrid.locator('[aria-label="Data!B2"]')).toHaveValue("left");
   await expect(panel.locator(".excel-merge-footer .commit")).toBeEnabled();
 });
+
+test("Excel merge exposes whole-column conflicts in a dedicated batch tab", async ({ page }) => {
+  const grid = (rows: string[][]) => ({ name: "Data", startCol: 0, startRow: 0, cols: rows[0].length, rows });
+  const rows = (left: string, right: string) => [["Key", "Name", "Value"], ["1", left, right], ["2", left, right]];
+  const base = { sheets: [grid(rows("base", "base"))], truncated: false };
+  const current = { sheets: [grid(rows("left", "current"))], truncated: false };
+  const incoming = { sheets: [grid(rows("right", "incoming"))], truncated: false };
+  const axis = (n: number) => Array.from({ length: n }, (_, index) => [index, index, index]);
+  await page.route("**/__lab/invoke", async (route) => {
+    if (route.request().postDataJSON()?.cmd !== "excel_merge_preview") return route.fallback();
+    await route.fulfill({ json: { ok: true, value: {
+      sessionId: "column-tab", baseSide: "ours", base, current, incoming,
+      result: current, truncated: false,
+      mappings: { Data: { rows: axis(3), cols: axis(3) } },
+      operations: [],
+      conflicts: [1, 2].map((row) => ({ sheet: "Data", row, col: 2, kind: "column", base: "base", current: "current", incoming: "incoming" })),
+    } } });
+  });
+  await openLabScene(page, "excel-merge", ".excel-merge-panel", { locale: "zh" });
+  const panel = page.locator(".excel-merge-panel");
+  const tab = panel.getByRole("tab", { name: /整列批量|Whole-column batch/ });
+  await expect(tab).toBeVisible();
+  await tab.click();
+  const batch = panel.locator(".excel-merge-decision.batch");
+  await expect(batch).toContainText(/整列 C|Whole column C/);
+  await batch.getByRole("button", { name: /当前版本|Current/ }).click();
+  await expect(panel.locator(".merge-count")).toHaveText("2/2");
+});
+
+test("Excel merge focuses large sheets on conflict columns and header context", async ({ page }) => {
+  const rowCount = 220;
+  const colCount = 300;
+  const makeRows = (side: string) => Array.from({ length: rowCount }, (_, row) =>
+    Array.from({ length: colCount }, (_, col) => row === 20 && col === 299 ? side : `${row}-${col}`));
+  const makeGrid = (side: string) => ({ name: "Data", startCol: 0, startRow: 0, cols: colCount, rows: makeRows(side) });
+  const base = { sheets: [makeGrid("base")], truncated: false };
+  const current = { sheets: [makeGrid("current")], truncated: false };
+  const incoming = { sheets: [makeGrid("incoming")], truncated: false };
+  const axis = (n: number) => Array.from({ length: n }, (_, index) => [index, index, index]);
+  await page.route("**/__lab/invoke", async (route) => {
+    if (route.request().postDataJSON()?.cmd !== "excel_merge_preview") return route.fallback();
+    await route.fulfill({ json: { ok: true, value: {
+      sessionId: "compact-grid", baseSide: "ours", base, current, incoming,
+      result: current, truncated: false,
+      mappings: { Data: { rows: axis(rowCount), cols: axis(colCount) } },
+      operations: [],
+      conflicts: [{ sheet: "Data", row: 20, col: 299, kind: "column", base: "base", current: "current", incoming: "incoming" }],
+    } } });
+  });
+  await openLabScene(page, "excel-merge", ".excel-merge-panel", { locale: "en" });
+  const panel = page.locator(".excel-merge-panel");
+  const result = panel.locator(".excel-merge-result-grid");
+  await expect(panel.locator(".excel-merge-focus-mode")).toBeVisible();
+  await expect(result.locator(".excel-col-head")).toHaveCount(5);
+  await expect(result.locator(".excel-row")).toHaveCount(6);
+});
