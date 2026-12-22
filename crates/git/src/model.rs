@@ -2215,7 +2215,12 @@ fn remote_urls(repo: &Path) -> Result<Vec<RemoteRow>, Error> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut rows: Vec<RemoteRow> = Vec::new();
     for line in text.lines() {
-        let Some((name, url)) = line.strip_suffix(" (fetch)").and_then(|entry| entry.split_once('\t')) else { continue };
+        let Some((name, entry)) = line.split_once('\t') else { continue };
+        // Partial clones append a filter such as " [blob:none]" after "(fetch)".
+        let Some((url, suffix)) = entry.rsplit_once(" (fetch)") else { continue };
+        if !suffix.is_empty() && !(suffix.starts_with(" [") && suffix.ends_with(']')) {
+            continue;
+        }
         rows.push(RemoteRow {
             name: name.to_string(),
             url: Some(url.to_string()),

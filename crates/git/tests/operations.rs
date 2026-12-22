@@ -199,6 +199,13 @@ fn large_clone_resumes_missing_blobs_without_losing_history_or_overwriting_files
     assert_eq!(missing("HEAD"), 1);
     assert_eq!(git_at(&path, &["rev-list", "--count", "HEAD"]).trim(), "2");
     assert_eq!(git_at(&path, &["rev-parse", "origin/previous"]), git_at(&path, &["rev-parse", "HEAD^"]));
+    let refs = repository_refs(&path).unwrap();
+    assert_eq!(refs.remotes.len(), 1, "{:?}", refs.remotes);
+    let origin = &refs.remotes[0];
+    assert_eq!(origin.name, "origin");
+    assert_eq!(origin.url.as_deref(), Some(url.as_str()));
+    assert_eq!(origin.head.as_deref(), Some("main"));
+    assert_eq!(origin.branches, ["main", "previous"]);
     assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap().trim(), "current");
     assert_eq!(git_at(&path, &["status", "--porcelain"]), "");
     assert!(!path.join(".git/awegit-clone-pending").exists());
