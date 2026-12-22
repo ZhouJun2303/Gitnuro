@@ -189,6 +189,45 @@
 
 .excel-merge-controls { flex-wrap: wrap; }
 .excel-merge-controls .pane-chip { flex: none; }
+.excel-merge-status {
+  display: flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 3px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.excel-merge-status.loading { color: var(--modified); }
+.excel-merge-status.waiting { color: var(--deleted); background: color-mix(in srgb, var(--deleted) 8%, var(--elevated)); }
+.excel-merge-status.ready { color: var(--added); }
+.excel-merge-large-gate { align-items: center; justify-content: center; padding: 32px 18px; background: var(--canvas); }
+.excel-merge-large-card {
+  width: min(560px, 100%);
+  padding: 24px 28px;
+  border: 1px solid color-mix(in srgb, var(--deleted) 45%, var(--line));
+  border-radius: var(--radius, 4px);
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm, 0 8px 24px rgba(0, 0, 0, .18));
+  text-align: center;
+}
+.excel-merge-large-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--deleted) 18%, transparent);
+  color: var(--deleted);
+  font-size: 20px;
+  font-weight: 700;
+}
+.excel-merge-large-card h2 { margin: 0 0 10px; color: var(--text); font-size: 16px; }
+.excel-merge-large-card p { margin: 8px 0; color: var(--text-secondary); line-height: 1.5; }
+.excel-merge-large-card .excel-merge-large-detail { color: var(--accent); font-family: var(--mono); font-size: 11px; }
+.excel-merge-large-card .commit { margin-top: 12px; }
 .excel-merge-top .excel-tab { display: inline-flex; align-items: center; gap: 5px; }
 .excel-merge-badge { min-width: 16px; padding: 1px 4px; border-radius: 12px; text-align: center; font-size: 10px; color: var(--deleted); background: color-mix(in srgb, var(--deleted) 13%, transparent); }
 .excel-merge-decision.operation,

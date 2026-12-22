@@ -435,6 +435,8 @@ function showFileMerge(shell: ShellState, file: string) {
     shell.mergeDocument = null;
     shell.mergeKind = "file";
     shell.mergeLarge = false;
+    shell.mergeExcelNeedsConfirm = false;
+    shell.mergeExcelLoadApproved = false;
     shell.mergeResult = "";
     shell.conflict = null;
     shell.mergeVersion = "";
@@ -443,17 +445,43 @@ function showFileMerge(shell: ShellState, file: string) {
     shell.textMerge = true;
   }
 
-function showExcelMerge(shell: ShellState, file: string) {
+function showExcelMerge(shell: ShellState, file: string, view?: ConflictView) {
     shell.mergeFile = file;
     shell.mergeDocument = null;
     shell.mergeKind = "excel";
+    const needsConfirmation = !!view && excelMergeNeedsConfirmation(view);
     shell.mergeLarge = false;
+    shell.mergeExcelNeedsConfirm = needsConfirmation;
+    shell.mergeExcelLoadApproved = !needsConfirmation;
+    if (view) {
+      shell.mergeFileMeta = {
+        ...shell.mergeFileMeta,
+        [file]: {
+          ...shell.mergeFileMeta[file],
+          binary: view.binary,
+          conflictKind: view.kind,
+          oursBytes: view.ours.bytes,
+          theirsBytes: view.theirs.bytes,
+        },
+      };
+    }
     shell.mergeResult = "";
     shell.conflict = null;
     shell.mergeVersion = "";
     shell.mergeDraftSaved = false;
     shell.mergeManualReady = false;
     shell.textMerge = true;
+}
+
+// Compressed XLSX files can expand dramatically while parsing. Ask before
+// loading well below the hard 8 MB per-side limit so generated 100k-row files
+// do not monopolize the UI thread without warning.
+const EXCEL_MERGE_CONFIRM_BYTES = 3 * 1024 * 1024;
+const EXCEL_MERGE_CONFIRM_TOTAL_BYTES = 6 * 1024 * 1024;
+
+function excelMergeNeedsConfirmation(view: ConflictView) {
+  return Math.max(view.ours.bytes, view.theirs.bytes) >= EXCEL_MERGE_CONFIRM_BYTES
+    || view.ours.bytes + view.theirs.bytes >= EXCEL_MERGE_CONFIRM_TOTAL_BYTES;
 }
 
 /** Build the merge view once the user asks for a file too large to draw on open. */
@@ -590,7 +618,7 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
     const excelName = file.toLowerCase();
     if (shell.mode === "live" && view?.binary && excelConflictPathsMatch(file, view)
       && (excelName.endsWith(".xlsx") || excelName.endsWith(".xlsm"))) {
-      showExcelMerge(shell, file);
+      showExcelMerge(shell, file, view);
       return;
     }
     const editable = shell.mode === "sample"
@@ -632,6 +660,8 @@ export function closeTextMerge(shell: ShellState) {
       shell.mergeGeneration++;
       shell.textMerge = false;
       shell.mergeLarge = false;
+      shell.mergeExcelNeedsConfirm = false;
+      shell.mergeExcelLoadApproved = false;
       shell.mergeLoading = false;
       shell.mergeDocument = null;
       if (shell.inApp() && shell.standalone === "merge") void getCurrentWindow().close();

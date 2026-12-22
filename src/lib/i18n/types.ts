@@ -1244,6 +1244,14 @@ export type Messages = {
     mergeConflictRename: string;
     excelBaseline: string;
     excelPreview: string;
+    excelLargeTitle: string;
+    excelLargeBody: string;
+    excelLargeDetail: string;
+    excelLoadLarge: string;
+    excelLargeWaiting: string;
+    excelReady: string;
+    excelLoading: string;
+    excelNoConflicts: string;
     excelConflicts: string;
     excelSheets: string;
     excelSources: string;

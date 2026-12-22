@@ -159,6 +159,8 @@
       });
   });
   const canApply = $derived(!!preview?.result && !preview.truncated && (keptSheets > 0 || deleteFile) && !loading && unresolved === 0 && !shell.mergeApplying);
+  const waitingForLargeFileConfirmation = $derived(shell.mergeExcelNeedsConfirm && !shell.mergeExcelLoadApproved);
+  const excelFileSize = $derived(shell.mergeFileMeta[shell.mergeFile] ?? {});
   const focusedConflict = $derived(hoverFocus ? conflictIndex.get(`${activeSheet?.name}:${hoverFocus.row}:${hoverFocus.col}`) : undefined);
   const focusedRegionLabel = $derived.by(() => {
     if (!hoverFocus || !activeSheet) return shell.tr("dialog.excelHoverHint");
@@ -491,10 +493,55 @@
     return value.length > 2000 ? `${value.slice(0, 2000)}…` : value;
   }
 
+  function formatBytes(bytes: number | undefined) {
+    if (!bytes || bytes <= 0) return "0 B";
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KB", "MB", "GB"];
+    let value = bytes;
+    let unit = -1;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit += 1;
+    }
+    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+  }
+
+  function largeFileDetail() {
+    return shell.tr("dialog.excelLargeDetail", {
+      current: formatBytes(excelFileSize.oursBytes),
+      incoming: formatBytes(excelFileSize.theirsBytes),
+    });
+  }
+
+  function requestPreview(next = baseline) {
+    if (waitingForLargeFileConfirmation) {
+      const file = shell.mergeFile;
+      shell.ask(
+        shell.tr("dialog.excelLargeTitle"),
+        shell.tr("dialog.excelLargeBody"),
+        () => {
+          if (shell.mergeFile !== file) return;
+          shell.mergeExcelNeedsConfirm = false;
+          shell.mergeExcelLoadApproved = true;
+          void loadPreview(next);
+        },
+        [],
+        {
+          subject: file,
+          detail: largeFileDetail(),
+          confirmLabel: shell.tr("dialog.excelLoadLarge"),
+          focusConfirm: true,
+        },
+      );
+      return;
+    }
+    void loadPreview(next);
+  }
+
   async function loadPreview(next = baseline) {
     const file = shell.mergeFile;
     const path = shell.repoPath();
-    if (!file || !path) return;
+    if (!file || !path || (shell.mergeExcelNeedsConfirm && !shell.mergeExcelLoadApproved)) return;
     const token = ++generation;
     loading = true;
     error = "";
@@ -523,7 +570,7 @@
 
   function selectBaseline(value: "ours" | "theirs") {
     if (value === baseline) return;
-    shell.guardMerge(() => void loadPreview(value));
+    shell.guardMerge(() => requestPreview(value));
   }
 
   function openMergeFile(file: string) {
@@ -626,7 +673,7 @@
       sourceEdits = {};
       clearSelection();
       detailCell = null;
-      void loadPreview();
+      requestPreview();
     }
   });
 </script>
@@ -675,7 +722,7 @@
         <button type="button" class:active={baseline === "ours"} aria-pressed={baseline === "ours"} disabled={loading || shell.mergeApplying} onclick={() => selectBaseline("ours")}>{shell.tr("dialog.mergeCurrent")}</button>
         <button type="button" class:active={baseline === "theirs"} aria-pressed={baseline === "theirs"} disabled={loading || shell.mergeApplying} onclick={() => selectBaseline("theirs")}>{shell.tr("dialog.mergeIncoming")}</button>
       </div>
-      <button class="pane-chip" type="button" disabled={loading || shell.mergeApplying} onclick={() => shell.guardMerge(() => void loadPreview())}>{loading ? shell.tr("chrome.reading") : shell.tr("dialog.excelPreview")}</button>
+      <button class="pane-chip" type="button" disabled={loading || shell.mergeApplying} onclick={() => shell.guardMerge(() => requestPreview())}>{loading ? shell.tr("chrome.reading") : shell.tr("dialog.excelPreview")}</button>
       <button class="pane-chip" type="button" disabled={!detailCell} onclick={() => { if (detailCell) openDetails(detailCell.side, detailCell.row, detailCell.col); }}>{shell.tr("dialog.excelViewFull")}</button>
       {#if mergeable.length}
         <button class="pane-chip keep-compatible" type="button" onclick={() => applyGroup(mergeable, "merged")}>{shell.tr("dialog.excelKeepSheet")} ({mergeable.length})</button>
@@ -697,12 +744,31 @@
       {#if preview}<span class="excel-merge-type-summary">{activeConflicts.length ? conflictSummary() : activeOperations.some((op) => op.required) ? shell.tr("dialog.excelOperation") : shell.tr("dialog.excelAutoMerge")}</span>{/if}
       <span class="excel-merge-focus-status" aria-live="polite" title={focusedSummary}>{focusedSummary}</span>
     </div>
+    {#if loading}
+      <div class="excel-merge-status loading" role="status">{shell.tr("dialog.excelLoading")}</div>
+    {:else if waitingForLargeFileConfirmation}
+      <div class="excel-merge-status waiting" role="status">{shell.tr("dialog.excelLargeWaiting")}</div>
+    {:else if preview?.result && preview.conflicts.length === 0 && preview.operations.length === 0}
+      <div class="excel-merge-status ready" role="status">{shell.tr("dialog.excelNoConflicts")}</div>
+    {:else if preview?.result}
+      <div class="excel-merge-status ready" role="status">{shell.tr("dialog.excelReady")}</div>
+    {/if}
   </div>
 
   {#if error}<p class="merge-error" role="alert">{error}</p>{/if}
   {#if preview?.truncated}<p class="merge-error" role="alert">{shell.tr("dialog.excelTruncated")}</p>
   {:else if preview && !keptSheets}<p class="merge-error" role="alert">{shell.tr("dialog.excelNoSheets")}</p>{/if}
-  {#if loading && !preview}
+  {#if waitingForLargeFileConfirmation && !preview}
+    <div class="merge-stage excel-merge-large-gate" role="status">
+      <div class="excel-merge-large-card">
+        <div class="excel-merge-large-icon" aria-hidden="true">!</div>
+        <h2>{shell.tr("dialog.excelLargeTitle")}</h2>
+        <p>{shell.tr("dialog.excelLargeBody")}</p>
+        <p class="excel-merge-large-detail">{largeFileDetail()}</p>
+        <button class="commit" type="button" disabled={loading || shell.mergeApplying} onclick={() => requestPreview()}>{shell.tr("dialog.excelLoadLarge")}</button>
+      </div>
+    </div>
+  {:else if loading && !preview}
     <div class="merge-stage merge-loading-state" role="status"><p>{shell.tr("chrome.reading")}</p></div>
   {:else if preview?.result}
     <div class="merge-top excel-merge-top" class:columns style:--merge-split="1fr" style:--merge-rest="1fr">

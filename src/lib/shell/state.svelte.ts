@@ -1412,6 +1412,9 @@ export class ShellState {
 
   /** Text merge above the auto-load limit waits for the user to ask for it. */
   mergeLarge = $state(false);
+  /** Excel merge waits for a second confirmation before reading large workbooks. */
+  mergeExcelNeedsConfirm = $state(false);
+  mergeExcelLoadApproved = $state(false);
 
 
   mergeFile = $state("");
@@ -1420,7 +1423,12 @@ export class ShellState {
   /** Files resolved during the current workbench session, including lab sessions where Git is not mutated. */
   mergeResolvedFiles = $state<string[]>([]);
   /** Metadata loaded lazily for the file navigator. */
-  mergeFileMeta = $state<Record<string, { binary?: boolean; conflictKind?: ConflictView["kind"] }>>({});
+  mergeFileMeta = $state<Record<string, {
+    binary?: boolean;
+    conflictKind?: ConflictView["kind"];
+    oursBytes?: number;
+    theirsBytes?: number;
+  }>>({});
   mergeDirty = $state(false);
   mergeEdited = $state(false);
   mergeEditing = $state(false);
@@ -8101,6 +8109,8 @@ export class ShellState {
   beginMergeSession() {
     this.mergeResolvedFiles = [];
     this.mergeFileMeta = {};
+    this.mergeExcelNeedsConfirm = false;
+    this.mergeExcelLoadApproved = false;
   }
 
 
