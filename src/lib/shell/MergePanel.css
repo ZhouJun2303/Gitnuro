@@ -192,6 +192,25 @@
   color: var(--text);
 }
 
+.merge-file-nav-item:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--elevated));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent);
+  z-index: 1;
+}
+
+.merge-file-nav-item.resolved {
+  border-color: color-mix(in srgb, var(--added) 55%, var(--line));
+  background: color-mix(in srgb, var(--diff-add) 42%, var(--elevated));
+  color: var(--added);
+}
+
+.merge-file-nav-item.resolved:hover,
+.merge-file-nav-item.resolved.active {
+  border-color: var(--added);
+  background: color-mix(in srgb, var(--diff-add) 66%, var(--elevated));
+  color: var(--text);
+}
+
 .merge-file-nav-status {
   display: inline-grid;
   place-items: center;

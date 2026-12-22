@@ -450,6 +450,11 @@
             </label>
             <p class="pref-setting-hint">{shell.tr("dialog.showConflictPreviewHint")}</p>
             <label class="pref-row pref-toggle">
+              <input type="checkbox" data-pref="excel-merge-focus-mode" bind:checked={shell.settings.excelMergeFocusMode} />
+              <span class="pref-label">{shell.tr("dialog.excelMergeFocusMode")}</span>
+            </label>
+            <p class="pref-setting-hint">{shell.tr("dialog.excelMergeFocusModeHint")}</p>
+            <label class="pref-row pref-toggle">
               <input type="checkbox" bind:checked={shell.settings.showDiffMarks} />
               <span class="pref-label">{shell.tr("dialog.showMarks")}</span>
             </label>

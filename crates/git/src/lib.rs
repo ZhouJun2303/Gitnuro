@@ -24,6 +24,7 @@ mod submodule;
 mod timing;
 pub mod worktree;
 pub mod excel;
+pub mod excel_merge;
 
 use std::path::{Path, PathBuf};
 
@@ -34,12 +35,14 @@ pub use excel::{
     excel_diff, ExcelCellChange, ExcelDiff, ExcelSheetDiff, ExcelSheetGrid, ExcelSheetStatus, ExcelSource,
     ExcelWorkbook, MAX_EXCEL_BYTES,
 };
+pub use excel_merge::{excel_merge_preview, resolve_excel, ExcelMergeCellEdit, ExcelMergeConflict, ExcelMergeOperation, ExcelMergePreview};
 
 pub use change::{
     baseline_file, baseline_file_with, blob_preview, blob_view, commit, conflict_combined_diff, conflict_sides, conflict_view, discard_hunk, discard_line,
     discard_lines, file_diff, file_diff_with, file_preview, index_preview, launch_diff_pair, launch_diff_tool,
     launch_editor, launch_folder_editor, launch_merge_tool, porcelain_z_paths, range_diff, resolve_conflict,
     compact_directory_paths, resolve_conflicts, revision_bytes, stage_all, stage_hunk, stage_line, stage_lines, stage_paths,
+    stage_paths_peeling_fakeignored,
     staged_diff, staged_sizes, unstage_all, unstage_paths, workspace_diff, BlobView, CommitRequest,
     ConflictSides, ConflictView, DiffLine, DiffLineKind, EditorWindow, FileDiff, FilePreview, LineEdit, StagedFileSize,
 };

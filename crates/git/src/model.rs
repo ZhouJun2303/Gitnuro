@@ -2194,6 +2194,19 @@ fn local_branches(repo: &Path) -> Result<Vec<BranchRow>, Error> {
             current: has_checkout && head == "*",
         });
     }
+    if has_checkout && !branches.iter().any(|branch| branch.current) {
+        if let Some(name) = crate::current_branch(repo)? {
+            let at = branches.partition_point(|branch| branch.name < name);
+            branches.insert(at, BranchRow {
+                name,
+                upstream: None,
+                remote_upstream: None,
+                ahead: 0,
+                behind: 0,
+                current: true,
+            });
+        }
+    }
     Ok(branches)
 }
 
@@ -2202,7 +2215,12 @@ fn remote_urls(repo: &Path) -> Result<Vec<RemoteRow>, Error> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut rows: Vec<RemoteRow> = Vec::new();
     for line in text.lines() {
-        let Some((name, url)) = line.strip_suffix(" (fetch)").and_then(|entry| entry.split_once('\t')) else { continue };
+        let Some((name, entry)) = line.split_once('\t') else { continue };
+        // Partial clones append a filter such as " [blob:none]" after "(fetch)".
+        let Some((url, suffix)) = entry.rsplit_once(" (fetch)") else { continue };
+        if !suffix.is_empty() && !(suffix.starts_with(" [") && suffix.ends_with(']')) {
+            continue;
+        }
         rows.push(RemoteRow {
             name: name.to_string(),
             url: Some(url.to_string()),

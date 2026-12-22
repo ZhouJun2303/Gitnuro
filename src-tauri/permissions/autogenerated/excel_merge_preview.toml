@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-excel-merge-preview"
+description = "Enables the excel_merge_preview command without any pre-configured scope."
+commands.allow = ["excel_merge_preview"]
+
+[[permission]]
+identifier = "deny-excel-merge-preview"
+description = "Denies the excel_merge_preview command without any pre-configured scope."
+commands.deny = ["excel_merge_preview"]

@@ -451,6 +451,8 @@ export type Settings = {
   recoveryNotice?: string;
   /** Draw the full conflicted file and every block in the changes pane. Off, because large files stall the window. */
   showConflictPreview: boolean;
+  /** For large Excel merge sheets, draw conflict columns and a small context region only. */
+  excelMergeFocusMode: boolean;
   /** Warn when the staged content of the next commit exceeds this many MiB. Zero turns the warning off. */
   sizeWarningTotalMb: number;
   /** Warn when one staged file exceeds this many MiB. Zero turns the warning off. */

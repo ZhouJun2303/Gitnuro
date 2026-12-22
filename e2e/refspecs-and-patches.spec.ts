@@ -136,6 +136,19 @@ for (const theme of ["apple", "light", "dark"] as const) {
     expect(git(repo, "show", ":notes.txt")).toBe("patch notes");
   });
 
+  test(`partial clone shows the fetch URL and remote branch (${theme})`, async ({ page }) => {
+    const { remote } = await openRepo(page, theme, (repo) => {
+      git(repo, "config", "remote.origin.promisor", "true");
+      git(repo, "config", "remote.origin.partialclonefilter", "blob:none");
+      git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+      git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    });
+    const origin = page.locator(".sidebar").getByRole("button", { name: "origin", exact: true });
+    await expect(origin).toHaveAttribute("title", pathToFileURL(remote).href);
+    if (await origin.getAttribute("aria-expanded") === "false") await origin.click();
+    await expect(page.locator('.sidebar .file-select[title="origin/main"]')).toBeVisible();
+  });
+
   test(`remote refspec edits validate and retain both lists (${theme})`, async ({ page }) => {
     const { repo } = await openRepo(page, theme);
     await page.locator('.sidebar .file-select:has(.name:text-is("origin"))').click({ button: "right" });

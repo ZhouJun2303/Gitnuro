@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::cli::{check_path, check_rev, commit_config, run, run_capped, run_paths, run_stdin, with_read};
+use crate::cli::{
+    check_path, check_rev, commit_config, run, run_capped, run_compacted_paths, run_env, run_paths, run_stdin, with_read,
+};
 use crate::{in_progress, Error, InProgress};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,10 +30,46 @@ pub struct CommitRequest {
 
 /// Stage the given work-tree paths, including new files.
 pub fn stage_paths(repo: &Path, paths: &[String]) -> Result<(), Error> {
+    stage_paths_with(repo, paths, false)
+}
+
+/// Stage a stage-all selection. The caller removes `.fakeignore` matches right
+/// after, so hidden changes may be covered by the same directory pathspec.
+pub fn stage_paths_peeling_fakeignored(repo: &Path, paths: &[String]) -> Result<(), Error> {
+    stage_paths_with(repo, paths, true)
+}
+
+fn stage_paths_with(repo: &Path, paths: &[String], peel_fakeignored: bool) -> Result<(), Error> {
     if paths.is_empty() {
         return Ok(());
     }
-    run_paths(repo, &["add"], paths).map(|_| ())
+    match compact_selection_pathspecs(repo, paths, false, peel_fakeignored)? {
+        Some(compacted) => {
+            run_compacted_paths(repo, &["add"], &compacted.pathspecs)?;
+            if !compacted.peel.is_empty() {
+                run_paths(repo, &["reset", "--quiet", "--no-refresh"], &compacted.peel)?;
+            }
+            Ok(())
+        }
+        None => run_paths(repo, &["add"], paths).map(|_| ()),
+    }
+}
+
+/// Git matches every changed path against each literal pathspec. Thousands of
+/// them take minutes on a large repository where one directory pathspec takes
+/// seconds, so large selections are compacted when that is exact.
+const LARGE_SELECTION_PATHS: usize = 512;
+const LARGE_SELECTION_BYTES: usize = 64 * 1024;
+const ROOT_PATHSPEC: &str = ".";
+
+struct SelectionPathspecs {
+    pathspecs: Vec<String>,
+    peel: Vec<String>,
+}
+
+struct CompactedSelection {
+    pathspecs: Vec<String>,
+    directories: Vec<String>,
 }
 
 /// Size of one path as it sits in the index, which is the content of the next commit.
@@ -219,12 +257,231 @@ pub fn unstage_paths(repo: &Path, paths: &[String]) -> Result<(), Error> {
     // an unborn branch without a failing restore/rm fallback or touching files.
     // The caller reads status after the write. Reset's default refresh would
     // stat/hash unrelated work-tree files before that second scan.
-    run_paths(repo, &["reset", "--quiet", "--no-refresh"], paths).map(|_| ())
+    match compact_selection_pathspecs(repo, paths, true, false)? {
+        Some(compacted) => run_compacted_paths(repo, &["reset", "--quiet", "--no-refresh"], &compacted.pathspecs).map(|_| ()),
+        None => run_paths(repo, &["reset", "--quiet", "--no-refresh"], paths).map(|_| ()),
+    }
 }
 
 /// Unstage everything that is currently in the index relative to `HEAD`.
 pub fn unstage_all(repo: &Path) -> Result<(), Error> {
     run(repo, &["reset", "--quiet", "--no-refresh", "--", "."]).map(|_| ())
+}
+
+fn compact_selection_pathspecs(repo: &Path, paths: &[String], unstage: bool, peel_fakeignored: bool) -> Result<Option<SelectionPathspecs>, Error> {
+    let bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
+    if paths.len() <= LARGE_SELECTION_PATHS && bytes <= LARGE_SELECTION_BYTES {
+        return Ok(None);
+    }
+    let mut selected = Vec::with_capacity(paths.len());
+    let mut seen = HashSet::with_capacity(paths.len());
+    for path in paths {
+        let path = check_path(path)?;
+        let path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
+        if seen.insert(path.clone()) {
+            selected.push(path);
+        }
+    }
+    let Some(SelectionChanges { staged, unstaged, intent_to_add }) = selection_changes(repo) else {
+        return Ok(None);
+    };
+    let selected_set: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let mut changes;
+    let mut hidden_peel = Vec::new();
+    if unstage {
+        changes = staged;
+    } else {
+        changes = unstaged;
+        if peel_fakeignored {
+            drop_fakeignored(repo, &mut changes);
+        } else {
+            hidden_peel = peelable_fakeignored(repo, &selected_set, &staged, &intent_to_add, &mut changes);
+        }
+    }
+    let Some(compacted) = compact_selection(&selected, &changes) else {
+        return Ok(None);
+    };
+    let peel: Vec<String> = {
+        let directories: HashSet<&str> = compacted.directories.iter().map(String::as_str).collect();
+        hidden_peel
+            .into_iter()
+            .filter(|path| pathspec_keys(path).any(|key| directories.contains(key)))
+            .collect()
+    };
+    Ok(Some(SelectionPathspecs { pathspecs: compacted.pathspecs, peel }))
+}
+
+struct SelectionChanges {
+    staged: HashSet<String>,
+    unstaged: HashSet<String>,
+    intent_to_add: HashSet<String>,
+}
+
+/// Staged and unstaged work-tree change paths from `git status`. Returns `None`
+/// when the listing cannot be used, so the caller keeps the literal selection.
+fn selection_changes(repo: &Path) -> Option<SelectionChanges> {
+    let output = run_env(
+        repo,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none"],
+        &[("GIT_OPTIONAL_LOCKS", "0")],
+    ).ok()?;
+    let mut staged = HashSet::new();
+    let mut unstaged = HashSet::new();
+    let mut intent_to_add = HashSet::new();
+    let mut records = output.stdout.split(|byte| *byte == 0);
+    while let Some(record) = records.next() {
+        if record.is_empty() {
+            continue;
+        }
+        if record.len() < 4 {
+            return None;
+        }
+        let x = record[0];
+        let y = record[1];
+        let path = std::str::from_utf8(&record[3..]).ok()?.to_string();
+        let previous = if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+            Some(std::str::from_utf8(records.next()?).ok()?.to_string())
+        } else {
+            None
+        };
+        if x == b'!' || y == b'!' {
+            continue;
+        }
+        if x == b' ' && y == b'A' {
+            intent_to_add.insert(path.clone());
+        }
+        if y != b' ' {
+            if let Some(previous) = &previous {
+                unstaged.insert(previous.clone());
+            }
+            unstaged.insert(path.clone());
+        }
+        if x != b' ' && x != b'?' {
+            if let Some(previous) = &previous {
+                staged.insert(previous.clone());
+            }
+            staged.insert(path);
+        }
+    }
+    Some(SelectionChanges { staged, unstaged, intent_to_add })
+}
+
+fn drop_fakeignored(repo: &Path, changes: &mut HashSet<String>) {
+    if changes.is_empty() {
+        return;
+    }
+    let root = crate::discover(repo).unwrap_or_else(|| repo.to_path_buf());
+    if !root.join(".fakeignore").is_file() {
+        return;
+    }
+    let paths: Vec<&str> = changes.iter().map(String::as_str).collect();
+    let hidden: HashSet<String> = paths
+        .iter()
+        .zip(crate::fakeignore::hides_paths(&root, &paths))
+        .filter_map(|(path, hidden)| hidden.then(|| (*path).to_string()))
+        .collect();
+    changes.retain(|path| !hidden.contains(path));
+}
+
+/// `.fakeignore` paths without staged content can ride along with a directory
+/// pathspec and be reset right after. Staged content, intent-to-add entries and
+/// paths under an explicitly selected directory stay blockers.
+fn peelable_fakeignored(
+    repo: &Path,
+    selected: &HashSet<&str>,
+    staged: &HashSet<String>,
+    intent_to_add: &HashSet<String>,
+    changes: &mut HashSet<String>,
+) -> Vec<String> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let root = crate::discover(repo).unwrap_or_else(|| repo.to_path_buf());
+    if !root.join(".fakeignore").is_file() {
+        return Vec::new();
+    }
+    let paths: Vec<&str> = changes.iter().map(String::as_str).collect();
+    let hidden = crate::fakeignore::hides_paths(&root, &paths);
+    let mut peel = Vec::new();
+    for (index, path) in paths.iter().enumerate() {
+        let path: &str = path;
+        if !hidden[index]
+            || selected.contains(path)
+            || staged.contains(path)
+            || intent_to_add.contains(path)
+            || check_path(path).is_err()
+            || pathspec_keys(path).skip(1).any(|key| selected.contains(key))
+        {
+            continue;
+        }
+        peel.push(path.to_string());
+    }
+    for path in &peel {
+        changes.remove(path);
+    }
+    peel
+}
+
+fn pathspec_keys(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |current| current.rsplit_once('/').map(|(parent, _)| parent))
+        .chain(std::iter::once(ROOT_PATHSPEC))
+}
+
+/// Replace a selection that exactly covers the changes under a directory with
+/// that directory pathspec. Clean tracked files and ignored files do not block
+/// a directory; an unselected change under it does.
+fn compact_selection(selected: &[String], changes: &HashSet<String>) -> Option<CompactedSelection> {
+    if selected.len() < 2 {
+        return None;
+    }
+    let mut selected_count: HashMap<&str, usize> = HashMap::new();
+    let mut selected_changed: HashMap<&str, usize> = HashMap::new();
+    for path in selected {
+        let changed = changes.contains(path);
+        for key in pathspec_keys(path) {
+            *selected_count.entry(key).or_default() += 1;
+            if changed {
+                *selected_changed.entry(key).or_default() += 1;
+            }
+        }
+    }
+    let mut changed_count: HashMap<&str, usize> = HashMap::new();
+    for path in changes {
+        for key in pathspec_keys(path) {
+            *changed_count.entry(key).or_default() += 1;
+        }
+    }
+    let mut candidates: Vec<&str> = selected_count
+        .iter()
+        .filter(|(_, count)| **count >= 2)
+        .map(|(key, _)| *key)
+        .collect();
+    candidates.sort_by_key(|key| if *key == ROOT_PATHSPEC { 0 } else { key.split('/').count() });
+    let mut chosen: Vec<&str> = Vec::new();
+    let mut chosen_set: HashSet<&str> = HashSet::new();
+    for dir in candidates {
+        if pathspec_keys(dir).any(|key| chosen_set.contains(key)) {
+            continue;
+        }
+        let count = selected_count.get(dir).copied().unwrap_or(0);
+        if selected_changed.get(dir).copied().unwrap_or(0) == count
+            && changed_count.get(dir).copied().unwrap_or(0) == count
+        {
+            chosen.push(dir);
+            chosen_set.insert(dir);
+        }
+    }
+    if chosen.is_empty() {
+        return None;
+    }
+    let directories: Vec<String> = chosen.iter().map(|dir| (*dir).to_string()).collect();
+    let mut output = directories.clone();
+    for path in selected {
+        if !pathspec_keys(path).any(|key| chosen_set.contains(key)) {
+            output.push(path.clone());
+        }
+    }
+    (output.len() < selected.len()).then_some(CompactedSelection { pathspecs: output, directories })
 }
 
 /// Create a commit from the index. An empty summary is rejected before `git` runs.
@@ -3102,5 +3359,40 @@ mod porcelain_tests {
     fn hunk_markers_count_without_lossy_text() {
         let bytes = b"@@ -1 +1 @@\n binary \xFF\n@@ -2 +2 @@\n";
         assert_eq!(count_hunk_markers(bytes), 2);
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    fn set(paths: &[&str]) -> HashSet<String> {
+        paths.iter().map(|path| (*path).to_string()).collect()
+    }
+
+    fn compact(selected: &[String], changes: &HashSet<String>) -> Option<Vec<String>> {
+        compact_selection(selected, changes).map(|compacted| compacted.pathspecs)
+    }
+
+    #[test]
+    fn full_root_selection_compacts_to_one_pathspec() {
+        let selected: Vec<String> = (0..600).map(|index| format!("pkg{}/file-{index}.txt", index % 7)).collect();
+        let changes = selected.iter().cloned().collect();
+        assert_eq!(compact(&selected, &changes), Some(vec![".".to_string()]));
+    }
+
+    #[test]
+    fn directory_compaction_requires_every_change_under_it() {
+        let selected: Vec<String> = vec!["pkg/a.txt".into(), "pkg/b.txt".into(), "other/x.txt".into()];
+        let changes: HashSet<String> = selected.iter().cloned().chain(["other/y.txt".to_string()]).collect();
+        assert_eq!(
+            compact(&selected, &changes),
+            Some(vec!["pkg".to_string(), "other/x.txt".to_string()])
+        );
+        let partial: Vec<String> = vec!["pkg/a.txt".into(), "pkg/b.txt".into()];
+        let changes: HashSet<String> = partial.iter().cloned().chain(["pkg/c.txt".to_string()]).collect();
+        assert_eq!(compact(&partial, &changes), None);
+        assert_eq!(compact(&selected, &set(&["pkg/a.txt", "other/x.txt"])), None);
+        assert_eq!(compact(&selected, &set(&selected.iter().map(String::as_str).collect::<Vec<_>>())), Some(vec![".".to_string()]));
     }
 }

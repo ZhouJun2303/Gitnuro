@@ -199,6 +199,13 @@ fn large_clone_resumes_missing_blobs_without_losing_history_or_overwriting_files
     assert_eq!(missing("HEAD"), 1);
     assert_eq!(git_at(&path, &["rev-list", "--count", "HEAD"]).trim(), "2");
     assert_eq!(git_at(&path, &["rev-parse", "origin/previous"]), git_at(&path, &["rev-parse", "HEAD^"]));
+    let refs = repository_refs(&path).unwrap();
+    assert_eq!(refs.remotes.len(), 1, "{:?}", refs.remotes);
+    let origin = &refs.remotes[0];
+    assert_eq!(origin.name, "origin");
+    assert_eq!(origin.url.as_deref(), Some(url.as_str()));
+    assert_eq!(origin.head.as_deref(), Some("main"));
+    assert_eq!(origin.branches, ["main", "previous"]);
     assert_eq!(fs::read_to_string(path.join("version.txt")).unwrap().trim(), "current");
     assert_eq!(git_at(&path, &["status", "--porcelain"]), "");
     assert!(!path.join(".git/awegit-clone-pending").exists());
@@ -3841,6 +3848,30 @@ fn another_flow_is_refused_while_a_rebase_is_paused() {
     )
     .unwrap();
     assert_eq!(in_progress(&repo.path).unwrap(), None);
+}
+
+#[test]
+fn init_creates_main_branch_with_an_initial_commit() {
+    let _session = SessionGuard::new("Test", "test@example.com");
+    let root = common::TempRepo::new();
+    let target = root.path.join("fresh-repo");
+    let destination = target.display().to_string();
+
+    perform(&root.path, Mutation::Init { destination: destination.clone() }).unwrap();
+    let refs = repository_refs(&target).unwrap();
+    assert_eq!(refs.branches.len(), 1, "{:?}", refs.branches);
+    assert_eq!(refs.branches[0].name, "main");
+    assert!(refs.branches[0].current);
+    assert!(refs.head.is_some());
+    let log = commit_log(&target, 10).unwrap();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].summary, "chore: 初始化仓库");
+    let snapshot = status(&target).unwrap();
+    assert_eq!(snapshot.branch.as_deref(), Some("main"));
+    assert!(snapshot.staged.is_empty() && snapshot.unstaged.is_empty());
+
+    perform(&root.path, Mutation::Init { destination }).unwrap();
+    assert_eq!(commit_log(&target, 10).unwrap().len(), 1);
 }
 
 struct RemoveDir(PathBuf);

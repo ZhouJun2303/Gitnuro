@@ -985,8 +985,8 @@ bonus = 1</pre>
         </article>
         <article>
           <h3 data-zh>仓库本身</h3><h3 data-en>The repository</h3>
-          <p data-zh>主窗口在前台空闲时，检测到剪贴板里的 Git 仓库地址就会打开克隆窗口并填好地址。同一个地址每次运行只提示一次，确认后开始克隆。文件菜单可以克隆、打开或新建仓库；克隆在后台进行，并连同子模块一起检出。</p>
-          <p data-en>When the main window is idle in the foreground, a Git repository URL on the clipboard opens a prefilled Clone dialog. Each URL prompts once per run. Confirm the dialog to start cloning. The File menu clones, opens, or creates a repository; a clone runs in the background and checks out its submodules too.</p>
+          <p data-zh>主窗口在前台空闲时，检测到剪贴板里的 Git 仓库地址就会打开克隆窗口并填好地址。同一个地址每次运行只提示一次，确认后开始克隆。文件菜单可以克隆、打开或新建仓库；克隆在后台进行，并连同子模块一起检出。新建仓库默认创建 main 分支和一个初始提交，缺少 Git 身份配置时使用本地兜底身份。</p>
+          <p data-en>When the main window is idle in the foreground, a Git repository URL on the clipboard opens a prefilled Clone dialog. Each URL prompts once per run. Confirm the dialog to start cloning. The File menu clones, opens, or creates a repository; a clone runs in the background and checks out its submodules too. A new repository starts on the main branch with an initial commit, using a local fallback identity when no Git identity is configured.</p>
           <p data-zh>Git Flow、子模块、LFS、批量删除已合并分支和自定义命令都在仓库菜单或侧栏。LFS 文件可以单独列出，按需拉取、推送、锁定或解锁。工作树的本地状态、与主工作树的提交比较、子模块健康与远端诊断见上面的「工作树与子模块」。</p>
           <p data-en>Git Flow, submodules, LFS, batch deletion of merged branches, and custom commands live in the repository menu or sidebar. LFS files can be listed separately and pulled, pushed, locked, or unlocked on demand. Worktree local state, commit comparison against the main worktree, and submodule health and remote checks are covered in Worktrees and submodules above.</p>
         </article>

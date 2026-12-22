@@ -893,11 +893,31 @@ pub(crate) fn run_paths(
     prefix: &[&str],
     paths: &[String],
 ) -> Result<std::process::Output, Error> {
+    run_paths_inner(repo, prefix, paths, true)
+}
+
+/// Like [`run_paths`], for pathspecs such as `.` built from validated user paths.
+pub(crate) fn run_compacted_paths(
+    repo: &Path,
+    prefix: &[&str],
+    paths: &[String],
+) -> Result<std::process::Output, Error> {
+    run_paths_inner(repo, prefix, paths, false)
+}
+
+fn run_paths_inner(
+    repo: &Path,
+    prefix: &[&str],
+    paths: &[String],
+    validate: bool,
+) -> Result<std::process::Output, Error> {
     if paths.is_empty() {
         return run(repo, prefix);
     }
-    for path in paths {
-        check_path(path)?;
+    if validate {
+        for path in paths {
+            check_path(path)?;
+        }
     }
     let prefix = prefix.strip_suffix(&["--"]).unwrap_or(prefix);
     let bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
@@ -1091,6 +1111,21 @@ fn run_prepared_output(
         return Ok((output, true));
     }
     let stderr_text = settle_stderr(&output.stderr);
+    // A read cancelled by the repository scheduler can terminate Git before it
+    // writes anything. Treat that process exit as an internal cancellation so
+    // the replaced history request does not surface a misleading "git failed"
+    // banner to the user.
+    if !output.status.success()
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+        && check_cancelled().is_err()
+    {
+        flow_command.finish(false, &output.stderr);
+        if let Some(hook) = TRACE.get() {
+            hook(args, elapsed, false, "awegit:cancelled:");
+        }
+        return Err(Error::Git("awegit:cancelled:".into()));
+    }
     // Git for Windows can exit 0 after `checkout` while leaving the locked file
     // unchanged. The unlink message is still the failure the user has to see.
     let locked = if !allow_failure && output.status.success() {

@@ -435,6 +435,8 @@ function showFileMerge(shell: ShellState, file: string) {
     shell.mergeDocument = null;
     shell.mergeKind = "file";
     shell.mergeLarge = false;
+    shell.mergeExcelNeedsConfirm = false;
+    shell.mergeExcelLoadApproved = false;
     shell.mergeResult = "";
     shell.conflict = null;
     shell.mergeVersion = "";
@@ -442,6 +444,45 @@ function showFileMerge(shell: ShellState, file: string) {
     shell.mergeManualReady = false;
     shell.textMerge = true;
   }
+
+function showExcelMerge(shell: ShellState, file: string, view?: ConflictView) {
+    shell.mergeFile = file;
+    shell.mergeDocument = null;
+    shell.mergeKind = "excel";
+    const needsConfirmation = !!view && excelMergeNeedsConfirmation(view);
+    shell.mergeLarge = false;
+    shell.mergeExcelNeedsConfirm = needsConfirmation;
+    shell.mergeExcelLoadApproved = !needsConfirmation;
+    if (view) {
+      shell.mergeFileMeta = {
+        ...shell.mergeFileMeta,
+        [file]: {
+          ...shell.mergeFileMeta[file],
+          binary: view.binary,
+          conflictKind: view.kind,
+          oursBytes: view.ours.bytes,
+          theirsBytes: view.theirs.bytes,
+        },
+      };
+    }
+    shell.mergeResult = "";
+    shell.conflict = null;
+    shell.mergeVersion = "";
+    shell.mergeDraftSaved = false;
+    shell.mergeManualReady = false;
+    shell.textMerge = true;
+}
+
+// Compressed XLSX files can expand dramatically while parsing. Ask before
+// loading well below the hard 8 MB per-side limit so generated 100k-row files
+// do not monopolize the UI thread without warning.
+const EXCEL_MERGE_CONFIRM_BYTES = 3 * 1024 * 1024;
+const EXCEL_MERGE_CONFIRM_TOTAL_BYTES = 6 * 1024 * 1024;
+
+function excelMergeNeedsConfirmation(view: ConflictView) {
+  return Math.max(view.ours.bytes, view.theirs.bytes) >= EXCEL_MERGE_CONFIRM_BYTES
+    || view.ours.bytes + view.theirs.bytes >= EXCEL_MERGE_CONFIRM_TOTAL_BYTES;
+}
 
 /** Build the merge view once the user asks for a file too large to draw on open. */
 export async function loadTextMerge(shell: ShellState) {
@@ -495,6 +536,16 @@ async function retryInterruptedMerge(shell: ShellState, error: unknown, stillOpe
 
 function mergeReadFailure(shell: ShellState, error: unknown) {
   return shell.message(error) || shell.tr("error.cancelled");
+}
+
+function excelConflictPathsMatch(file: string, view: ConflictView) {
+  // Excel merge reads all three stages under one path. Rename conflicts need
+  // the regular file-side resolver because their stages use different paths.
+  const paths = [view.basePath, view.oursPath, view.theirsPath]
+    .filter((path): path is string => !!path)
+    .map((path) => path.replaceAll("\\", "/"));
+  const current = file.replaceAll("\\", "/");
+  return paths.every((path) => path === current);
 }
 
 export async function openTextMerge(shell: ShellState, file: string) {
@@ -564,6 +615,12 @@ async function readTextMerge(shell: ShellState, file: string, generation: number
         [file]: { binary: view.binary, conflictKind: view.kind },
       };
     }
+    const excelName = file.toLowerCase();
+    if (shell.mode === "live" && view?.binary && excelConflictPathsMatch(file, view)
+      && (excelName.endsWith(".xlsx") || excelName.endsWith(".xlsm"))) {
+      showExcelMerge(shell, file, view);
+      return;
+    }
     const editable = shell.mode === "sample"
       ? !!sampleConflictText[file] && (view?.kind ?? "content") === "content"
       : !view?.binary && (view?.kind ?? "content") === "content";
@@ -603,6 +660,8 @@ export function closeTextMerge(shell: ShellState) {
       shell.mergeGeneration++;
       shell.textMerge = false;
       shell.mergeLarge = false;
+      shell.mergeExcelNeedsConfirm = false;
+      shell.mergeExcelLoadApproved = false;
       shell.mergeLoading = false;
       shell.mergeDocument = null;
       if (shell.inApp() && shell.standalone === "merge") void getCurrentWindow().close();
@@ -812,6 +871,11 @@ export function submitSync(shell: ShellState, kind: "fetch" | "pull" | "push") {
     void shell.savePrefs(false);
     shell.dialog = null;
     void shell.mutate(request);
+}
+
+export async function applyExcelMerge(shell: ShellState, sessionId: string, edits: { sheet: string; row: number; col: number; value: string; source?: string; operation?: string }[]): Promise<boolean> {
+    if (!shell.mergeFile || shell.mergeApplying || !sessionId) return false;
+    return applyMerge(shell, { action: "resolveExcel", file: shell.mergeFile, sessionId, edits });
 }
 
 export function ask(
